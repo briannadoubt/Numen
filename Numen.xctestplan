@@ -1,0 +1,59 @@
+{
+  "configurations" : [
+    {
+      "id" : "527DDBDC-595D-4A95-B61D-17CD3C9C0703",
+      "name" : "Test Scheme Action",
+      "options" : {
+
+      }
+    }
+  ],
+  "defaultOptions" : {
+    "performanceAntipatternCheckerEnabled" : true
+  },
+  "testTargets" : [
+    {
+      "target" : {
+        "containerPath" : "container:",
+        "identifier" : "NumenCoreTests",
+        "name" : "NumenCoreTests"
+      }
+    },
+    {
+      "target" : {
+        "containerPath" : "container:",
+        "identifier" : "NumenIntegrationTests",
+        "name" : "NumenIntegrationTests"
+      }
+    },
+    {
+      "target" : {
+        "containerPath" : "container:",
+        "identifier" : "NumenNetworkTests",
+        "name" : "NumenNetworkTests"
+      }
+    },
+    {
+      "target" : {
+        "containerPath" : "container:",
+        "identifier" : "NumenRealityKitTests",
+        "name" : "NumenRealityKitTests"
+      }
+    },
+    {
+      "target" : {
+        "containerPath" : "container:",
+        "identifier" : "NumenRuntimeTests",
+        "name" : "NumenRuntimeTests"
+      }
+    },
+    {
+      "target" : {
+        "containerPath" : "container:",
+        "identifier" : "NumenSimulationTests",
+        "name" : "NumenSimulationTests"
+      }
+    }
+  ],
+  "version" : 1
+}
