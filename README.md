@@ -232,3 +232,14 @@ This file is meant to serve as the seed reference for further elaboration using 
 * testing approaches
 
 Numen is intended to grow into a reusable engine foundation for multiple Swift-based game projects.
+
+---
+
+## Continuous Integration
+
+Automated builds run via GitHub Actions (`.github/workflows/ci.yml`). Every push or pull request to `main` triggers the workflow on macOS runners, executing:
+
+1. `make ACTION=build PLATFORM=mac`
+2. `make ACTION=test PLATFORM=mac`
+
+Monitor build health in the Actions tab of the repository. Add a badge referencing `actions/workflows/ci.yml` once the repo is hosted on GitHub to surface pass/fail status on this README.
