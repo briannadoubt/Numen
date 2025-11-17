@@ -37,14 +37,14 @@ let package = Package(
         .target(
             name: "NumenCore",
             dependencies: [
-                .product(name: "Axis", package: "Axis")
+                .product(name: "AxisCore", package: "Axis")
             ]
         ),
         .target(
             name: "NumenSimulation",
             dependencies: [
                 "NumenCore",
-                .product(name: "Axis", package: "Axis")
+                .product(name: "AxisCore", package: "Axis")
             ]
         ),
         .target(
