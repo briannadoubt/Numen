@@ -44,6 +44,25 @@ let package = Package(
         .target(name: "NumenRealityKit"),
         .target(name: "NumenRuntime"),
         .target(name: "NumenSimulation"),
+        .testTarget(
+            name: "NumenCoreTests",
+            dependencies: ["NumenCore"]
+        ),
+        .testTarget(
+            name: "NumenNetworkTests",
+            dependencies: ["NumenNetwork"]
+        ),
+        .testTarget(
+            name: "NumenRealityKitTests",
+            dependencies: ["NumenRealityKit"]
+        ),
+        .testTarget(
+            name: "NumenRuntimeTests",
+            dependencies: ["NumenRuntime"]
+        ),
+        .testTarget(
+            name: "NumenSimulationTests",
+            dependencies: ["NumenSimulation"]
         ),
         .testTarget(
             name: "NumenIntegrationTests",
