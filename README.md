@@ -243,3 +243,5 @@ Automated builds run via GitHub Actions (`.github/workflows/ci.yml`). Every push
 2. `make ACTION=test PLATFORM=mac`
 
 Monitor build health in the Actions tab of the repository. Add a badge referencing `actions/workflows/ci.yml` once the repo is hosted on GitHub to surface pass/fail status on this README.
+
+> **Private dependency note:** The CI workflow expects a GitHub Actions secret named `AXIS_PAT` with read access to `github.com/briannadoubt/Axis`. Add a personal access token with `repo` scope to repository secrets so SwiftPM can resolve the Axis package during `swift package resolve`.
