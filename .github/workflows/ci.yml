@@ -9,14 +9,16 @@ jobs:
   build-and-test:
     runs-on: macos-26
     timeout-minutes: 30
+    env:
+      AXIS_PAT: ${{ secrets.AXIS_PAT }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Configure access for private dependencies
-        if: ${{ secrets.AXIS_PAT != '' }}
+        if: env.AXIS_PAT != ''
         run: |
-          git config --global url."https://${{ secrets.AXIS_PAT }}:@github.com/".insteadOf "https://github.com/"
+          git config --global url."https://${AXIS_PAT}:@github.com/".insteadOf "https://github.com/"
 
       - name: Cache Swift build artifacts
         uses: actions/cache@v4
