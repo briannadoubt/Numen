@@ -20,8 +20,8 @@ let package = Package(
     dependencies: [
         .package(
             url: "https://github.com/briannadoubt/Axis.git",
-            branch: "main"
-        ),
+            exact: "0.1.0"
+        )
     ],
     targets: [
         .target(
@@ -37,13 +37,37 @@ let package = Package(
         .target(
             name: "NumenCore",
             dependencies: [
-                .product(name: "Axis", package: "Axis"),
+                .product(name: "Axis", package: "Axis")
             ]
         ),
-        .target(name: "NumenNetwork"),
-        .target(name: "NumenRealityKit"),
-        .target(name: "NumenRuntime"),
-        .target(name: "NumenSimulation"),
+        .target(
+            name: "NumenSimulation",
+            dependencies: [
+                "NumenCore",
+                .product(name: "Axis", package: "Axis")
+            ]
+        ),
+        .target(
+            name: "NumenNetwork",
+            dependencies: [
+                "NumenCore"
+            ]
+        ),
+        .target(
+            name: "NumenRuntime",
+            dependencies: [
+                "NumenCore",
+                "NumenSimulation",
+                "NumenNetwork"
+            ]
+        ),
+        .target(
+            name: "NumenRealityKit",
+            dependencies: [
+                "NumenCore",
+                "NumenRuntime"
+            ]
+        ),
         .testTarget(
             name: "NumenCoreTests",
             dependencies: ["NumenCore"]
