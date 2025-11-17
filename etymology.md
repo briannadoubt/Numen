@@ -231,3 +231,6 @@ There are scattered uses of “Numen” in various domains (a few projects, some
 
 **Numen Engine** isn’t just a name.  
 It’s a thesis: *the engine should be the quiet, precise will that moves the world, not the noise on top of it.*
+
+> This the coolest thing ever :) 
+> -Bri
