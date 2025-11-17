@@ -80,6 +80,20 @@ import Testing
     #expect(identity.almostEquals(.identity))
 }
 
+@Test func simTransformInverseHandlesNonUniformScaleAndRotation() async throws {
+    let transform = SimTransform(
+        position: SimVec3(x: 1, y: 2, z: 3),
+        rotation: SimAngle(degrees: 45),
+        scale: SimVec3(x: 2, y: 3, z: 4)
+    )
+
+    let point = SimVec3(x: -2.5, y: 1.25, z: 0.75)
+    let worldPoint = transform.applying(to: point)
+    let recovered = transform.inverted().applying(to: worldPoint)
+
+    #expect(recovered.almostEquals(point))
+}
+
 @Test func simTransformInterpolationIsDeterministic() async throws {
     let start = SimTransform(
         position: SimVec3(x: 0, y: 0, z: 0),

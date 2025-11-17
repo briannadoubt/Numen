@@ -42,8 +42,8 @@ public extension SimTransform {
         let invScale = scale.reciprocal(tolerance: tolerance)
         let invRotation = rotation.inverse
         let negatedPosition = SimVec3(x: -position.x, y: -position.y, z: -position.z)
-        let rotated = invRotation.applying(to: negatedPosition)
-        let invPosition = rotated.multiplied(by: invScale)
+        let scaled = negatedPosition.multiplied(by: invScale)
+        let invPosition = invRotation.applying(to: scaled)
         return SimTransform(position: invPosition, rotation: invRotation, scale: invScale)
     }
 
