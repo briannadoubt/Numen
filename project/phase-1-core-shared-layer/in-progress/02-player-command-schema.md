@@ -2,8 +2,8 @@
 
 - **Phase:** Phase 1 — Core Types & Shared Layer
 - **Goal Reference:** Define the shared vocabulary of the engine
-- **Status:** Not started
-- **Owner:** TBD
+- **Status:** In progress (2025-11-17)
+- **Owner:** Core Shared Layer
 
 ## Objective
 Define the canonical `PlayerCommand` struct (and related enums) that mirror Axis’s normalized input events, enabling NumenSimulation to consume deterministically ordered inputs from local and remote players.
