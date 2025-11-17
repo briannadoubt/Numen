@@ -237,7 +237,7 @@ Numen is intended to grow into a reusable engine foundation for multiple Swift-b
 
 ## Continuous Integration
 
-Automated builds run via GitHub Actions (`.github/workflows/ci.yml`). Every push or pull request to `main` triggers the workflow on macOS runners, executing:
+Automated builds run via GitHub Actions (`.github/workflows/ci.yml`). Every push or pull request to `main` triggers the workflow on `macos-26` runners (Xcode 16 / Swift 6.2), executing:
 
 1. `make ACTION=build PLATFORM=mac`
 2. `make ACTION=test PLATFORM=mac`
