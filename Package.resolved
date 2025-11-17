@@ -1,0 +1,15 @@
+{
+  "originHash" : "85317337354ab82eb18e168afce0e490a2cd90e737f79e7603ea36b025516e6f",
+  "pins" : [
+    {
+      "identity" : "axis",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/briannadoubt/Axis.git",
+      "state" : {
+        "branch" : "main",
+        "revision" : "3068c8d139d2f33cfba569e480ced23c49c1e82f"
+      }
+    }
+  ],
+  "version" : 3
+}
