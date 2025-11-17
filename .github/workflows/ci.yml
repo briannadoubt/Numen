@@ -24,7 +24,7 @@ jobs:
           restore-keys: ${{ runner.os }}-swift-
 
       - name: Configure Xcode toolchain
-        run: sudo xcode-select -s /Applications/Xcode.app
+        run: sudo xcode-select -s /Applications/Xcode_26.1.0.app
 
       - name: Resolve dependencies
         run: swift package resolve
