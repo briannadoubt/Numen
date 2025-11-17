@@ -98,6 +98,20 @@ import Testing
     #expect(recovered.almostEquals(point))
 }
 
+@Test func simTransformInverseTranslationRespectsRotationAndScaleOrder() async throws {
+    let transform = SimTransform(
+        position: SimVec3(x: 1, y: 2, z: 3),
+        rotation: SimAngle(degrees: 45),
+        scale: SimVec3(x: 2, y: 3, z: 4)
+    )
+
+    let worldOrigin = transform.applying(to: .zero)
+    #expect(worldOrigin.almostEquals(transform.position))
+
+    let recoveredOrigin = transform.inverted().applying(to: worldOrigin)
+    #expect(recoveredOrigin.almostEquals(.zero))
+}
+
 @Test func simTransformInterpolationIsDeterministic() async throws {
     let start = SimTransform(
         position: SimVec3(x: 0, y: 0, z: 0),
