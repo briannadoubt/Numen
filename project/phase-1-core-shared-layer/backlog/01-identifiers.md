@@ -6,7 +6,7 @@
 - **Owner:** TBD
 
 ## Objective
-Implement strongly typed wrappers for `EntityID`, `PlayerID`, `Tick`, and `SimTime` inside `NumenCore`, ensuring they are lightweight, Hashable, Codable, and ready for cross-module use per the roadmap.
+Implement strongly typed wrappers for `EntityID`, `PlayerID`, `Tick`, and `SimTime` inside `NumenCore`, ensuring they are lightweight, Sendable, Hashable, Codable, and ready for cross-module use per the roadmap.
 
 ## Acceptance Criteria
 - Types live in `Sources/NumenCore` with inline documentation referencing their semantics.
