@@ -76,8 +76,12 @@ import Testing
     MathAssert.almostEqual(composed.rotation.degrees, 45)
     #expect(composed.scale.almostEquals(SimVec3.one))
 
-    let identity = parent.composed(with: parent.inverted())
-    #expect(identity.almostEquals(.identity))
+    let roundTripPoint = SimVec3(x: -0.5, y: 0.25, z: 1.5)
+    let worldPoint = parent.applying(to: roundTripPoint)
+    let recovered = parent.inverted().applying(to: worldPoint)
+    #expect(recovered.almostEquals(roundTripPoint))
+
+    #expect(parent.inverted().inverted().almostEquals(parent))
 }
 
 @Test func simTransformInverseHandlesNonUniformScaleAndRotation() async throws {

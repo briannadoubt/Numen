@@ -45,7 +45,8 @@ public extension SimTransform {
     }
 
     func realityKitTransform() -> Transform {
-        Transform(scale: scale.simdVector, rotation: rotation.quaternion, translation: position.simdVector)
+        precondition(representation == .forward, "RealityKit bridging only supports forward transforms")
+        return Transform(scale: scale.simdVector, rotation: rotation.quaternion, translation: position.simdVector)
     }
 }
 #endif

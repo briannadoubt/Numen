@@ -29,6 +29,7 @@ extension SimTransform {
     func almostEquals(_ other: SimTransform, tolerance: Float = SimMath.defaultTolerance) -> Bool {
         position.almostEquals(other.position, tolerance: tolerance) &&
         scale.almostEquals(other.scale, tolerance: tolerance) &&
-        rotation.almostEquals(other.rotation, tolerance: tolerance)
+        rotation.almostEquals(other.rotation, tolerance: tolerance) &&
+        representation == other.representation
     }
 }
