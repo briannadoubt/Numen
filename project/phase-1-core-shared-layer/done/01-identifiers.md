@@ -27,7 +27,7 @@ Implement strongly typed wrappers for `EntityID`, `PlayerID`, `Tick`, and `SimTi
 - Downstream packages can import `NumenCore` to access the canonical definitions; no other modules ship parallel identifier types.
 
 ## Validation
-- `swift test --target NumenCoreTests` (2025-11-17)
+- `swift test --filter NumenCoreTests` (2025-11-17)
 
 ## References
 - project/ROADMAP.md#phase-1-—-core-types--shared-layer
