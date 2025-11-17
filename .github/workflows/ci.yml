@@ -2,9 +2,8 @@ name: CI
 
 on:
   push:
-    branches: ["main"]
   pull_request:
-    branches: ["main"]
+  workflow_dispatch:
 
 jobs:
   build-and-test:
@@ -15,7 +14,6 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Configure access for private dependencies
-        if: ${{ secrets.AXIS_PAT != '' }}
         run: |
           git config --global url."https://${{ secrets.AXIS_PAT }}:@github.com/".insteadOf "https://github.com/"
 
