@@ -1,9 +1,9 @@
 import AxisCore
 import Foundation
 
-/// Lightweight wrapper around Axis input events that becomes the shared
-/// command format passed through the rest of the engine. Keeping the payload
-/// here ensures downstream modules never need to import Axis directly.
+/// Lightweight wrapper around Axis input events captured at the platform edge.
+/// Downstream layers turn these payloads into `PlayerCommand` instances so the
+/// entire engine can share a deterministic schema.
 public struct PlayerCommandPayload: Sendable {
     public let playerID: UUID
     public let inputEvent: InputEvent
@@ -26,5 +26,25 @@ public extension PlayerCommandPayload {
     ) -> PlayerCommandPayload {
         let event = InputEvent.keyboard(key, pressed: pressed)
         return PlayerCommandPayload(playerID: playerID, inputEvent: event)
+    }
+}
+
+public extension PlayerCommandPayload {
+    /// Converts the raw Axis payload into the canonical `PlayerCommand` struct,
+    /// preserving the originating UUID for diagnostics while swapping in the
+    /// strongly typed `PlayerID` that downstream modules expect.
+    func canonicalCommand(
+        playerID: PlayerID,
+        tick: Tick,
+        issuedAt: SimTime,
+        schemaVersion: UInt8 = PlayerCommand.currentSchemaVersion
+    ) -> PlayerCommand {
+        PlayerCommand.fromAxisPayload(
+            self,
+            playerID: playerID,
+            tick: tick,
+            issuedAt: issuedAt,
+            schemaVersion: schemaVersion
+        )
     }
 }
