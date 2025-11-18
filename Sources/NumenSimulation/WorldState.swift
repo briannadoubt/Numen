@@ -293,6 +293,24 @@ public extension WorldState {
     }
 }
 
+public extension WorldState.Parameters {
+    /// Builds parameter payloads that match a concrete `SimulationConfiguration`, ensuring the
+    /// simulation tick duration stays consistent across runtime, networking, and persistence code.
+    init(
+        simulation configuration: SimulationConfiguration,
+        randomSeed: UInt64 = 0,
+        maxEntityCount: Int = 2_048,
+        snapshotVersion: UInt32 = WorldSnapshot.initialVersion
+    ) {
+        self.init(
+            fixedTimeStep: configuration.fixedTimeStep,
+            randomSeed: randomSeed,
+            maxEntityCount: maxEntityCount,
+            snapshotVersion: snapshotVersion
+        )
+    }
+}
+
 // MARK: - Private Storage Helpers
 
 private extension WorldState {

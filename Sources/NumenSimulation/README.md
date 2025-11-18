@@ -14,7 +14,7 @@ Deterministic, headless simulation kernel responsible for maintaining world stat
 
 **Key APIs & Types**
 - `SimulationInputBuffer` scaffolding (to be replaced by full tick pipeline)
-- Upcoming fixed-timestep stepping APIs (`step(dt:)`, etc.)
+- `FixedTimeStepStepper` deterministic loop controller that accumulates host deltas and advances `WorldState`
 
 **Testing Notes**
 Use `Tests/NumenSimulationTests` for determinism suites and headless harnesses; integration flows live in `Tests/NumenIntegrationTests`.
@@ -22,4 +22,3 @@ Use `Tests/NumenSimulationTests` for determinism suites and headless harnesses; 
 **References**
 - project/ARCHITECTURE.md
 - project/ROADMAP.md
-
