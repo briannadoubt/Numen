@@ -119,7 +119,7 @@ public extension WorldState {
         let nextID = nextEventIdentifier
         nextEventIdentifier &+= 1
         let scheduled = scheduledTick ?? tick
-        let timestamp = eventTimestamp ?? timestamp
+        let timestamp = eventTimestamp ?? self.timestamp
         let event = PendingEvent(id: nextID, scheduledTick: scheduled, timestamp: timestamp, kind: kind)
         insertEventOrdered(event)
         return event
