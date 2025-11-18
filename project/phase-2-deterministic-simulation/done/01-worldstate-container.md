@@ -2,14 +2,14 @@
 
 - **Phase:** Phase 2 — Deterministic Simulation Kernel
 - **Goal Reference:** Build NumenSimulation as a headless, pure, deterministic runtime
-- **Status:** In Progress
+- **Status:** Done/Complete
 - **Owner:** Codex
 
 ## Working Notes
-- [ ] Define `WorldState` inside `NumenSimulation`, importing only `NumenCore` (+ Axis as needed).
-- [ ] Provide deterministic APIs for entity storage, global time, and pending events.
-- [ ] Support snapshot/copy-on-write semantics compatible with delta generation.
-- [ ] Document determinism invariants and serialization/export hooks.
+- [x] Define `WorldState` inside `NumenSimulation`, importing only `NumenCore` (+ Axis as needed).
+- [x] Provide deterministic APIs for entity storage, global time, and pending events.
+- [x] Support snapshot/copy-on-write semantics compatible with delta generation.
+- [x] Document determinism invariants and serialization/export hooks.
 
 ## Objective
 Implement the top-level `WorldState` struct/class that owns entity collections, global simulation parameters, and tick metadata for the deterministic loop.
