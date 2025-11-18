@@ -42,7 +42,8 @@ public extension WorldState {
     mutating func advanceTick(by amount: Tick.RawValue = 1, timeDelta: SimTime? = nil) {
         precondition(amount > 0, "Tick advancement must be positive")
         tick = tick.advanced(by: amount)
-        timestamp = timestamp.advanced(by: timeDelta ?? parameters.fixedTimeStep)
+        let delta = timeDelta ?? SimTime(rawValue: parameters.fixedTimeStep.rawValue &* amount)
+        timestamp = timestamp.advanced(by: delta)
     }
 
     /// Overrides the current tick/time, for example when loading an existing

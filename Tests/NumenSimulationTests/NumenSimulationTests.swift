@@ -36,6 +36,10 @@ import Testing
 
     #expect(state.tick == Tick(rawValue: 1))
     #expect(state.timestamp == SimTime.seconds(0.5))
+
+    state.advanceTick(by: 3)
+    #expect(state.tick == Tick(rawValue: 4))
+    #expect(state.timestamp == SimTime.seconds(2))
 }
 
 @Test func pendingEventsRespectScheduledOrdering() async throws {
