@@ -2,7 +2,7 @@
 
 - **Phase:** Phase 1 — Core Types & Shared Layer
 - **Goal Reference:** Define the shared vocabulary of the engine
-- **Status:** Not started
+- **Status:** In Progress
 - **Owner:** TBD
 
 ## Objective
@@ -17,6 +17,13 @@ Implement reusable coders/decoders that can serialize engine data models (IDs, p
 ## Implementation Notes
 - Consider namespacing under `NumenCodec` to avoid collisions.
 - Document tradeoffs and extension points for compression algorithms planned for Phase 3.
+
+## Working Notes
+- [ ] Shared encoder/decoder utilities live in `NumenCore` under a `NumenCodec` namespace.
+- [ ] JSON helpers provide readable dumps for CLI + debugging tools.
+- [ ] Binary stub descriptors capture byte order, versioning, and reserved bits.
+- [ ] Unit tests prove deterministic serialization for example payloads.
+- [ ] Extension points for compression documented for Phase 3 follow-ups.
 
 ## References
 - project/ROADMAP.md#phase-1-—-core-types--shared-layer
