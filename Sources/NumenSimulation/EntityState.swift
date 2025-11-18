@@ -301,22 +301,18 @@ public extension EntityState {
         for component in components {
             switch component.identifier {
             case ComponentIdentifierNamespace.transform:
-                if let payload: TransformComponentPayload = decodeComponent(component, decoder: decoder) {
-                    transform = payload.transform
-                }
+                let payload: TransformComponentPayload = decodeComponent(component, decoder: decoder)
+                transform = payload.transform
             case ComponentIdentifierNamespace.motion:
-                if let payload: MotionComponentPayload = decodeComponent(component, decoder: decoder) {
-                    kinematics = payload.kinematics
-                }
+                let payload: MotionComponentPayload = decodeComponent(component, decoder: decoder)
+                kinematics = payload.kinematics
             case ComponentIdentifierNamespace.attributes:
-                if let payload: AttributesComponentPayload = decodeComponent(component, decoder: decoder) {
-                    attributes = payload.attributes
-                }
+                let payload: AttributesComponentPayload = decodeComponent(component, decoder: decoder)
+                attributes = payload.attributes
             case ComponentIdentifierNamespace.gameplay:
-                if let payload: GameplayComponentPayload = decodeComponent(component, decoder: decoder) {
-                    flags = payload.flags
-                    controllingPlayer = payload.controllingPlayer
-                }
+                let payload: GameplayComponentPayload = decodeComponent(component, decoder: decoder)
+                flags = payload.flags
+                controllingPlayer = payload.controllingPlayer
             default:
                 continue
             }
@@ -382,13 +378,12 @@ private extension EntityState {
     func decodeComponent<T: Decodable>(
         _ component: WorldSnapshot.ComponentState,
         decoder: JSONDecoder
-    ) -> T? {
+    ) -> T {
         do {
             let data = Data(component.payload.bytes)
             return try decoder.decode(T.self, from: data)
         } catch {
-            assertionFailure("Failed to decode EntityState component \(component.identifier.rawValue): \(error)")
-            return nil
+            preconditionFailure("Failed to decode EntityState component \(component.identifier.rawValue): \(error)")
         }
     }
 }
