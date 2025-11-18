@@ -229,6 +229,18 @@ public extension WorldState {
             self.components = components.sorted(by: Entity.componentOrdering)
         }
 
+        public init(state: EntityState) {
+            self.init(id: state.id, components: state.makeSnapshotComponents())
+        }
+
+        public var entityState: EntityState {
+            get { EntityState(id: id, components: components) }
+            set {
+                precondition(newValue.id == id, "EntityState ID mismatch for WorldState.Entity")
+                components = newValue.makeSnapshotComponents()
+            }
+        }
+
         /// Upserts a component payload while keeping ordering deterministic.
         public mutating func upsertComponent(_ component: WorldSnapshot.ComponentState) {
             if let index = components.firstIndex(where: { $0.identifier == component.identifier }) {

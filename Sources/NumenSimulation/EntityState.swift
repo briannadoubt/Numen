@@ -1,0 +1,389 @@
+import Foundation
+import NumenCore
+
+/// Authoritative representation of a single entity tracked by the deterministic simulation.
+///
+/// The schema intentionally stores spatial data, motion, gameplay attributes, and flag metadata in
+/// value types so snapshots/deltas can diff the state without indirection. Each bucket maps to a
+/// dedicated `WorldSnapshot.ComponentState` identifier (see `ComponentIdentifierNamespace`). When
+/// adding new components, define another identifier, update `makeSnapshotComponents()` to emit the
+/// encoded payload, and mirror the decode branch inside `init(id:components:decoder:)` to keep
+/// serialization deterministic.
+@frozen
+public struct EntityState: Sendable, Codable, Equatable {
+    public var id: EntityID
+    public var transform: SimTransform
+    public var kinematics: Kinematics
+    public var attributes: Attributes
+    public var flags: GameplayFlags
+    public var controllingPlayer: PlayerID?
+
+    public init(
+        id: EntityID,
+        transform: SimTransform = .identity,
+        kinematics: Kinematics = .stationary,
+        attributes: Attributes = .init(),
+        flags: GameplayFlags = [],
+        controllingPlayer: PlayerID? = nil
+    ) {
+        self.id = id
+        self.transform = transform
+        self.kinematics = kinematics
+        self.attributes = attributes
+        self.flags = flags
+        self.controllingPlayer = controllingPlayer
+    }
+}
+
+public extension EntityState {
+    /// Captures linear/angular velocity plus deterministic damping fields so motion can be replayed
+    /// without floating-point drift.
+    @frozen
+    struct Kinematics: Sendable, Codable, Equatable {
+        public var linearVelocity: SimVec3
+        public var linearAcceleration: SimVec3
+        public var angularVelocity: SimAngle
+        public var damping: Float
+
+        public init(
+            linearVelocity: SimVec3 = .zero,
+            linearAcceleration: SimVec3 = .zero,
+            angularVelocity: SimAngle = .zero,
+            damping: Float = 0
+        ) {
+            self.linearVelocity = linearVelocity
+            self.linearAcceleration = linearAcceleration
+            self.angularVelocity = angularVelocity
+            self.damping = damping
+        }
+
+        public static let stationary = Kinematics()
+
+        public func interpolated(to other: Kinematics, t: Float) -> Kinematics {
+            let clamped = SimMath.clamp01(t)
+            return Kinematics(
+                linearVelocity: linearVelocity.lerp(to: other.linearVelocity, t: clamped),
+                linearAcceleration: linearAcceleration.lerp(to: other.linearAcceleration, t: clamped),
+                angularVelocity: angularVelocity.lerp(to: other.angularVelocity, t: clamped),
+                damping: damping + (other.damping - damping) * clamped
+            )
+        }
+    }
+}
+
+public extension EntityState {
+    /// Keyed attribute store that preserves deterministic ordering for serialization.
+    @frozen
+    struct Attributes: Sendable, Codable, Equatable, Sequence {
+        public typealias Element = Entry
+        @frozen
+        public struct Entry: Sendable, Codable, Equatable {
+            public var key: AttributeKey
+            public var value: AttributeValue
+
+            public init(key: AttributeKey, value: AttributeValue) {
+                self.key = key
+                self.value = value
+            }
+        }
+
+        @usableFromInline
+        var entries: [Entry]
+
+        public init(entries: [Entry] = []) {
+            self.entries = []
+            entries.forEach { upsertValue($0.value, for: $0.key) }
+        }
+
+        public var isEmpty: Bool { entries.isEmpty }
+        public var orderedEntries: [Entry] { entries }
+
+        public func value(for key: AttributeKey) -> AttributeValue? {
+            guard let index = index(for: key) else { return nil }
+            return entries[index].value
+        }
+
+        public mutating func upsertValue(_ value: AttributeValue, for key: AttributeKey) {
+            var clamped = value
+            clamped.clamp()
+            if let index = index(for: key) {
+                entries[index].value = clamped
+            } else {
+                let insertionIndex = insertionIndex(for: key)
+                entries.insert(Entry(key: key, value: clamped), at: insertionIndex)
+            }
+        }
+
+        @discardableResult
+        public mutating func removeValue(for key: AttributeKey) -> AttributeValue? {
+            guard let index = index(for: key) else { return nil }
+            let removed = entries.remove(at: index)
+            return removed.value
+        }
+
+        public mutating func modifyValue(for key: AttributeKey, _ body: (inout AttributeValue) -> Void) {
+            guard let index = index(for: key) else { return }
+            var value = entries[index].value
+            body(&value)
+            value.clamp()
+            entries[index].value = value
+        }
+
+        public func makeIterator() -> IndexingIterator<[Entry]> {
+            entries.makeIterator()
+        }
+
+        public func interpolated(to other: Attributes, t: Float) -> Attributes {
+            if entries.isEmpty && other.entries.isEmpty { return .init() }
+            let clamped = SimMath.clamp01(t)
+            if clamped == 0 { return self }
+            if clamped == 1 { return other }
+            var merged = Attributes()
+            var mergedKeys: [AttributeKey] = []
+            mergedKeys.reserveCapacity(entries.count + other.entries.count)
+            for entry in entries {
+                if !mergedKeys.contains(entry.key) {
+                    mergedKeys.append(entry.key)
+                }
+            }
+            for entry in other.entries where !mergedKeys.contains(entry.key) {
+                mergedKeys.append(entry.key)
+            }
+            mergedKeys.sort { $0.rawValue < $1.rawValue }
+
+            for key in mergedKeys {
+                let lhs = value(for: key) ?? AttributeValue.zero
+                let rhs = other.value(for: key) ?? AttributeValue.zero
+                let interpolated = AttributeValue(
+                    current: lhs.current + (rhs.current - lhs.current) * clamped,
+                    minimum: Swift.min(lhs.minimum, rhs.minimum),
+                    maximum: Swift.max(lhs.maximum, rhs.maximum),
+                    regenPerSecond: lhs.regenPerSecond + (rhs.regenPerSecond - lhs.regenPerSecond) * clamped
+                )
+                merged.upsertValue(interpolated, for: key)
+            }
+            return merged
+        }
+
+        private func index(for key: AttributeKey) -> Int? {
+            entries.firstIndex(where: { $0.key == key })
+        }
+
+        private func insertionIndex(for key: AttributeKey) -> Int {
+            var lowerBound = 0
+            var upperBound = entries.count
+            while lowerBound < upperBound {
+                let mid = (lowerBound + upperBound) / 2
+                if entries[mid].key.rawValue < key.rawValue {
+                    lowerBound = mid + 1
+                } else {
+                    upperBound = mid
+                }
+            }
+            return lowerBound
+        }
+    }
+}
+
+public extension EntityState {
+    /// Stable stringly-typed key describing a specific attribute.
+    @frozen
+    struct AttributeKey: Sendable, Hashable, Codable, ExpressibleByStringLiteral {
+        public typealias StringLiteralType = String
+
+        public let rawValue: String
+
+        public init(rawValue: String) {
+            self.rawValue = rawValue
+        }
+
+        public init(stringLiteral value: StringLiteralType) {
+            self.init(rawValue: value)
+        }
+    }
+
+    /// Attribute payload storing clamped scalar data plus optional regeneration metadata.
+    @frozen
+    struct AttributeValue: Sendable, Codable, Equatable {
+        public var current: Float
+        public var minimum: Float
+        public var maximum: Float
+        public var regenPerSecond: Float
+
+        public init(current: Float, minimum: Float = 0, maximum: Float = 1, regenPerSecond: Float = 0) {
+            precondition(minimum <= maximum, "AttributeValue requires minimum <= maximum")
+            self.current = SimMath.clamp(current, min: minimum, max: maximum)
+            self.minimum = minimum
+            self.maximum = maximum
+            self.regenPerSecond = regenPerSecond
+        }
+
+        public mutating func clamp() {
+            current = SimMath.clamp(current, min: minimum, max: maximum)
+        }
+
+        public static let zero = AttributeValue(current: 0)
+    }
+}
+
+public extension EntityState {
+    /// Gameplay-specific bitset flags that influence runtime or renderer behavior.
+    @frozen
+    struct GameplayFlags: OptionSet, Sendable, Codable {
+        public let rawValue: UInt32
+
+        public init(rawValue: UInt32) {
+            self.rawValue = rawValue
+        }
+
+        public static let isPlayerControlled = GameplayFlags(rawValue: 1 << 0)
+        public static let isAuthoritative = GameplayFlags(rawValue: 1 << 1)
+        public static let isVisible = GameplayFlags(rawValue: 1 << 2)
+        public static let isDynamic = GameplayFlags(rawValue: 1 << 3)
+        public static let isInvulnerable = GameplayFlags(rawValue: 1 << 4)
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            self.init(rawValue: try container.decode(UInt32.self))
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var container = encoder.singleValueContainer()
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public extension EntityState {
+    /// Generates deterministic snapshot component payloads. Components are sorted by identifier so the
+    /// resulting byte stream remains stable across platforms.
+    func makeSnapshotComponents(
+        encoder: JSONEncoder = NumenCodec.JSON.encoder(prettyPrinted: false)
+    ) -> [WorldSnapshot.ComponentState] {
+        var payloads: [WorldSnapshot.ComponentState] = []
+        payloads.reserveCapacity(4)
+
+        payloads.append(.init(
+            identifier: ComponentIdentifierNamespace.transform,
+            payload: encodeComponent(TransformComponentPayload(transform: transform), encoder: encoder)
+        ))
+
+        payloads.append(.init(
+            identifier: ComponentIdentifierNamespace.motion,
+            payload: encodeComponent(MotionComponentPayload(kinematics: kinematics), encoder: encoder)
+        ))
+
+        payloads.append(.init(
+            identifier: ComponentIdentifierNamespace.attributes,
+            payload: encodeComponent(AttributesComponentPayload(attributes: attributes), encoder: encoder)
+        ))
+
+        payloads.append(.init(
+            identifier: ComponentIdentifierNamespace.gameplay,
+            payload: encodeComponent(
+                GameplayComponentPayload(flags: flags, controllingPlayer: controllingPlayer),
+                encoder: encoder
+            )
+        ))
+
+        payloads.sort { $0.identifier.rawValue < $1.identifier.rawValue }
+        return payloads
+    }
+
+    /// Hydrates an entity state from snapshot components. Missing components default to identity
+    /// values, allowing partial updates without crashing deterministic playback.
+    init(
+        id: EntityID,
+        components: [WorldSnapshot.ComponentState],
+        decoder: JSONDecoder = NumenCodec.JSON.decoder()
+    ) {
+        self.init(id: id)
+        for component in components {
+            switch component.identifier {
+            case ComponentIdentifierNamespace.transform:
+                let payload: TransformComponentPayload = decodeComponent(component, decoder: decoder)
+                transform = payload.transform
+            case ComponentIdentifierNamespace.motion:
+                let payload: MotionComponentPayload = decodeComponent(component, decoder: decoder)
+                kinematics = payload.kinematics
+            case ComponentIdentifierNamespace.attributes:
+                let payload: AttributesComponentPayload = decodeComponent(component, decoder: decoder)
+                attributes = payload.attributes
+            case ComponentIdentifierNamespace.gameplay:
+                let payload: GameplayComponentPayload = decodeComponent(component, decoder: decoder)
+                flags = payload.flags
+                controllingPlayer = payload.controllingPlayer
+            default:
+                continue
+            }
+        }
+    }
+
+    init(snapshotEntity: WorldSnapshot.EntityState, decoder: JSONDecoder = NumenCodec.JSON.decoder()) {
+        self.init(id: snapshotEntity.entity, components: snapshotEntity.components, decoder: decoder)
+    }
+
+    /// Blends the state with another entity using deterministic interpolation helpers.
+    func interpolated(to other: EntityState, t: Float) -> EntityState {
+        precondition(other.id == id, "EntityState.interpolated expects matching identifiers")
+        let clamped = SimMath.clamp01(t)
+        return EntityState(
+            id: id,
+            transform: transform.interpolated(to: other.transform, t: clamped),
+            kinematics: kinematics.interpolated(to: other.kinematics, t: clamped),
+            attributes: attributes.interpolated(to: other.attributes, t: clamped),
+            flags: clamped < 0.5 ? flags : other.flags,
+            controllingPlayer: clamped < 0.5 ? controllingPlayer : other.controllingPlayer
+        )
+    }
+}
+
+private extension EntityState {
+    enum ComponentIdentifierNamespace {
+        static let transform = ComponentIdentifier(rawValue: "entity.transform")
+        static let motion = ComponentIdentifier(rawValue: "entity.motion")
+        static let attributes = ComponentIdentifier(rawValue: "entity.attributes")
+        static let gameplay = ComponentIdentifier(rawValue: "entity.gameplay")
+    }
+
+    struct TransformComponentPayload: Codable {
+        var transform: SimTransform
+    }
+
+    struct MotionComponentPayload: Codable {
+        var kinematics: Kinematics
+    }
+
+    struct AttributesComponentPayload: Codable {
+        var attributes: Attributes
+    }
+
+    struct GameplayComponentPayload: Codable {
+        var flags: GameplayFlags
+        var controllingPlayer: PlayerID?
+    }
+
+    func encodeComponent<T: Encodable>(
+        _ value: T,
+        encoder: JSONEncoder
+    ) -> WorldSnapshot.ComponentPayload {
+        do {
+            let data = try encoder.encode(value)
+            return WorldSnapshot.ComponentPayload(bytes: Array(data))
+        } catch {
+            preconditionFailure("Failed to encode EntityState component: \(error)")
+        }
+    }
+
+    func decodeComponent<T: Decodable>(
+        _ component: WorldSnapshot.ComponentState,
+        decoder: JSONDecoder
+    ) -> T {
+        do {
+            let data = Data(component.payload.bytes)
+            return try decoder.decode(T.self, from: data)
+        } catch {
+            preconditionFailure("Failed to decode EntityState component \(component.identifier.rawValue): \(error)")
+        }
+    }
+}
