@@ -2,7 +2,7 @@
 
 - **Phase:** Phase 1 — Core Types & Shared Layer
 - **Goal Reference:** Define the shared vocabulary of the engine
-- **Status:** In Progress
+- **Status:** Done
 - **Owner:** TBD
 
 ## Objective
@@ -19,13 +19,13 @@ Create reusable configuration containers (tick rate, networking config, runtime 
 - Align naming with Swift API guidelines (per AGENTS.md instructions).
 
 ## Working Notes
-- [ ] Simulation cadence struct exposes tick rate + cadence knobs.
-- [ ] Prediction toggles + reconciliation window captured.
-- [ ] Networking endpoints + authority mode stored in one container.
-- [ ] RealityKit hook toggles captured without importing RealityKit.
-- [ ] Debug flags + verbosity captured alongside defaults.
-- [ ] Runtime `NumenEngine` consumes the new config and exposes defaults (desktop/device/server).
-- [ ] Tests exercise Codable/Equatable + runtime defaults.
+- [x] Simulation cadence struct exposes tick rate + cadence knobs.
+- [x] Prediction toggles + reconciliation window captured.
+- [x] Networking endpoints + authority mode stored in one container.
+- [x] RealityKit hook toggles captured without importing RealityKit.
+- [x] Debug flags + verbosity captured alongside defaults.
+- [x] Runtime `NumenEngine` consumes the new config and exposes defaults (desktop/device/server).
+- [x] Tests exercise Codable/Equatable + runtime defaults.
 
 ## References
 - project/ROADMAP.md#phase-1-—-core-types--shared-layer
