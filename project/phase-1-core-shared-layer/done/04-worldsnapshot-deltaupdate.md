@@ -2,7 +2,7 @@
 
 - **Phase:** Phase 1 — Core Types & Shared Layer
 - **Goal Reference:** Define the shared vocabulary of the engine
-- **Status:** Not started
+- **Status:** Done
 - **Owner:** TBD
 
 ## Objective
@@ -21,3 +21,9 @@ Introduce placeholder `WorldSnapshot` and `DeltaUpdate` structs that describe au
 ## References
 - project/ROADMAP.md#phase-1-—-core-types--shared-layer
 - project/ARCHITECTURE.md sections 3.2 & 5
+
+## Working Notes
+- [x] Stub WorldSnapshot/DeltaUpdate structs with tick/timestamp/version metadata
+- [x] Provide doc-commented APIs for applying deltas to snapshots
+- [x] Ensure Codable/Equatable conformance plus contiguous entity/component storage
+- [x] Add tests proving serialization preserves entity ordering
