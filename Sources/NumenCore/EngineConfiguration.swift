@@ -1,0 +1,266 @@
+import Foundation
+
+/// Describes who is authoritative for the current simulation session. The runtime selects
+/// scheduling and networking policies based on this mode per project/ARCHITECTURE.md §6.
+public enum EngineAuthorityMode: String, Codable, Sendable {
+    case singlePlayer
+    case hostAuthority
+    case dedicatedServer
+}
+
+/// Controls the cadence of the deterministic simulation step. The values map directly to the
+/// scheduler described in project/ROADMAP.md Phase 1.
+@frozen
+public struct SimulationConfiguration: Sendable, Codable, Equatable {
+    public var ticksPerSecond: UInt16
+    public var interpolationDelayTicks: UInt16
+    public var maxStepBatchesPerFrame: UInt8
+    public var jitterBufferTicks: UInt8
+
+    public init(
+        ticksPerSecond: UInt16 = 60,
+        interpolationDelayTicks: UInt16 = 2,
+        maxStepBatchesPerFrame: UInt8 = 2,
+        jitterBufferTicks: UInt8 = 4
+    ) {
+        precondition(ticksPerSecond > 0, "ticksPerSecond must be greater than zero")
+        self.ticksPerSecond = ticksPerSecond
+        self.interpolationDelayTicks = interpolationDelayTicks
+        self.maxStepBatchesPerFrame = maxStepBatchesPerFrame
+        self.jitterBufferTicks = jitterBufferTicks
+    }
+
+    /// Duration of a single deterministic simulation step expressed in microseconds.
+    public var fixedTimeStep: SimTime {
+        SimTime.seconds(1.0 / Double(ticksPerSecond))
+    }
+}
+
+/// Governs how aggressive the runtime should be when predicting local player movement and applying
+/// reconciliations when authoritative snapshots arrive from the network.
+@frozen
+public struct PredictionConfiguration: Sendable, Codable, Equatable {
+    public var isPredictionEnabled: Bool
+    public var allowsStateReconciliation: Bool
+    public var maxPredictionTicks: UInt16
+    public var reconciliationLookbackTicks: UInt16
+
+    public init(
+        isPredictionEnabled: Bool = true,
+        allowsStateReconciliation: Bool = true,
+        maxPredictionTicks: UInt16 = 6,
+        reconciliationLookbackTicks: UInt16 = 12
+    ) {
+        self.isPredictionEnabled = isPredictionEnabled
+        self.allowsStateReconciliation = allowsStateReconciliation
+        self.maxPredictionTicks = maxPredictionTicks
+        self.reconciliationLookbackTicks = reconciliationLookbackTicks
+    }
+}
+
+/// Represents a concrete network endpoint that the runtime can use to exchange commands, snapshots,
+/// or time-synchronization packets. `NetworkConfiguration.EndpointRole` assigns semantic meaning.
+@frozen
+public struct NetworkEndpoint: Sendable, Codable, Equatable {
+    public enum Transport: String, Codable, Sendable {
+        case localLoopback
+        case udp
+        case tcp
+        case webSocket
+    }
+
+    public var host: String
+    public var port: UInt16
+    public var transport: Transport
+    public var usesTLS: Bool
+    public var path: String?
+
+    public init(
+        host: String,
+        port: UInt16,
+        transport: Transport = .udp,
+        usesTLS: Bool = false,
+        path: String? = nil
+    ) {
+        self.host = host
+        self.port = port
+        self.transport = transport
+        self.usesTLS = usesTLS
+        self.path = path
+    }
+
+    /// Human-readable representation handy for logs and debug overlays.
+    public var addressDescription: String {
+        var description = "\(host):\(port)"
+        if usesTLS {
+            description.append(" (tls)")
+        }
+        return description
+    }
+}
+
+/// Future dedicated-server toggles (Phase 7) live here so the config format remains stable while the
+/// runtime is still headless/testing only. `nil` means the options don't apply to the current build.
+@frozen
+public struct DedicatedServerOptions: Sendable, Codable, Equatable {
+    public var regionHint: String?
+    public var advertisesLobby: Bool
+    public var metricsEndpoint: URL?
+    public var autoSuspendAfterSecondsIdle: UInt32?
+
+    public init(
+        regionHint: String? = nil,
+        advertisesLobby: Bool = false,
+        metricsEndpoint: URL? = nil,
+        autoSuspendAfterSecondsIdle: UInt32? = nil
+    ) {
+        self.regionHint = regionHint
+        self.advertisesLobby = advertisesLobby
+        self.metricsEndpoint = metricsEndpoint
+        self.autoSuspendAfterSecondsIdle = autoSuspendAfterSecondsIdle
+    }
+}
+
+/// Network policies and endpoints that let the runtime coordinate between clients, hosts, and servers.
+@frozen
+public struct NetworkConfiguration: Sendable, Codable, Equatable {
+    public enum EndpointRole: String, Codable, Sendable, CaseIterable {
+        case commands
+        case snapshots
+        case timeSync
+        case discovery
+    }
+
+    public var authorityMode: EngineAuthorityMode
+    public var commandEndpoint: NetworkEndpoint?
+    public var snapshotEndpoint: NetworkEndpoint?
+    public var timeSyncEndpoint: NetworkEndpoint?
+    public var discoveryEndpoint: NetworkEndpoint?
+    public var autoConnect: Bool
+    public var supportsPeerToPeerFallback: Bool
+    public var dedicatedServer: DedicatedServerOptions?
+
+    public init(
+        authorityMode: EngineAuthorityMode = .singlePlayer,
+        commandEndpoint: NetworkEndpoint? = nil,
+        snapshotEndpoint: NetworkEndpoint? = nil,
+        timeSyncEndpoint: NetworkEndpoint? = nil,
+        discoveryEndpoint: NetworkEndpoint? = nil,
+        autoConnect: Bool = true,
+        supportsPeerToPeerFallback: Bool = true,
+        dedicatedServer: DedicatedServerOptions? = nil
+    ) {
+        self.authorityMode = authorityMode
+        self.commandEndpoint = commandEndpoint
+        self.snapshotEndpoint = snapshotEndpoint
+        self.timeSyncEndpoint = timeSyncEndpoint
+        self.discoveryEndpoint = discoveryEndpoint
+        self.autoConnect = autoConnect
+        self.supportsPeerToPeerFallback = supportsPeerToPeerFallback
+        self.dedicatedServer = dedicatedServer
+    }
+
+    public func endpoint(for role: EndpointRole) -> NetworkEndpoint? {
+        switch role {
+        case .commands: return commandEndpoint
+        case .snapshots: return snapshotEndpoint
+        case .timeSync: return timeSyncEndpoint
+        case .discovery: return discoveryEndpoint
+        }
+    }
+
+    public mutating func setEndpoint(_ endpoint: NetworkEndpoint?, for role: EndpointRole) {
+        switch role {
+        case .commands: commandEndpoint = endpoint
+        case .snapshots: snapshotEndpoint = endpoint
+        case .timeSync: timeSyncEndpoint = endpoint
+        case .discovery: discoveryEndpoint = endpoint
+        }
+    }
+}
+
+/// Renderer toggle flags used by the RealityKit layer (`Sources/NumenRealityKit`). Keeping them inside
+/// NumenCore means the runtime can configure the renderer without taking on UIKit/RealityKit imports.
+@frozen
+public struct RealityKitHookConfiguration: Sendable, Codable, Equatable {
+    public enum CallbackDispatch: String, Codable, Sendable {
+        case automatic
+        case mainActor
+        case detached
+    }
+
+    public var isRendererEnabled: Bool
+    public var automaticallyCreatesDefaultScene: Bool
+    public var interpolationDelayTicks: UInt16
+    public var callbackDispatch: CallbackDispatch
+    public var hookIdentifier: String?
+
+    public init(
+        isRendererEnabled: Bool = true,
+        automaticallyCreatesDefaultScene: Bool = true,
+        interpolationDelayTicks: UInt16 = 2,
+        callbackDispatch: CallbackDispatch = .automatic,
+        hookIdentifier: String? = nil
+    ) {
+        self.isRendererEnabled = isRendererEnabled
+        self.automaticallyCreatesDefaultScene = automaticallyCreatesDefaultScene
+        self.interpolationDelayTicks = interpolationDelayTicks
+        self.callbackDispatch = callbackDispatch
+        self.hookIdentifier = hookIdentifier
+    }
+}
+
+/// Debug toggles intentionally live next to the runtime config so tools can diff/persist them.
+@frozen
+public struct DebugConfiguration: Sendable, Codable, Equatable {
+    public enum Verbosity: String, Codable, Sendable {
+        case silent
+        case error
+        case warning
+        case info
+        case debug
+        case trace
+    }
+
+    public var logVerbosity: Verbosity
+    public var enableDeterminismChecks: Bool
+    public var enableNetworkTracing: Bool
+    public var enableRuntimeMetrics: Bool
+
+    public init(
+        logVerbosity: Verbosity = .info,
+        enableDeterminismChecks: Bool = true,
+        enableNetworkTracing: Bool = false,
+        enableRuntimeMetrics: Bool = true
+    ) {
+        self.logVerbosity = logVerbosity
+        self.enableDeterminismChecks = enableDeterminismChecks
+        self.enableNetworkTracing = enableNetworkTracing
+        self.enableRuntimeMetrics = enableRuntimeMetrics
+    }
+}
+
+/// Aggregate container consumed by `NumenEngine` and higher level app/tooling code. Sub-configs are
+/// intentionally value types so they can be diffed or serialized during tooling workflows.
+@frozen
+public struct EngineConfiguration: Sendable, Codable, Equatable {
+    public var simulation: SimulationConfiguration
+    public var prediction: PredictionConfiguration
+    public var networking: NetworkConfiguration
+    public var renderer: RealityKitHookConfiguration
+    public var debug: DebugConfiguration
+
+    public init(
+        simulation: SimulationConfiguration = SimulationConfiguration(),
+        prediction: PredictionConfiguration = PredictionConfiguration(),
+        networking: NetworkConfiguration = NetworkConfiguration(),
+        renderer: RealityKitHookConfiguration = RealityKitHookConfiguration(),
+        debug: DebugConfiguration = DebugConfiguration()
+    ) {
+        self.simulation = simulation
+        self.prediction = prediction
+        self.networking = networking
+        self.renderer = renderer
+        self.debug = debug
+    }
+}
