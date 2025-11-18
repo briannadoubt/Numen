@@ -1,0 +1,387 @@
+import NumenCore
+
+/// Authoritative container that owns the deterministic simulation state.
+///
+/// Invariants enforced by `WorldState`:
+/// - Entity records are stored in ascending `EntityID` order so that snapshot
+///   serialization emits a stable byte stream across runs.
+/// - Pending events are drained in FIFO order grouped by `scheduledTick`,
+///   keeping gameplay scripting deterministic regardless of enqueue timing.
+/// - Randomness must be derived from `parameters.randomSeed` so copies of the
+///   state can deterministically replay future ticks.
+/// - The type is a Swift struct composed of value semantics which gives us
+///   copy-on-write behavior for delta generation and debugging snapshots.
+public struct WorldState: Sendable, Equatable {
+    public var parameters: Parameters
+    public private(set) var tick: Tick
+    public private(set) var timestamp: SimTime
+
+    private var entityStorage: EntityStorage
+    private var pendingEvents: [PendingEvent]
+    private var nextEventIdentifier: EventID
+
+    public init(
+        tick: Tick = .zero,
+        timestamp: SimTime = .zero,
+        parameters: Parameters = .standard
+    ) {
+        self.parameters = parameters
+        self.tick = tick
+        self.timestamp = timestamp
+        self.entityStorage = EntityStorage()
+        self.pendingEvents = []
+        self.nextEventIdentifier = 0
+    }
+}
+
+// MARK: - Tick & Time Management
+
+public extension WorldState {
+    /// Advances the deterministic clock. The caller decides whether to use the
+    /// configured timestep or provide a custom delta (useful during replays).
+    mutating func advanceTick(by amount: Tick.RawValue = 1, timeDelta: SimTime? = nil) {
+        precondition(amount > 0, "Tick advancement must be positive")
+        tick = tick.advanced(by: amount)
+        let delta = timeDelta ?? SimTime(rawValue: parameters.fixedTimeStep.rawValue &* amount)
+        timestamp = timestamp.advanced(by: delta)
+    }
+
+    /// Overrides the current tick/time, for example when loading an existing
+    /// session. The method guards against moving time backwards.
+    mutating func synchronizeClock(tick newTick: Tick, timestamp newTimestamp: SimTime) {
+        precondition(newTick >= tick, "Simulation tick cannot move backwards")
+        precondition(newTimestamp >= timestamp, "Simulation time cannot move backwards")
+        tick = newTick
+        timestamp = newTimestamp
+    }
+}
+
+// MARK: - Entity APIs
+
+public extension WorldState {
+    var entityCount: Int { entityStorage.count }
+    var orderedEntities: [Entity] { entityStorage.entities }
+
+    /// Returns `true` when the world currently tracks the supplied entity.
+    func containsEntity(_ id: EntityID) -> Bool {
+        entityStorage.contains(id)
+    }
+
+    /// Fetches the entity state for read-only inspection.
+    func entity(withID id: EntityID) -> Entity? {
+        entityStorage.entity(for: id)
+    }
+
+    /// Upserts an entire entity payload, enforcing deterministic ordering and
+    /// capacity checks. Returns the previous record when replacing an entity.
+    @discardableResult
+    mutating func upsert(entity: Entity) -> Entity? {
+        if !containsEntity(entity.id) {
+            precondition(entityStorage.count < parameters.maxEntityCount, "WorldState reached max entity capacity")
+        }
+        return entityStorage.upsert(entity)
+    }
+
+    /// Provides an ergonomic way to mutate an entity in-place without emitting
+    /// reference types or exposing internal storage.
+    @discardableResult
+    mutating func modifyEntity(withID id: EntityID, _ body: (inout Entity) -> Void) -> Entity? {
+        entityStorage.modify(id: id, body)
+    }
+
+    /// Removes the entity with the supplied identifier, returning it for use in
+    /// diffing or resource cleanup.
+    @discardableResult
+    mutating func removeEntity(withID id: EntityID) -> Entity? {
+        entityStorage.remove(id: id)
+    }
+
+    mutating func removeAllEntities() {
+        entityStorage.removeAll()
+    }
+}
+
+// MARK: - Pending Events
+
+public extension WorldState {
+    typealias EventID = UInt64
+
+    var pendingEventCount: Int { pendingEvents.count }
+
+    /// Enqueues a deterministic event and returns its identifier so callers can
+    /// correlate acknowledgements or test expectations.
+    @discardableResult
+    mutating func enqueueEvent(
+        _ kind: PendingEvent.Kind,
+        scheduledTick: Tick? = nil,
+        timestamp eventTimestamp: SimTime? = nil
+    ) -> PendingEvent {
+        let nextID = nextEventIdentifier
+        nextEventIdentifier &+= 1
+        let scheduled = scheduledTick ?? tick
+        let timestamp = eventTimestamp ?? self.timestamp
+        let event = PendingEvent(id: nextID, scheduledTick: scheduled, timestamp: timestamp, kind: kind)
+        insertEventOrdered(event)
+        return event
+    }
+
+    /// Drains pending events in the deterministic ordering described at the top
+    /// of the file. The buffer keeps its capacity to minimize allocations.
+    mutating func drainPendingEvents() -> [PendingEvent] {
+        let drained = pendingEvents
+        pendingEvents.removeAll(keepingCapacity: true)
+        return drained
+    }
+}
+
+// MARK: - Snapshot + Delta Support
+
+public extension WorldState {
+    /// Generates a `WorldSnapshot` compatible with the networking code. This is
+    /// the recommended way to export state for debugging/serialization.
+    func makeSnapshot() -> WorldSnapshot {
+        WorldSnapshot(
+            tick: tick,
+            timestamp: timestamp,
+            version: parameters.snapshotVersion,
+            entities: entityStorage.entities.map { $0.toSnapshotEntity() }
+        )
+    }
+
+    /// Computes a `DeltaUpdate` relative to a baseline world. The helper keeps
+    /// entity/component ordering deterministic by reusing `EntityID` sorting.
+    func delta(since baseline: WorldState) -> DeltaUpdate {
+        var changes: [DeltaUpdate.EntityChange] = []
+
+        for entity in entityStorage.entities {
+            if let previous = baseline.entityStorage.entity(for: entity.id) {
+                if previous.components != entity.components {
+                    changes.append(
+                        DeltaUpdate.EntityChange(
+                            entity: entity.id,
+                            operation: .upsert,
+                            components: entity.components
+                        )
+                    )
+                }
+            } else {
+                changes.append(
+                    DeltaUpdate.EntityChange(
+                        entity: entity.id,
+                        operation: .upsert,
+                        components: entity.components
+                    )
+                )
+            }
+        }
+
+        for entity in baseline.entityStorage.entities where entityStorage.entity(for: entity.id) == nil {
+            changes.append(
+                DeltaUpdate.EntityChange(
+                    entity: entity.id,
+                    operation: .remove,
+                    components: []
+                )
+            )
+        }
+
+        return DeltaUpdate(
+            tick: tick,
+            timestamp: timestamp,
+            version: parameters.snapshotVersion,
+            entityChanges: changes
+        )
+    }
+}
+
+// MARK: - Nested Types
+
+public extension WorldState {
+    struct Parameters: Sendable, Hashable {
+        public var fixedTimeStep: SimTime
+        public var randomSeed: UInt64
+        public var maxEntityCount: Int
+        public var snapshotVersion: UInt32
+
+        public init(
+            fixedTimeStep: SimTime = Parameters.defaultFixedTimeStep,
+            randomSeed: UInt64 = 0,
+            maxEntityCount: Int = 2_048,
+            snapshotVersion: UInt32 = WorldSnapshot.initialVersion
+        ) {
+            precondition(maxEntityCount > 0, "WorldState requires at least one entity slot")
+            self.fixedTimeStep = fixedTimeStep
+            self.randomSeed = randomSeed
+            self.maxEntityCount = maxEntityCount
+            self.snapshotVersion = snapshotVersion
+        }
+
+        public static let defaultFixedTimeStep = SimTime.seconds(1.0 / 60.0)
+        public static let standard = Parameters()
+    }
+
+    struct Entity: Sendable, Equatable {
+        public var id: EntityID
+        public var components: [WorldSnapshot.ComponentState]
+
+        public init(id: EntityID, components: [WorldSnapshot.ComponentState] = []) {
+            self.id = id
+            self.components = components.sorted(by: Entity.componentOrdering)
+        }
+
+        /// Upserts a component payload while keeping ordering deterministic.
+        public mutating func upsertComponent(_ component: WorldSnapshot.ComponentState) {
+            if let index = components.firstIndex(where: { $0.identifier == component.identifier }) {
+                components[index] = component
+            } else {
+                let insertionIndex = components.firstIndex(where: { $0.identifier.rawValue >= component.identifier.rawValue }) ?? components.endIndex
+                components.insert(component, at: insertionIndex)
+            }
+        }
+
+        @discardableResult
+        public mutating func removeComponent(with identifier: ComponentIdentifier) -> Bool {
+            guard let index = components.firstIndex(where: { $0.identifier == identifier }) else {
+                return false
+            }
+            components.remove(at: index)
+            return true
+        }
+
+        public func component(with identifier: ComponentIdentifier) -> WorldSnapshot.ComponentState? {
+            components.first(where: { $0.identifier == identifier })
+        }
+
+        fileprivate func toSnapshotEntity() -> WorldSnapshot.EntityState {
+            WorldSnapshot.EntityState(entity: id, components: components)
+        }
+
+        private static func componentOrdering(
+            _ lhs: WorldSnapshot.ComponentState,
+            _ rhs: WorldSnapshot.ComponentState
+        ) -> Bool {
+            lhs.identifier.rawValue < rhs.identifier.rawValue
+        }
+    }
+
+    struct PendingEvent: Sendable, Equatable {
+        public enum Kind: Sendable, Equatable {
+            /// Player input that has been validated but not yet consumed. Routed
+            /// through here so deterministic playback can include input events.
+            case playerCommand(PlayerCommand)
+            /// Generic hooks for internal scripting, serialized using the same
+            /// component payload wrapper that snapshots rely on.
+            case marker(ComponentIdentifier, WorldSnapshot.ComponentPayload)
+        }
+
+        public let id: EventID
+        public let scheduledTick: Tick
+        public let timestamp: SimTime
+        public let kind: Kind
+    }
+}
+
+// MARK: - Private Storage Helpers
+
+private extension WorldState {
+    mutating func insertEventOrdered(_ event: PendingEvent) {
+        var lowerBound = 0
+        var upperBound = pendingEvents.count
+        while lowerBound < upperBound {
+            let mid = (lowerBound + upperBound) / 2
+            let candidate = pendingEvents[mid]
+            if candidate.precedes(event) {
+                lowerBound = mid + 1
+            } else {
+                upperBound = mid
+            }
+        }
+        pendingEvents.insert(event, at: lowerBound)
+    }
+}
+
+private extension WorldState.PendingEvent {
+    func precedes(_ other: WorldState.PendingEvent) -> Bool {
+        if scheduledTick == other.scheduledTick {
+            return id < other.id
+        }
+        return scheduledTick < other.scheduledTick
+    }
+}
+
+// MARK: - Entity Storage
+
+private extension WorldState {
+    struct EntityStorage: Sendable, Equatable {
+        private(set) var ordered: [Entity] = []
+        private var indices: [EntityID: Int] = [:]
+
+        var count: Int { ordered.count }
+        var entities: [Entity] { ordered }
+
+        func contains(_ id: EntityID) -> Bool {
+            indices[id] != nil
+        }
+
+        func entity(for id: EntityID) -> Entity? {
+            guard let index = indices[id] else { return nil }
+            return ordered[index]
+        }
+
+        @discardableResult
+        mutating func upsert(_ entity: Entity) -> Entity? {
+            if let index = indices[entity.id] {
+                let previous = ordered[index]
+                ordered[index] = entity
+                return previous
+            }
+
+            let insertionIndex = orderedInsertionIndex(for: entity.id)
+            ordered.insert(entity, at: insertionIndex)
+            rebuildIndices(startingAt: insertionIndex)
+            return nil
+        }
+
+        @discardableResult
+        mutating func modify(id: EntityID, _ body: (inout Entity) -> Void) -> Entity? {
+            guard let index = indices[id] else { return nil }
+            var copy = ordered[index]
+            body(&copy)
+            ordered[index] = copy
+            return copy
+        }
+
+        @discardableResult
+        mutating func remove(id: EntityID) -> Entity? {
+            guard let index = indices.removeValue(forKey: id) else { return nil }
+            let removed = ordered.remove(at: index)
+            rebuildIndices(startingAt: index)
+            return removed
+        }
+
+        mutating func removeAll() {
+            ordered.removeAll(keepingCapacity: true)
+            indices.removeAll(keepingCapacity: true)
+        }
+
+        private func orderedInsertionIndex(for id: EntityID) -> Int {
+            var lowerBound = 0
+            var upperBound = ordered.count
+            while lowerBound < upperBound {
+                let mid = (lowerBound + upperBound) / 2
+                if ordered[mid].id < id {
+                    lowerBound = mid + 1
+                } else {
+                    upperBound = mid
+                }
+            }
+            return lowerBound
+        }
+
+        private mutating func rebuildIndices(startingAt start: Int) {
+            for idx in start..<ordered.count {
+                indices[ordered[idx].id] = idx
+            }
+        }
+    }
+}
