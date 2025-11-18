@@ -179,11 +179,51 @@ public struct SimTime: Sendable, Hashable, Codable, ExpressibleByIntegerLiteral,
         self.init(rawValue: try container.decode(RawValue.self))
     }
 
-    public func advanced(bySeconds seconds: Double) -> SimTime {
+public func advanced(bySeconds seconds: Double) -> SimTime {
         advanced(by: SimTime.seconds(seconds))
     }
 
     public static func < (lhs: SimTime, rhs: SimTime) -> Bool {
         lhs.rawValue < rhs.rawValue
+    }
+}
+
+extension EntityID: NumenBinaryCodable {
+    public func encode(to encoder: inout NumenCodec.BinaryEncoder) throws {
+        encoder.write(rawValue)
+    }
+
+    public init(from decoder: inout NumenCodec.BinaryDecoder) throws {
+        self.init(rawValue: try decoder.readUInt64())
+    }
+}
+
+extension PlayerID: NumenBinaryCodable {
+    public func encode(to encoder: inout NumenCodec.BinaryEncoder) throws {
+        encoder.write(rawValue)
+    }
+
+    public init(from decoder: inout NumenCodec.BinaryDecoder) throws {
+        self.init(rawValue: try decoder.readUInt32())
+    }
+}
+
+extension Tick: NumenBinaryCodable {
+    public func encode(to encoder: inout NumenCodec.BinaryEncoder) throws {
+        encoder.write(rawValue)
+    }
+
+    public init(from decoder: inout NumenCodec.BinaryDecoder) throws {
+        self.init(rawValue: try decoder.readUInt64())
+    }
+}
+
+extension SimTime: NumenBinaryCodable {
+    public func encode(to encoder: inout NumenCodec.BinaryEncoder) throws {
+        encoder.write(rawValue)
+    }
+
+    public init(from decoder: inout NumenCodec.BinaryDecoder) throws {
+        self.init(rawValue: try decoder.readUInt64())
     }
 }

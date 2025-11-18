@@ -326,3 +326,88 @@ private extension PlayerCommand {
         KeyboardKey.escape.identifier
     ]
 }
+
+extension PlayerCommand.Vector: NumenBinaryCodable {
+    public func encode(to encoder: inout NumenCodec.BinaryEncoder) throws {
+        encoder.write(x)
+        encoder.write(y)
+    }
+
+    public init(from decoder: inout NumenCodec.BinaryDecoder) throws {
+        self.init(x: try decoder.readFloat(), y: try decoder.readFloat())
+    }
+}
+
+extension PlayerCommand.AxisMetadata: NumenBinaryCodable {
+    public func encode(to encoder: inout NumenCodec.BinaryEncoder) throws {
+        encoder.write(playerUUID != nil)
+        if let uuid = playerUUID {
+            encoder.write(uuid: uuid)
+        }
+        try encoder.write(string: sourceDevice)
+        try encoder.write(string: sourceElement)
+        encoder.write(rawValue)
+        encoder.write(originalTimestamp)
+    }
+
+    public init(from decoder: inout NumenCodec.BinaryDecoder) throws {
+        let hasUUID = try decoder.readBool()
+        let uuid = hasUUID ? try decoder.readUUID() : nil
+        let sourceDevice = try decoder.readString()
+        let sourceElement = try decoder.readString()
+        let rawValue = try decoder.readDouble()
+        let originalTimestamp = try decoder.readDouble()
+        self.init(
+            playerUUID: uuid,
+            sourceDevice: sourceDevice,
+            sourceElement: sourceElement,
+            rawValue: rawValue,
+            originalTimestamp: originalTimestamp
+        )
+    }
+}
+
+extension PlayerCommand.Actions: NumenBinaryCodable {
+    public func encode(to encoder: inout NumenCodec.BinaryEncoder) throws {
+        encoder.write(rawValue)
+    }
+
+    public init(from decoder: inout NumenCodec.BinaryDecoder) throws {
+        self.init(rawValue: try decoder.readUInt16())
+    }
+}
+
+extension PlayerCommand: NumenBinaryCodable {
+    public func encode(to encoder: inout NumenCodec.BinaryEncoder) throws {
+        encoder.write(schemaVersion)
+        try playerID.encode(to: &encoder)
+        try tick.encode(to: &encoder)
+        try issuedAt.encode(to: &encoder)
+        try movement.encode(to: &encoder)
+        try look.encode(to: &encoder)
+        try actions.encode(to: &encoder)
+        try metadata.encode(to: &encoder)
+    }
+
+    public init(from decoder: inout NumenCodec.BinaryDecoder) throws {
+        let schemaVersion = try decoder.readUInt8()
+        let playerID = try PlayerID(from: &decoder)
+        let tick = try Tick(from: &decoder)
+        let issuedAt = try SimTime(from: &decoder)
+        let movement = try Vector(from: &decoder)
+        let look = try Vector(from: &decoder)
+        let actions = try Actions(from: &decoder)
+        let metadata = try AxisMetadata(from: &decoder)
+
+        self.init(
+            schemaVersion: schemaVersion,
+            playerID: playerID,
+            tick: tick,
+            issuedAt: issuedAt,
+            movement: movement,
+            look: look,
+            actions: actions,
+            metadata: metadata
+        )
+    }
+}

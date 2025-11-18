@@ -22,6 +22,11 @@ Not started (blocked on Phase 0 completion).
 - `in-progress/` – move cards here once active work starts for this phase.
 - `done/` – archive completed artifacts plus follow-up notes.
 
+**Task Sequencing**
+- Always select the backlog card with the lowest leading numeral (e.g., `01-...`, `02-...`) before starting new work.
+- Do not branch off a higher-numbered card if a lower-numbered file still lives in `backlog/`.
+- If the lowest-numbered card is already in `in-progress/`, finish it (move to `done/`) before beginning the next numeral.
+
 **References**
 - project/ROADMAP.md
 - project/ARCHITECTURE.md

@@ -196,3 +196,192 @@ public extension DeltaUpdate {
         public static let passthrough = CompressionHint(strategy: .none)
     }
 }
+
+extension ComponentIdentifier: NumenBinaryCodable {
+    public func encode(to encoder: inout NumenCodec.BinaryEncoder) throws {
+        try encoder.write(string: rawValue)
+    }
+
+    public init(from decoder: inout NumenCodec.BinaryDecoder) throws {
+        self.init(rawValue: try decoder.readString())
+    }
+}
+
+extension WorldSnapshot.ComponentPayload: NumenBinaryCodable {
+    public func encode(to encoder: inout NumenCodec.BinaryEncoder) throws {
+        try encoder.write(lengthPrefixedData: Data(bytes))
+    }
+
+    public init(from decoder: inout NumenCodec.BinaryDecoder) throws {
+        let data = try decoder.readLengthPrefixedData()
+        self.init(bytes: Array(data))
+    }
+}
+
+extension WorldSnapshot.ComponentState: NumenBinaryCodable {
+    public func encode(to encoder: inout NumenCodec.BinaryEncoder) throws {
+        try identifier.encode(to: &encoder)
+        try payload.encode(to: &encoder)
+    }
+
+    public init(from decoder: inout NumenCodec.BinaryDecoder) throws {
+        let identifier = try ComponentIdentifier(from: &decoder)
+        let payload = try WorldSnapshot.ComponentPayload(from: &decoder)
+        self.init(identifier: identifier, payload: payload)
+    }
+}
+
+extension WorldSnapshot.EntityState: NumenBinaryCodable {
+    public func encode(to encoder: inout NumenCodec.BinaryEncoder) throws {
+        try entity.encode(to: &encoder)
+        guard components.count <= Int(UInt16.max) else {
+            throw NumenCodec.Binary.Error.lengthOverflow(components.count)
+        }
+        encoder.write(UInt16(components.count))
+        for component in components {
+            try component.encode(to: &encoder)
+        }
+    }
+
+    public init(from decoder: inout NumenCodec.BinaryDecoder) throws {
+        let entity = try EntityID(from: &decoder)
+        let count = Int(try decoder.readUInt16())
+        var components: [WorldSnapshot.ComponentState] = []
+        components.reserveCapacity(count)
+        for _ in 0..<count {
+            components.append(try WorldSnapshot.ComponentState(from: &decoder))
+        }
+        self.init(entity: entity, components: components)
+    }
+}
+
+extension WorldSnapshot: NumenBinaryCodable {
+    public func encode(to encoder: inout NumenCodec.BinaryEncoder) throws {
+        try tick.encode(to: &encoder)
+        try timestamp.encode(to: &encoder)
+        encoder.write(version)
+        guard entities.count <= Int(UInt32.max) else {
+            throw NumenCodec.Binary.Error.lengthOverflow(entities.count)
+        }
+        encoder.write(UInt32(entities.count))
+        for entity in entities {
+            try entity.encode(to: &encoder)
+        }
+    }
+
+    public init(from decoder: inout NumenCodec.BinaryDecoder) throws {
+        let tick = try Tick(from: &decoder)
+        let timestamp = try SimTime(from: &decoder)
+        let version = try decoder.readUInt32()
+        let count = Int(try decoder.readUInt32())
+        var entities: [WorldSnapshot.EntityState] = []
+        entities.reserveCapacity(count)
+        for _ in 0..<count {
+            entities.append(try WorldSnapshot.EntityState(from: &decoder))
+        }
+        self.init(tick: tick, timestamp: timestamp, version: version, entities: entities)
+    }
+}
+
+extension DeltaUpdate.EntityChange: NumenBinaryCodable {
+    public func encode(to encoder: inout NumenCodec.BinaryEncoder) throws {
+        try entity.encode(to: &encoder)
+        switch operation {
+        case .upsert:
+            encoder.write(UInt8(0))
+        case .remove:
+            encoder.write(UInt8(1))
+        }
+        guard components.count <= Int(UInt16.max) else {
+            throw NumenCodec.Binary.Error.lengthOverflow(components.count)
+        }
+        encoder.write(UInt16(components.count))
+        for component in components {
+            try component.encode(to: &encoder)
+        }
+    }
+
+    public init(from decoder: inout NumenCodec.BinaryDecoder) throws {
+        let entity = try EntityID(from: &decoder)
+        let opRaw = try decoder.readUInt8()
+        let operation: Operation
+        switch opRaw {
+        case 0:
+            operation = .upsert
+        case 1:
+            operation = .remove
+        default:
+            throw NumenCodec.Binary.Error.invalidDiscriminator(opRaw)
+        }
+
+        let count = Int(try decoder.readUInt16())
+        var components: [WorldSnapshot.ComponentState] = []
+        components.reserveCapacity(count)
+        for _ in 0..<count {
+            components.append(try WorldSnapshot.ComponentState(from: &decoder))
+        }
+
+        self.init(entity: entity, operation: operation, components: components)
+    }
+}
+
+extension DeltaUpdate.CompressionHint: NumenBinaryCodable {
+    public func encode(to encoder: inout NumenCodec.BinaryEncoder) throws {
+        switch strategy {
+        case .none:
+            encoder.write(UInt8(0))
+        case .reserved:
+            encoder.write(UInt8(1))
+        }
+        encoder.write(dictionaryVersion != nil)
+        if let version = dictionaryVersion {
+            encoder.write(version)
+        }
+    }
+
+    public init(from decoder: inout NumenCodec.BinaryDecoder) throws {
+        let strategyRaw = try decoder.readUInt8()
+        let strategy: Strategy
+        switch strategyRaw {
+        case 0:
+            strategy = .none
+        case 1:
+            strategy = .reserved
+        default:
+            throw NumenCodec.Binary.Error.invalidDiscriminator(strategyRaw)
+        }
+        let hasDictionary = try decoder.readBool()
+        let dictionaryVersion = hasDictionary ? try decoder.readUInt16() : nil
+        self.init(strategy: strategy, dictionaryVersion: dictionaryVersion)
+    }
+}
+
+extension DeltaUpdate: NumenBinaryCodable {
+    public func encode(to encoder: inout NumenCodec.BinaryEncoder) throws {
+        try tick.encode(to: &encoder)
+        try timestamp.encode(to: &encoder)
+        encoder.write(version)
+        guard entityChanges.count <= Int(UInt32.max) else {
+            throw NumenCodec.Binary.Error.lengthOverflow(entityChanges.count)
+        }
+        encoder.write(UInt32(entityChanges.count))
+        for change in entityChanges {
+            try change.encode(to: &encoder)
+        }
+        try compressionHint.encode(to: &encoder)
+    }
+
+    public init(from decoder: inout NumenCodec.BinaryDecoder) throws {
+        let tick = try Tick(from: &decoder)
+        let timestamp = try SimTime(from: &decoder)
+        let version = try decoder.readUInt32()
+        let count = Int(try decoder.readUInt32())
+        var changes: [DeltaUpdate.EntityChange] = []
+        changes.reserveCapacity(count)
+        for _ in 0..<count {
+            changes.append(try DeltaUpdate.EntityChange(from: &decoder))
+        }
+        let hint = try DeltaUpdate.CompressionHint(from: &decoder)
+        self.init(tick: tick, timestamp: timestamp, version: version, entityChanges: changes, compressionHint: hint)
+    }
+}
