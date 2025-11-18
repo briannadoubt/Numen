@@ -1,0 +1,127 @@
+import Foundation
+import NumenCore
+import Testing
+@testable import NumenSimulation
+
+@Test func entityStateCodableRoundTripPreservesData() async throws {
+    var attributes = EntityState.Attributes()
+    attributes.upsertValue(.init(current: 75, minimum: 0, maximum: 100, regenPerSecond: 5), for: "health")
+    attributes.upsertValue(.init(current: 40, minimum: 0, maximum: 50), for: "energy")
+
+    let state = EntityState(
+        id: 42,
+        transform: SimTransform(
+            position: SimVec3(x: 1, y: 2, z: 3),
+            rotation: SimAngle(degrees: 90),
+            scale: SimVec3(x: 1, y: 2, z: 1)
+        ),
+        kinematics: .init(
+            linearVelocity: SimVec3(x: 5, y: 0, z: 0),
+            linearAcceleration: SimVec3(x: 1, y: 0, z: 0),
+            angularVelocity: SimAngle(degrees: 30),
+            damping: 0.25
+        ),
+        attributes: attributes,
+        flags: [.isPlayerControlled, .isVisible],
+        controllingPlayer: PlayerID(rawValue: 7)
+    )
+
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    let data = try encoder.encode(state)
+    let decoded = try JSONDecoder().decode(EntityState.self, from: data)
+
+    #expect(decoded == state)
+}
+
+@Test func attributesMaintainDeterministicOrderingAndInterpolation() async throws {
+    var attributes = EntityState.Attributes()
+    attributes.upsertValue(.init(current: 10, maximum: 20), for: "shield")
+    attributes.upsertValue(.init(current: 80, maximum: 100), for: "health")
+    attributes.upsertValue(.init(current: 30, maximum: 50), for: "energy")
+
+    let orderedKeys = attributes.orderedEntries.map(\.key.rawValue)
+    #expect(orderedKeys == ["energy", "health", "shield"])
+
+    attributes.modifyValue(for: "health") { value in
+        value.current = 90
+    }
+
+    var other = EntityState.Attributes()
+    other.upsertValue(.init(current: 0, maximum: 0), for: "energy")
+    other.upsertValue(.init(current: 10, maximum: 10), for: "stamina")
+
+    let blended = attributes.interpolated(to: other, t: 0.5)
+    #expect(SimMath.isApproximatelyEqual(blended.value(for: "health")?.current ?? -1, 45))
+    #expect(SimMath.isApproximatelyEqual(blended.value(for: "stamina")?.current ?? -1, 5))
+}
+
+@Test func componentRoundTripHydratesEquivalentEntityState() async throws {
+    var attributes = EntityState.Attributes()
+    attributes.upsertValue(.init(current: 35, minimum: 0, maximum: 50, regenPerSecond: 1), for: "energy")
+    attributes.upsertValue(.init(current: 100, minimum: 0, maximum: 100), for: "health")
+
+    let original = EntityState(
+        id: 99,
+        transform: SimTransform(position: SimVec3(x: 10, y: 0, z: -4)),
+        kinematics: .init(
+            linearVelocity: SimVec3(x: 0, y: 0, z: 12),
+            linearAcceleration: SimVec3(x: 0, y: 0, z: -1),
+            angularVelocity: SimAngle(degrees: 10),
+            damping: 0.1
+        ),
+        attributes: attributes,
+        flags: [.isAuthoritative, .isDynamic],
+        controllingPlayer: PlayerID(rawValue: 3)
+    )
+
+    let components = original.makeSnapshotComponents()
+    let snapshotEntity = WorldSnapshot.EntityState(entity: original.id, components: components)
+    let reconstructed = EntityState(snapshotEntity: snapshotEntity)
+
+    #expect(reconstructed == original)
+}
+
+@Test func interpolationBlendsSpatialValuesDeterministically() async throws {
+    let start = EntityState(
+        id: 1,
+        transform: SimTransform(position: SimVec3(x: 0, y: 0, z: 0)),
+        kinematics: .init(linearVelocity: SimVec3(x: 0, y: 0, z: 10))
+    )
+
+    let end = EntityState(
+        id: 1,
+        transform: SimTransform(position: SimVec3(x: 10, y: 0, z: 0), rotation: SimAngle(degrees: 90)),
+        kinematics: .init(
+            linearVelocity: SimVec3(x: 10, y: 0, z: 0),
+            angularVelocity: SimAngle(degrees: 90),
+            damping: 0.5
+        )
+    )
+
+    let midpoint = start.interpolated(to: end, t: 0.5)
+    #expect(SimMath.isApproximatelyEqual(midpoint.transform.position.x, 5))
+    #expect(SimMath.isApproximatelyEqual(midpoint.kinematics.linearVelocity.x, 5))
+    #expect(midpoint.kinematics.angularVelocity.isApproximatelyEqual(to: SimAngle(degrees: 45)))
+    #expect(midpoint.flags == [])
+}
+
+@Test func worldStateEntityBridgesEntityState() async throws {
+    var attributes = EntityState.Attributes()
+    attributes.upsertValue(.init(current: 5, maximum: 5), for: "ammo")
+
+    let state = EntityState(
+        id: 10,
+        attributes: attributes,
+        flags: [.isVisible]
+    )
+
+    var entity = WorldState.Entity(state: state)
+    #expect(entity.entityState == state)
+
+    var mutated = entity.entityState
+    mutated.flags.insert(.isInvulnerable)
+    entity.entityState = mutated
+
+    #expect(entity.entityState.flags.contains(.isInvulnerable))
+}

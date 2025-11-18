@@ -2,7 +2,7 @@
 
 - **Phase:** Phase 2 — Deterministic Simulation Kernel
 - **Goal Reference:** Build NumenSimulation as a headless, pure, deterministic runtime
-- **Status:** Not started
+- **Status:** In Progress
 - **Owner:** TBD
 
 ## Objective
@@ -13,6 +13,12 @@ Define the core `EntityState` data model capturing positions, velocities, attrib
 - Schema supports deterministic ordering (stable arrays or ID-indexed maps).
 - Codable + Equatable conformances allow states to be recorded, diffed, and reloaded.
 - Inline documentation explains how new components should extend the schema.
+
+## Working Notes
+- [ ] Place `EntityState` scaffolding in `NumenSimulation` with only `NumenCore` dependencies.
+- [ ] Ensure deterministic ordering support for collection storage.
+- [ ] Add Codable + Equatable conformance plus diff/reload helpers.
+- [ ] Document schema extension guidance inline.
 
 ## Implementation Notes
 - Keep component data minimal for now; Phase 5 will add rendering metadata through RealityKit.
