@@ -1,0 +1,88 @@
+{
+  "description": "Two-player strafing session that exercises collision clamps and look deltas.",
+  "randomSeed": 1337,
+  "fixedTimeStepSeconds": 0.0166666667,
+  "snapshotIntervalTicks": 1,
+  "ticksToSimulate": 14,
+  "worldBounds": {
+    "minimum": { "x": -5.0, "y": -1.0, "z": -5.0 },
+    "maximum": { "x": 5.0, "y": 1.0, "z": 5.0 }
+  },
+  "staticSolids": [
+    {
+      "minimum": { "x": -0.75, "y": -1.0, "z": -0.25 },
+      "maximum": { "x": 0.75, "y": 1.0, "z": 0.25 }
+    }
+  ],
+  "players": [
+    {
+      "playerID": 1,
+      "entityID": 101,
+      "spawn": { "x": -2.5, "y": 0.5, "z": -1.5 },
+      "rotationDegrees": 0,
+      "collisionHalfExtents": { "x": 0.4, "y": 0.4, "z": 0.4 },
+      "attributes": [
+        { "key": "health", "current": 90, "minimum": 0, "maximum": 100, "regenPerSecond": 5 },
+        { "key": "energy", "current": 40, "minimum": 0, "maximum": 100, "regenPerSecond": 2 }
+      ]
+    },
+    {
+      "playerID": 2,
+      "entityID": 202,
+      "spawn": { "x": 2.25, "y": 0.5, "z": 1.25 },
+      "rotationDegrees": 180,
+      "collisionHalfExtents": { "x": 0.45, "y": 0.45, "z": 0.45 },
+      "attributes": [
+        { "key": "health", "current": 75, "minimum": 0, "maximum": 100, "regenPerSecond": 3 },
+        { "key": "shield", "current": 30, "minimum": 0, "maximum": 50, "regenPerSecond": 1 }
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "playerID": 1,
+      "tick": 0,
+      "issuedAtSeconds": 0.0,
+      "movement": { "x": 0.0, "y": 1.0 },
+      "metadata": { "sourceDevice": "keyboard", "sourceElement": "w", "rawValue": 1.0, "originalTimestamp": 0.0 }
+    },
+    {
+      "playerID": 2,
+      "tick": 0,
+      "issuedAtSeconds": 0.0002,
+      "movement": { "x": 0.0, "y": -1.0 },
+      "metadata": { "sourceDevice": "keyboard", "sourceElement": "s", "rawValue": 1.0, "originalTimestamp": 0.0002 }
+    },
+    {
+      "playerID": 1,
+      "tick": 2,
+      "issuedAtSeconds": 0.033,
+      "movement": { "x": 1.0, "y": 0.0 },
+      "look": { "x": 0.35, "y": 0.0 },
+      "metadata": { "sourceDevice": "mouse", "sourceElement": "deltaX", "rawValue": 0.35, "originalTimestamp": 0.033 }
+    },
+    {
+      "playerID": 2,
+      "tick": 3,
+      "issuedAtSeconds": 0.05,
+      "movement": { "x": -1.0, "y": 0.0 },
+      "actions": ["jump"],
+      "metadata": { "sourceDevice": "controller", "sourceElement": "stick", "rawValue": -1.0, "originalTimestamp": 0.05 }
+    },
+    {
+      "playerID": 1,
+      "tick": 5,
+      "issuedAtSeconds": 0.083,
+      "movement": { "x": 0.0, "y": 1.0 },
+      "metadata": { "sourceDevice": "keyboard", "sourceElement": "w", "rawValue": 1.0, "originalTimestamp": 0.083 }
+    },
+    {
+      "playerID": 2,
+      "tick": 6,
+      "issuedAtSeconds": 0.1,
+      "movement": { "x": 0.0, "y": -1.0 },
+      "look": { "x": -0.25, "y": 0.0 },
+      "metadata": { "sourceDevice": "controller", "sourceElement": "stick", "rawValue": -1.0, "originalTimestamp": 0.1 }
+    }
+  ]
+}
