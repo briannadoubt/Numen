@@ -62,8 +62,9 @@ private struct DeterminismPlaybackHarness {
 
         for _ in 0..<log.ticksToSimulate {
             let currentTick = world.tick
-            let commands = feeder.commands(for: currentTick)
-            if !commands.isEmpty {
+            while true {
+                let commands = feeder.commands(for: currentTick)
+                guard !commands.isEmpty else { break }
                 InputApplication.apply(commands, to: &world)
             }
             movementSystem.step(world: &world)
@@ -90,63 +91,49 @@ private struct CommandFeeder {
     }
 
     private var mode: Mode
-    private var recordedPerTick: [Tick: [PlayerCommand]]
-    private var backlog: [PlayerCommand]
+    private var commandsPerTick: [Tick: [PlayerCommand]]
     private var burstLimit: Int
 
     init(commands: [PlayerCommand], mode playbackMode: DeterminismPlaybackHarness.PlaybackMode) {
-        var perTick: [Tick: [PlayerCommand]] = [:]
-        for command in commands {
-            perTick[command.tick, default: []].append(command)
-        }
-        recordedPerTick = perTick
-        backlog = []
-        burstLimit = 0
+        var perTick: [Tick: [PlayerCommand]] = Dictionary(grouping: commands, by: \.tick)
+        commandsPerTick = perTick
+        burstLimit = Int.max
 
         switch playbackMode {
         case .recordedOrder:
             mode = .recorded
         case let .shuffled(seed, burst):
             var generator = SeededDeterministicGenerator(seed: seed)
-            backlog = commands
-            backlog.shuffle(using: &generator)
+            var shuffledPerTick: [Tick: [PlayerCommand]] = [:]
+            for (tick, bucket) in perTick {
+                var copy = bucket
+                copy.shuffle(using: &generator)
+                shuffledPerTick[tick] = copy
+            }
+            commandsPerTick = shuffledPerTick
             let resolvedBurst = max(1, burst)
-            mode = .shuffled(seed: seed, burst: resolvedBurst)
             burstLimit = resolvedBurst
+            mode = .shuffled(seed: seed, burst: resolvedBurst)
         }
     }
 
     mutating func commands(for tick: Tick) -> [PlayerCommand] {
-        switch mode {
-        case .recorded:
-            defer { recordedPerTick[tick] = nil }
-            return recordedPerTick[tick] ?? []
-        case .shuffled:
-            var ready: [PlayerCommand] = []
-            var remaining: [PlayerCommand] = []
-            var allowance = burstLimit
-
-            for command in backlog {
-                if allowance > 0 && command.tick <= tick {
-                    ready.append(command)
-                    allowance -= 1
-                } else {
-                    remaining.append(command)
-                }
-            }
-
-            backlog = remaining
-            return ready
+        guard var bucket = commandsPerTick[tick], !bucket.isEmpty else {
+            return []
         }
+        let limit = min(bucket.count, burstLimit)
+        let ready = Array(bucket.prefix(limit))
+        bucket.removeFirst(limit)
+        if bucket.isEmpty {
+            commandsPerTick.removeValue(forKey: tick)
+        } else {
+            commandsPerTick[tick] = bucket
+        }
+        return ready
     }
 
     var hasPendingCommands: Bool {
-        switch mode {
-        case .recorded:
-            return !recordedPerTick.isEmpty
-        case .shuffled:
-            return !backlog.isEmpty
-        }
+        commandsPerTick.values.contains { !$0.isEmpty }
     }
 }
 
@@ -374,11 +361,7 @@ private struct RecordedCommandLog: Decodable {
     var commands: [CommandRecord]
 
     static func load(named resource: String) throws -> RecordedCommandLog {
-        guard let url = Bundle.module.url(
-            forResource: resource,
-            withExtension: "json",
-            subdirectory: "command-logs"
-        ) else {
+        guard let url = locateResource(named: resource) else {
             throw RuntimeError("Missing command log resource: \(resource)")
         }
         let data = try Data(contentsOf: url)
@@ -440,6 +423,28 @@ private struct RecordedCommandLog: Decodable {
             }
         }
         return mask
+    }
+}
+
+private extension RecordedCommandLog {
+    static func locateResource(named resource: String) -> URL? {
+        let bundle = Bundle.module
+        // SwiftPM CLI keeps folder hierarchy, while Xcode flattens processed resources.
+        // Try structured lookup first, then fall back to flattened naming to keep both paths working.
+        if let url = bundle.url(
+            forResource: resource,
+            withExtension: "json",
+            subdirectory: "command-logs"
+        ) {
+            return url
+        }
+        if let url = bundle.url(
+            forResource: "command-logs/\(resource)",
+            withExtension: "json"
+        ) {
+            return url
+        }
+        return bundle.url(forResource: resource, withExtension: "json")
     }
 }
 
