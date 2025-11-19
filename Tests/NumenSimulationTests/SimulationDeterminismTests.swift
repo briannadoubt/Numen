@@ -95,7 +95,7 @@ private struct CommandFeeder {
     private var burstLimit: Int
 
     init(commands: [PlayerCommand], mode playbackMode: DeterminismPlaybackHarness.PlaybackMode) {
-        var perTick: [Tick: [PlayerCommand]] = Dictionary(grouping: commands, by: \.tick)
+        let perTick: [Tick: [PlayerCommand]] = Dictionary(grouping: commands, by: \.tick)
         commandsPerTick = perTick
         burstLimit = Int.max
 
@@ -173,12 +173,12 @@ private func assertDeterministicEquality(
         let rhsEmission = emissions.1
         if let diff = SnapshotDiff.describe(lhsEmission.snapshot, rhsEmission.snapshot) {
             Issue.record("Snapshot mismatch at emission #\(index) (\(context)): \(diff)")
-            #expect(false)
+            #expect(Bool(false))
         }
         if lhsEmission.delta != rhsEmission.delta {
             let diff = DeltaDiff.describe(lhsEmission.delta, rhsEmission.delta)
             Issue.record("Delta mismatch at emission #\(index) (\(context)): \(diff)")
-            #expect(false)
+            #expect(Bool(false))
         }
     }
 }
@@ -369,7 +369,7 @@ private struct RecordedCommandLog: Decodable {
     }
 
     func makeWorld() -> WorldState {
-        var parameters = WorldState.Parameters(
+        let parameters = WorldState.Parameters(
             fixedTimeStep: SimTime.seconds(fixedTimeStepSeconds),
             randomSeed: randomSeed
         )
