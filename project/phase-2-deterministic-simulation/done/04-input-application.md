@@ -2,8 +2,13 @@
 
 - **Phase:** Phase 2 — Deterministic Simulation Kernel
 - **Goal Reference:** Build NumenSimulation as a headless, pure, deterministic runtime
-- **Status:** Not started
-- **Owner:** TBD
+- **Status:** Done/Complete
+- **Owner:** Codex
+
+## Working Notes
+- [x] API surface matches `apply(_:to:)` expectations
+- [x] Deterministic batching + ordering documented
+- [x] Command log replay tests cover deterministic expectations
 
 ## Objective
 Create deterministic routines that apply `PlayerCommand` instances to `EntityState`/`WorldState`, producing predictable results for identical command sequences.

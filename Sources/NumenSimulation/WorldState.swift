@@ -202,18 +202,21 @@ public extension WorldState {
         public var randomSeed: UInt64
         public var maxEntityCount: Int
         public var snapshotVersion: UInt32
+        public var input: InputApplication.Parameters
 
         public init(
             fixedTimeStep: SimTime = Parameters.defaultFixedTimeStep,
             randomSeed: UInt64 = 0,
             maxEntityCount: Int = 2_048,
-            snapshotVersion: UInt32 = WorldSnapshot.initialVersion
+            snapshotVersion: UInt32 = WorldSnapshot.initialVersion,
+            input: InputApplication.Parameters = .standard
         ) {
             precondition(maxEntityCount > 0, "WorldState requires at least one entity slot")
             self.fixedTimeStep = fixedTimeStep
             self.randomSeed = randomSeed
             self.maxEntityCount = maxEntityCount
             self.snapshotVersion = snapshotVersion
+            self.input = input
         }
 
         public static let defaultFixedTimeStep = SimTime.seconds(1.0 / 60.0)
@@ -300,13 +303,15 @@ public extension WorldState.Parameters {
         simulation configuration: SimulationConfiguration,
         randomSeed: UInt64 = 0,
         maxEntityCount: Int = 2_048,
-        snapshotVersion: UInt32 = WorldSnapshot.initialVersion
+        snapshotVersion: UInt32 = WorldSnapshot.initialVersion,
+        input: InputApplication.Parameters = .standard
     ) {
         self.init(
             fixedTimeStep: configuration.fixedTimeStep,
             randomSeed: randomSeed,
             maxEntityCount: maxEntityCount,
-            snapshotVersion: snapshotVersion
+            snapshotVersion: snapshotVersion,
+            input: input
         )
     }
 }
