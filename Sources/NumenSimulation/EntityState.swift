@@ -70,10 +70,24 @@ public extension EntityState {
 
         public func interpolated(to other: Kinematics, t: Float) -> Kinematics {
             let clamped = SimMath.clamp01(t)
+            let interpolatedMaxSpeedOverride: Float?
+            // Preserve entity-specific clamp overrides during interpolation so snapshot blending
+            // never reverts to the global default unless the target intentionally clears it.
+            switch (maxSpeedOverride, other.maxSpeedOverride) {
+            case let (.some(lhs), .some(rhs)):
+                interpolatedMaxSpeedOverride = lhs + (rhs - lhs) * clamped
+            case let (.some(lhs), .none):
+                interpolatedMaxSpeedOverride = clamped < 1 ? lhs : nil
+            case let (.none, .some(rhs)):
+                interpolatedMaxSpeedOverride = clamped > 0 ? rhs : nil
+            case (.none, .none):
+                interpolatedMaxSpeedOverride = nil
+            }
             return Kinematics(
                 linearVelocity: linearVelocity.lerp(to: other.linearVelocity, t: clamped),
                 linearAcceleration: linearAcceleration.lerp(to: other.linearAcceleration, t: clamped),
                 angularVelocity: angularVelocity.lerp(to: other.angularVelocity, t: clamped),
+                maxSpeedOverride: interpolatedMaxSpeedOverride,
                 damping: damping + (other.damping - damping) * clamped
             )
         }

@@ -117,6 +117,23 @@ import Testing
     #expect(midpoint.flags == [])
 }
 
+@Test func kinematicsInterpolationCarriesMaxSpeedOverrides() async throws {
+    let start = EntityState.Kinematics(maxSpeedOverride: 2)
+    let end = EntityState.Kinematics(maxSpeedOverride: 6)
+    let blended = start.interpolated(to: end, t: 0.25)
+    #expect(SimMath.isApproximatelyEqual(blended.maxSpeedOverride ?? -1, 3))
+
+    let cleared = start.interpolated(to: .init(maxSpeedOverride: nil), t: 1)
+    #expect(cleared.maxSpeedOverride == nil)
+
+    let mid = start.interpolated(to: .init(maxSpeedOverride: nil), t: 0.5)
+    #expect(mid.maxSpeedOverride == start.maxSpeedOverride)
+
+    let adopted = EntityState.Kinematics(maxSpeedOverride: nil)
+        .interpolated(to: .init(maxSpeedOverride: 4), t: 0.5)
+    #expect(adopted.maxSpeedOverride == 4)
+}
+
 @Test func worldStateEntityBridgesEntityState() async throws {
     var attributes = EntityState.Attributes()
     attributes.upsertValue(.init(current: 5, maximum: 5), for: "ammo")
