@@ -65,6 +65,21 @@ import Testing
     #expect(world == baseline)
 }
 
+@Test func maxSpeedOverridesPersistPerCommand() async throws {
+    var world = makeWorld()
+    world.upsert(entity: makePlayerEntity(entityID: 1, playerID: 1, position: .zero))
+    let command = PlayerCommand(playerID: 1, tick: world.tick, issuedAt: .zero, movement: .init(x: 0, y: 1))
+
+    let overrideParameters = InputApplication.Parameters(movementAcceleration: 1, maxSpeed: 3, velocityDamping: 0.1, lookSensitivity: 0)
+    InputApplication.apply(command, to: &world, parameters: overrideParameters)
+    var updated = try #require(world.entity(withID: 1)?.entityState)
+    #expect(updated.kinematics.maxSpeedOverride == overrideParameters.maxSpeed)
+
+    InputApplication.apply(command, to: &world)
+    updated = try #require(world.entity(withID: 1)?.entityState)
+    #expect(updated.kinematics.maxSpeedOverride == nil)
+}
+
 // MARK: - Helpers
 
 private func makeWorld() -> WorldState {

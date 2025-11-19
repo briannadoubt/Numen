@@ -311,6 +311,21 @@ import Testing
     #expect(abs(updated.kinematics.linearVelocity.z - 8) < tolerance)
 }
 
+@Test func perEntityMaxSpeedOverridesAreRespected() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1), input: .init(movementAcceleration: 10, maxSpeed: 10, velocityDamping: 0, lookSensitivity: 0)))
+    var entity = spawnDynamicEntity(id: 77, position: .zero, velocity: .zero)
+    entity.entityState.kinematics.linearAcceleration = SimVec3(x: 0, y: 0, z: 10)
+    entity.entityState.kinematics.maxSpeedOverride = 1.5
+    world.upsert(entity: entity)
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: 77)?.entityState)
+    #expect(abs(updated.kinematics.linearVelocity.z - 1.5) < tolerance)
+    #expect(abs(updated.transform.position.z - 1.5) < tolerance)
+}
+
 // MARK: - Helpers
 
 private let tolerance: Float = 1e-4

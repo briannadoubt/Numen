@@ -46,17 +46,23 @@ public extension EntityState {
         public var linearVelocity: SimVec3
         public var linearAcceleration: SimVec3
         public var angularVelocity: SimAngle
+        /// Optional per-entity override for the world's maximum speed. When `nil`,
+        /// the movement system falls back to the global profile stored in
+        /// `WorldState.Parameters.Input`.
+        public var maxSpeedOverride: Float?
         public var damping: Float
 
         public init(
             linearVelocity: SimVec3 = .zero,
             linearAcceleration: SimVec3 = .zero,
             angularVelocity: SimAngle = .zero,
+            maxSpeedOverride: Float? = nil,
             damping: Float = 0
         ) {
             self.linearVelocity = linearVelocity
             self.linearAcceleration = linearAcceleration
             self.angularVelocity = angularVelocity
+            self.maxSpeedOverride = maxSpeedOverride
             self.damping = damping
         }
 

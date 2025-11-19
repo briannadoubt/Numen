@@ -50,9 +50,10 @@ private extension MovementSystem {
         var velocity = kinematics.linearVelocity * (1 - damping)
         velocity = velocity + kinematics.linearAcceleration * deltaSeconds
 
-        if parameters.maxSpeed > 0 {
+        let maxSpeed = kinematics.maxSpeedOverride ?? parameters.maxSpeed
+        if maxSpeed > 0 {
             let planar = SimVec3(x: velocity.x, y: 0, z: velocity.z)
-                .clampedMagnitude(maxLength: parameters.maxSpeed)
+                .clampedMagnitude(maxLength: maxSpeed)
             velocity = SimVec3(x: planar.x, y: velocity.y, z: planar.z)
         }
 
