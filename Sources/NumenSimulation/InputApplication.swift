@@ -42,7 +42,13 @@ public enum InputApplication {
         let resolvedParameters = override ?? world.parameters.input
         let deltaSeconds = Float(world.parameters.fixedTimeStep.seconds)
         guard deltaSeconds > 0 else { return }
-        apply(command, to: &world, parameters: resolvedParameters, deltaSeconds: deltaSeconds)
+        apply(
+            command,
+            to: &world,
+            parameters: resolvedParameters,
+            parameterOverride: override,
+            deltaSeconds: deltaSeconds
+        )
     }
 
     /// Applies a batch of commands, sorting them deterministically so log order
@@ -71,7 +77,13 @@ public enum InputApplication {
         guard deltaSeconds > 0 else { return }
 
         for command in filtered {
-            apply(command, to: &world, parameters: resolvedParameters, deltaSeconds: deltaSeconds)
+            apply(
+                command,
+                to: &world,
+                parameters: resolvedParameters,
+                parameterOverride: override,
+                deltaSeconds: deltaSeconds
+            )
         }
     }
 }
@@ -83,6 +95,7 @@ private extension InputApplication {
         _ command: PlayerCommand,
         to world: inout WorldState,
         parameters: Parameters,
+        parameterOverride: Parameters?,
         deltaSeconds: Float
     ) {
         guard command.usesCurrentSchema else { return }
@@ -92,7 +105,13 @@ private extension InputApplication {
         world.modifyEntity(withID: entityID) { entity in
             var state = entity.entityState
             guard state.controllingPlayer == command.playerID else { return }
-            apply(command: command, to: &state, parameters: parameters, deltaSeconds: deltaSeconds)
+            apply(
+                command: command,
+                to: &state,
+                parameters: parameters,
+                parameterOverride: parameterOverride,
+                deltaSeconds: deltaSeconds
+            )
             entity.entityState = state
         }
     }
@@ -110,6 +129,7 @@ private extension InputApplication {
         command: PlayerCommand,
         to state: inout EntityState,
         parameters: Parameters,
+        parameterOverride: Parameters?,
         deltaSeconds: Float
     ) {
         var transform = state.transform
@@ -118,20 +138,10 @@ private extension InputApplication {
         let directionalAcceleration = planarDirection(for: command, rotation: transform.rotation)
             .clampedMagnitude(maxLength: 1)
             .multiplied(by: parameters.movementAcceleration)
-        let dampFactor = 1 - parameters.velocityDamping
-
-        var velocity = kinematics.linearVelocity * dampFactor
-        velocity = velocity + directionalAcceleration * deltaSeconds
-
-        if parameters.maxSpeed > 0 {
-            let horizontal = SimVec3(x: velocity.x, y: 0, z: velocity.z)
-                .clampedMagnitude(maxLength: parameters.maxSpeed)
-            velocity = SimVec3(x: horizontal.x, y: velocity.y, z: horizontal.z)
-        }
 
         kinematics.linearAcceleration = directionalAcceleration
-        kinematics.linearVelocity = velocity
-        transform.position = transform.position + velocity * deltaSeconds
+        kinematics.damping = SimMath.clamp(parameters.velocityDamping, min: 0, max: 1)
+        kinematics.maxSpeedOverride = parameterOverride?.maxSpeed
 
         if parameters.lookSensitivity > 0 && !command.look.isZero {
             let yawDelta = command.look.x * parameters.lookSensitivity

@@ -1,0 +1,367 @@
+import NumenCore
+import Testing
+@testable import NumenSimulation
+
+@Test func integratesVelocityUsingFixedStep() async throws {
+    let inputParameters = InputApplication.Parameters(movementAcceleration: 0, maxSpeed: 1, velocityDamping: 0)
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1), input: inputParameters))
+
+    let entityID: EntityID = 1
+    let entity = spawnDynamicEntity(
+        id: entityID,
+        position: .zero,
+        velocity: .zero,
+        acceleration: SimVec3(x: 5, y: 0, z: 0)
+    )
+    world.upsert(entity: entity)
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    #expect(abs(updated.kinematics.linearVelocity.x - 1) < tolerance)
+    #expect(abs(updated.transform.position.x - 1) < tolerance)
+    #expect(updated.kinematics.linearAcceleration == .zero)
+}
+
+@Test func headOnCollisionResolvesSymmetrically() async throws {
+    var worldA = makeHeadOnScenario()
+    var worldB = worldA
+
+    var systemA = MovementSystem()
+    var systemB = MovementSystem()
+    systemA.step(world: &worldA)
+    systemB.step(world: &worldB)
+
+    let left = try #require(worldA.entity(withID: 1)?.entityState)
+    let right = try #require(worldA.entity(withID: 2)?.entityState)
+
+    #expect(abs(left.transform.position.x + 0.5) < tolerance)
+    #expect(abs(right.transform.position.x - 0.5) < tolerance)
+    #expect(abs(left.kinematics.linearVelocity.x) < tolerance)
+    #expect(abs(right.kinematics.linearVelocity.x) < tolerance)
+    #expect(worldA == worldB)
+}
+
+@Test func coincidentCentersResolveDeterministically() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1)))
+    world.upsert(entity: spawnDynamicEntity(id: 1, position: .zero, velocity: .zero))
+    world.upsert(entity: spawnDynamicEntity(id: 2, position: .zero, velocity: .zero))
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let first = try #require(world.entity(withID: 1)?.entityState)
+    let second = try #require(world.entity(withID: 2)?.entityState)
+
+    #expect(first.transform.position.x < 0)
+    #expect(second.transform.position.x > 0)
+    #expect(abs(first.transform.position.z) < tolerance)
+    #expect(abs(second.transform.position.z) < tolerance)
+    #expect(abs(first.transform.position.x + second.transform.position.x) < tolerance)
+}
+
+@Test func diagonalOverlapsResolveAlongSmallestAxis() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1)))
+    world.upsert(entity: spawnDynamicEntity(id: 1, position: .zero, velocity: .zero))
+    world.upsert(entity: spawnDynamicEntity(id: 2, position: SimVec3(x: 0.05, y: 0, z: 0.45), velocity: .zero))
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let first = try #require(world.entity(withID: 1)?.entityState)
+    let second = try #require(world.entity(withID: 2)?.entityState)
+
+    let deltaX = abs((second.transform.position.x - first.transform.position.x) - 0.05)
+    #expect(deltaX < 0.15)
+    #expect(first.transform.position.z < 0)
+    #expect(second.transform.position.z > 0)
+    let zSeparation = abs(second.transform.position.z - first.transform.position.z)
+    #expect(zSeparation > abs(second.transform.position.x - first.transform.position.x))
+}
+
+@Test func offsetCollisionShapesRespectOffsets() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1)))
+    let offsetCollision = EntityState.Collision(offset: SimVec3(x: 0, y: 0, z: 0.5), halfExtents: SimVec3(x: 0.4, y: 0.4, z: 0.4))
+    world.upsert(entity: spawnDynamicEntity(id: 1, position: .zero, velocity: .zero, collision: offsetCollision))
+    world.upsert(entity: spawnDynamicEntity(id: 2, position: SimVec3(x: 0, y: 0, z: 0.7), velocity: .zero))
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let first = try #require(world.entity(withID: 1)?.entityState)
+    let second = try #require(world.entity(withID: 2)?.entityState)
+
+    #expect(first.transform.position.z < 0)
+    #expect(second.transform.position.z > 0.7)
+    let separation = second.transform.position.z - first.transform.position.z
+    #expect(separation > 1)
+}
+
+@Test func chainedEntitiesResolveTransitively() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1)))
+    world.upsert(entity: spawnDynamicEntity(id: 1, position: SimVec3(x: -0.75, y: 0, z: 0), velocity: SimVec3(x: 1, y: 0, z: 0)))
+    world.upsert(entity: spawnDynamicEntity(id: 2, position: .zero, velocity: .zero))
+    world.upsert(entity: spawnDynamicEntity(id: 3, position: SimVec3(x: 0.75, y: 0, z: 0), velocity: SimVec3(x: -1, y: 0, z: 0)))
+
+    var system = MovementSystem(maxCollisionResolutionPasses: 8)
+    system.step(world: &world)
+
+    let entities = [1, 2, 3].compactMap { world.entity(withID: EntityID(rawValue: UInt64($0)))?.entityState }
+    #expect(entities.count == 3)
+
+    let sortedPositions = entities.map { $0.transform.position.x }.sorted()
+    #expect((sortedPositions[1] - sortedPositions[0]) > 0.9)
+    #expect((sortedPositions[2] - sortedPositions[1]) > 0.9)
+    for entity in entities {
+        #expect(entity.kinematics.linearVelocity.isApproximatelyEqual(to: .zero, tolerance: tolerance))
+    }
+}
+
+@Test func stackedEntitiesResolveVertically() async throws {
+    var worldA = makeStackedScenario()
+    var worldB = worldA
+
+    var systemA = MovementSystem()
+    var systemB = MovementSystem()
+    systemA.step(world: &worldA)
+    systemB.step(world: &worldB)
+
+    let bottom = try #require(worldA.entity(withID: 1)?.entityState)
+    let top = try #require(worldA.entity(withID: 2)?.entityState)
+
+    let separation = top.transform.position.y - bottom.transform.position.y
+    #expect(abs(separation - 1.0) < tolerance)
+    #expect(abs(top.kinematics.linearVelocity.y) < tolerance)
+    #expect(abs(bottom.kinematics.linearVelocity.y) < tolerance)
+    #expect(worldA == worldB)
+}
+
+@Test func entitiesRespectWorldBounds() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1)))
+    world.collisionSpace.worldBounds = AxisAlignedBounds(center: .zero, halfExtents: SimVec3(x: 2, y: 2, z: 2))
+
+    let entityID: EntityID = 9
+    world.upsert(
+        entity: spawnDynamicEntity(
+            id: entityID,
+            position: SimVec3(x: 1.5, y: 0, z: 0),
+            velocity: SimVec3(x: 2, y: 0, z: 0)
+        )
+    )
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    #expect(abs(updated.transform.position.x - 1.5) < tolerance)
+    #expect(abs(updated.kinematics.linearVelocity.x) < tolerance)
+}
+
+@Test func worldBoundsClampNegativeEdge() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1)))
+    world.collisionSpace.worldBounds = AxisAlignedBounds(center: .zero, halfExtents: SimVec3(x: 2, y: 2, z: 2))
+
+    let entityID: EntityID = 10
+    world.upsert(
+        entity: spawnDynamicEntity(
+            id: entityID,
+            position: SimVec3(x: -1.5, y: 0, z: 0),
+            velocity: SimVec3(x: -3, y: 0, z: 0)
+        )
+    )
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    #expect(abs(updated.transform.position.x + 1.5) < tolerance)
+    #expect(abs(updated.kinematics.linearVelocity.x) < tolerance)
+}
+
+@Test func worldBoundsAllowExactEdgeResting() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1)))
+    world.collisionSpace.worldBounds = AxisAlignedBounds(center: .zero, halfExtents: SimVec3(x: 2, y: 2, z: 2))
+
+    let entityID: EntityID = 12
+    world.upsert(
+        entity: spawnDynamicEntity(
+            id: entityID,
+            position: SimVec3(x: -1.5, y: 0, z: 0),
+            velocity: .zero
+        )
+    )
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    #expect(abs(updated.transform.position.x + 1.5) < tolerance)
+}
+
+@Test func worldBoundsClampCorners() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1)))
+    world.collisionSpace.worldBounds = AxisAlignedBounds(center: .zero, halfExtents: SimVec3(x: 2, y: 2, z: 2))
+
+    let entityID: EntityID = 14
+    world.upsert(
+        entity: spawnDynamicEntity(
+            id: entityID,
+            position: SimVec3(x: 2.5, y: 0, z: -2.5),
+            velocity: SimVec3(x: 1, y: 0, z: -1)
+        )
+    )
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    #expect(abs(updated.transform.position.x - 1.5) < tolerance)
+    #expect(abs(updated.transform.position.z + 1.5) < tolerance)
+    #expect(abs(updated.kinematics.linearVelocity.x) < tolerance)
+    #expect(abs(updated.kinematics.linearVelocity.z) < tolerance)
+}
+
+@Test func staticSolidsResolveOverlaps() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1)))
+    world.collisionSpace.addStaticSolid(AxisAlignedBounds(center: .zero, halfExtents: SimVec3(x: 0.5, y: 0.5, z: 0.5)))
+
+    let entityID: EntityID = 11
+    world.upsert(
+        entity: spawnDynamicEntity(
+            id: entityID,
+            position: SimVec3(x: -1, y: 0, z: 0),
+            velocity: SimVec3(x: 1.3, y: 0, z: 0)
+        )
+    )
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    #expect(abs(updated.transform.position.x - 1.0) < tolerance)
+    #expect(abs(updated.kinematics.linearVelocity.x) < tolerance)
+}
+
+@Test func staticSolidsResolveSequentialOverlaps() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1)))
+    world.collisionSpace.addStaticSolid(AxisAlignedBounds(center: SimVec3(x: 0, y: 0, z: 0), halfExtents: SimVec3(x: 0.3, y: 0.5, z: 0.5)))
+    world.collisionSpace.addStaticSolid(AxisAlignedBounds(center: SimVec3(x: 0.5, y: 0, z: 0), halfExtents: SimVec3(x: 0.3, y: 0.5, z: 0.5)))
+
+    let entityID: EntityID = 15
+    world.upsert(
+        entity: spawnDynamicEntity(
+            id: entityID,
+            position: SimVec3(x: 0, y: 0, z: 0),
+            velocity: .zero,
+            halfExtents: SimVec3(x: 0.2, y: 0.5, z: 0.5)
+        )
+    )
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    #expect(updated.transform.position.x > 0.6)
+    #expect(abs(updated.kinematics.linearVelocity.x) < tolerance)
+}
+
+@Test func tallStackResolvesAllOverlaps() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1)))
+    for index in 0..<5 {
+        let position = SimVec3(x: 0, y: Float(index) * 0.8, z: 0)
+        let velocity = index == 0 ? SimVec3.zero : SimVec3(x: 0, y: -0.5, z: 0)
+        world.upsert(entity: spawnDynamicEntity(id: EntityID(rawValue: UInt64(index + 20)), position: position, velocity: velocity))
+    }
+
+    var system = MovementSystem(maxCollisionResolutionPasses: 10)
+    system.step(world: &world)
+
+    let positions = world.orderedEntities.sorted { $0.entityState.transform.position.y < $1.entityState.transform.position.y }
+        .map { $0.entityState.transform.position.y }
+
+    for (lower, upper) in zip(positions, positions.dropFirst()) {
+        #expect((upper - lower) >= 0.99)
+    }
+
+    for entity in world.orderedEntities {
+        #expect(entity.entityState.kinematics.linearVelocity.isApproximatelyEqual(to: .zero, tolerance: tolerance))
+    }
+}
+
+@Test func repeatedCommandsAccumulateDeterministically() async throws {
+    let inputParameters = InputApplication.Parameters(movementAcceleration: 1, maxSpeed: 999, velocityDamping: 0, lookSensitivity: 0)
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1), input: inputParameters))
+    let entityID: EntityID = 42
+    var entity = spawnDynamicEntity(id: entityID, position: .zero, velocity: .zero)
+    entity.entityState.controllingPlayer = 7
+    world.upsert(entity: entity)
+
+    var system = MovementSystem()
+    for _ in 0..<8 {
+        let command = PlayerCommand(playerID: 7, tick: world.tick, issuedAt: .zero, movement: .init(x: 0, y: 1))
+        InputApplication.apply(command, to: &world)
+        system.step(world: &world)
+        world.advanceTick()
+    }
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    let expectedPosition: Float = Float(8 * 9) / 2 // n(n+1)/2 with n = 8
+    #expect(abs(updated.transform.position.z - expectedPosition) < tolerance)
+    #expect(abs(updated.kinematics.linearVelocity.z - 8) < tolerance)
+}
+
+@Test func perEntityMaxSpeedOverridesAreRespected() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1), input: .init(movementAcceleration: 10, maxSpeed: 10, velocityDamping: 0, lookSensitivity: 0)))
+    var entity = spawnDynamicEntity(id: 77, position: .zero, velocity: .zero)
+    entity.entityState.kinematics.linearAcceleration = SimVec3(x: 0, y: 0, z: 10)
+    entity.entityState.kinematics.maxSpeedOverride = 1.5
+    world.upsert(entity: entity)
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: 77)?.entityState)
+    #expect(abs(updated.kinematics.linearVelocity.z - 1.5) < tolerance)
+    #expect(abs(updated.transform.position.z - 1.5) < tolerance)
+}
+
+// MARK: - Helpers
+
+private let tolerance: Float = 1e-4
+
+private func spawnDynamicEntity(
+    id: EntityID,
+    position: SimVec3,
+    velocity: SimVec3,
+    acceleration: SimVec3 = .zero,
+    halfExtents: SimVec3 = SimVec3(x: 0.5, y: 0.5, z: 0.5),
+    collision: EntityState.Collision? = nil
+) -> WorldState.Entity {
+    var state = EntityState(
+        id: id,
+        transform: SimTransform(position: position),
+        kinematics: .init(linearVelocity: velocity, linearAcceleration: acceleration),
+        flags: [.isDynamic]
+    )
+    if let collision {
+        state.collision = collision
+    } else {
+        state.collision = .init(offset: .zero, halfExtents: halfExtents)
+    }
+    return WorldState.Entity(state: state)
+}
+
+private func makeHeadOnScenario() -> WorldState {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1)))
+    world.upsert(entity: spawnDynamicEntity(id: 1, position: SimVec3(x: -1, y: 0, z: 0), velocity: SimVec3(x: 1, y: 0, z: 0)))
+    world.upsert(entity: spawnDynamicEntity(id: 2, position: SimVec3(x: 1, y: 0, z: 0), velocity: SimVec3(x: -1, y: 0, z: 0)))
+    return world
+}
+
+private func makeStackedScenario() -> WorldState {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1)))
+    world.upsert(entity: spawnDynamicEntity(id: 1, position: SimVec3(x: 0, y: 0, z: 0), velocity: .zero))
+    world.upsert(entity: spawnDynamicEntity(id: 2, position: SimVec3(x: 0, y: 1.2, z: 0), velocity: SimVec3(x: 0, y: -1, z: 0)))
+    return world
+}

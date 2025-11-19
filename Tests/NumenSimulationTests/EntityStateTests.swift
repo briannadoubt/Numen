@@ -82,6 +82,17 @@ import Testing
     #expect(reconstructed == original)
 }
 
+@Test func collisionComponentSerializesAndRoundTrips() async throws {
+    let collision = EntityState.Collision(offset: SimVec3(x: 0, y: 1, z: 0), halfExtents: SimVec3(x: 0.25, y: 0.75, z: 0.25))
+    let original = EntityState(id: 123, collision: collision)
+
+    let components = original.makeSnapshotComponents()
+    #expect(components.contains { $0.identifier.rawValue == "entity.collision" })
+
+    let reconstructed = EntityState(id: original.id, components: components)
+    #expect(reconstructed.collision == collision)
+}
+
 @Test func interpolationBlendsSpatialValuesDeterministically() async throws {
     let start = EntityState(
         id: 1,

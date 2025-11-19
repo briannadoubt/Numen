@@ -15,6 +15,7 @@ public struct WorldState: Sendable, Equatable {
     public var parameters: Parameters
     public private(set) var tick: Tick
     public private(set) var timestamp: SimTime
+    public var collisionSpace: CollisionSpace
 
     private var entityStorage: EntityStorage
     private var pendingEvents: [PendingEvent]
@@ -23,11 +24,13 @@ public struct WorldState: Sendable, Equatable {
     public init(
         tick: Tick = .zero,
         timestamp: SimTime = .zero,
-        parameters: Parameters = .standard
+        parameters: Parameters = .standard,
+        collisionSpace: CollisionSpace = .empty
     ) {
         self.parameters = parameters
         self.tick = tick
         self.timestamp = timestamp
+        self.collisionSpace = collisionSpace
         self.entityStorage = EntityStorage()
         self.pendingEvents = []
         self.nextEventIdentifier = 0
