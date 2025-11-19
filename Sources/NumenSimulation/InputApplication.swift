@@ -118,20 +118,9 @@ private extension InputApplication {
         let directionalAcceleration = planarDirection(for: command, rotation: transform.rotation)
             .clampedMagnitude(maxLength: 1)
             .multiplied(by: parameters.movementAcceleration)
-        let dampFactor = 1 - parameters.velocityDamping
-
-        var velocity = kinematics.linearVelocity * dampFactor
-        velocity = velocity + directionalAcceleration * deltaSeconds
-
-        if parameters.maxSpeed > 0 {
-            let horizontal = SimVec3(x: velocity.x, y: 0, z: velocity.z)
-                .clampedMagnitude(maxLength: parameters.maxSpeed)
-            velocity = SimVec3(x: horizontal.x, y: velocity.y, z: horizontal.z)
-        }
 
         kinematics.linearAcceleration = directionalAcceleration
-        kinematics.linearVelocity = velocity
-        transform.position = transform.position + velocity * deltaSeconds
+        kinematics.damping = SimMath.clamp(parameters.velocityDamping, min: 0, max: 1)
 
         if parameters.lookSensitivity > 0 && !command.look.isZero {
             let yawDelta = command.look.x * parameters.lookSensitivity

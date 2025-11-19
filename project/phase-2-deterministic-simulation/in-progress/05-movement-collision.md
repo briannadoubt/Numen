@@ -2,7 +2,7 @@
 
 - **Phase:** Phase 2 — Deterministic Simulation Kernel
 - **Goal Reference:** Build NumenSimulation as a headless, pure, deterministic runtime
-- **Status:** Not started
+- **Status:** In Progress
 - **Owner:** TBD
 
 ## Objective
@@ -13,6 +13,12 @@ Implement a starter movement system (velocity integration, simple acceleration) 
 - Collision framework supports AABB checks or simple shapes and resolves overlaps deterministically.
 - Systems run entirely inside `NumenSimulation` with no RealityKit dependencies.
 - Tests cover collision scenarios (head-on, stacked entities) and confirm identical outcomes across runs.
+
+## Work Checklist
+- [ ] Movement integrates velocity using fixed timestep with config clamps.
+- [ ] Deterministic AABB collision detection and resolution exists.
+- [ ] Logic stays within `NumenSimulation` layer.
+- [ ] Tests cover collision and deterministic runs.
 
 ## Implementation Notes
 - Provide hooks for future expansion (swept volumes, continuous collision) without over-engineering now.

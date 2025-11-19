@@ -17,6 +17,7 @@ public struct EntityState: Sendable, Codable, Equatable {
     public var attributes: Attributes
     public var flags: GameplayFlags
     public var controllingPlayer: PlayerID?
+    public var collision: Collision?
 
     public init(
         id: EntityID,
@@ -24,7 +25,8 @@ public struct EntityState: Sendable, Codable, Equatable {
         kinematics: Kinematics = .stationary,
         attributes: Attributes = .init(),
         flags: GameplayFlags = [],
-        controllingPlayer: PlayerID? = nil
+        controllingPlayer: PlayerID? = nil,
+        collision: Collision? = nil
     ) {
         self.id = id
         self.transform = transform
@@ -32,6 +34,7 @@ public struct EntityState: Sendable, Codable, Equatable {
         self.attributes = attributes
         self.flags = flags
         self.controllingPlayer = controllingPlayer
+        self.collision = collision
     }
 }
 
@@ -255,6 +258,36 @@ public extension EntityState {
 }
 
 public extension EntityState {
+    /// Describes a simple axis-aligned collision shape relative to the entity's origin. The offset
+    /// allows caller code to keep transforms centered however they prefer while still providing
+    /// stable bounds for physics queries.
+    @frozen
+    struct Collision: Sendable, Codable, Equatable {
+        public var offset: SimVec3
+        public var halfExtents: SimVec3
+
+        public init(offset: SimVec3 = .zero, halfExtents: SimVec3 = SimVec3(x: 0.5, y: 0.5, z: 0.5)) {
+            self.offset = offset
+            self.halfExtents = Collision.clampedHalfExtents(halfExtents)
+        }
+
+        public mutating func setHalfExtents(_ next: SimVec3) {
+            halfExtents = Collision.clampedHalfExtents(next)
+        }
+
+        public static let unitCube = Collision()
+
+        private static func clampedHalfExtents(_ extents: SimVec3) -> SimVec3 {
+            SimVec3(
+                x: max(0, extents.x),
+                y: max(0, extents.y),
+                z: max(0, extents.z)
+            )
+        }
+    }
+}
+
+public extension EntityState {
     /// Generates deterministic snapshot component payloads. Components are sorted by identifier so the
     /// resulting byte stream remains stable across platforms.
     func makeSnapshotComponents(
@@ -286,6 +319,13 @@ public extension EntityState {
             )
         ))
 
+        if let collision {
+            payloads.append(.init(
+                identifier: ComponentIdentifierNamespace.collision,
+                payload: encodeComponent(CollisionComponentPayload(collision: collision), encoder: encoder)
+            ))
+        }
+
         payloads.sort { $0.identifier.rawValue < $1.identifier.rawValue }
         return payloads
     }
@@ -313,6 +353,9 @@ public extension EntityState {
                 let payload: GameplayComponentPayload = decodeComponent(component, decoder: decoder)
                 flags = payload.flags
                 controllingPlayer = payload.controllingPlayer
+            case ComponentIdentifierNamespace.collision:
+                let payload: CollisionComponentPayload = decodeComponent(component, decoder: decoder)
+                collision = payload.collision
             default:
                 continue
             }
@@ -344,6 +387,7 @@ private extension EntityState {
         static let motion = ComponentIdentifier(rawValue: "entity.motion")
         static let attributes = ComponentIdentifier(rawValue: "entity.attributes")
         static let gameplay = ComponentIdentifier(rawValue: "entity.gameplay")
+        static let collision = ComponentIdentifier(rawValue: "entity.collision")
     }
 
     struct TransformComponentPayload: Codable {
@@ -361,6 +405,10 @@ private extension EntityState {
     struct GameplayComponentPayload: Codable {
         var flags: GameplayFlags
         var controllingPlayer: PlayerID?
+    }
+
+    struct CollisionComponentPayload: Codable {
+        var collision: Collision
     }
 
     func encodeComponent<T: Encodable>(

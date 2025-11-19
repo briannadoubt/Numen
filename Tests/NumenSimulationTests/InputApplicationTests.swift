@@ -15,11 +15,13 @@ import Testing
     )
 
     InputApplication.apply(command, to: &world)
+    var mover = MovementSystem()
+    mover.step(world: &world)
 
     let updated = world.entity(withID: entityID)?.entityState
     #expect(updated?.transform.position.z ?? 0 > 0)
     #expect(updated?.kinematics.linearVelocity.z ?? 0 > 0)
-    #expect(updated?.kinematics.linearAcceleration.z ?? 0 > 0)
+    #expect(updated?.kinematics.linearAcceleration == .zero)
 }
 
 @Test func applyingCommandsIgnoresUnknownPlayers() async throws {
@@ -69,7 +71,12 @@ private func makeWorld() -> WorldState {
     WorldState()
 }
 
-private func makePlayerEntity(entityID: EntityID, playerID: PlayerID, position: SimVec3) -> WorldState.Entity {
+private func makePlayerEntity(
+    entityID: EntityID,
+    playerID: PlayerID,
+    position: SimVec3,
+    collision: EntityState.Collision? = .unitCube
+) -> WorldState.Entity {
     var state = EntityState(
         id: entityID,
         transform: SimTransform(position: position),
@@ -78,5 +85,6 @@ private func makePlayerEntity(entityID: EntityID, playerID: PlayerID, position: 
         controllingPlayer: playerID
     )
     state.attributes = .init()
+    state.collision = collision
     return WorldState.Entity(state: state)
 }
