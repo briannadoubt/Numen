@@ -266,6 +266,29 @@ import Testing
     #expect(abs(updated.kinematics.linearVelocity.x) < tolerance)
 }
 
+@Test func tallStackResolvesAllOverlaps() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1)))
+    for index in 0..<5 {
+        let position = SimVec3(x: 0, y: Float(index) * 0.8, z: 0)
+        let velocity = index == 0 ? SimVec3.zero : SimVec3(x: 0, y: -0.5, z: 0)
+        world.upsert(entity: spawnDynamicEntity(id: EntityID(rawValue: UInt64(index + 20)), position: position, velocity: velocity))
+    }
+
+    var system = MovementSystem(maxCollisionResolutionPasses: 10)
+    system.step(world: &world)
+
+    let positions = world.orderedEntities.sorted { $0.entityState.transform.position.y < $1.entityState.transform.position.y }
+        .map { $0.entityState.transform.position.y }
+
+    for (lower, upper) in zip(positions, positions.dropFirst()) {
+        #expect((upper - lower) >= 0.99)
+    }
+
+    for entity in world.orderedEntities {
+        #expect(entity.entityState.kinematics.linearVelocity.isApproximatelyEqual(to: .zero, tolerance: tolerance))
+    }
+}
+
 @Test func repeatedCommandsAccumulateDeterministically() async throws {
     let inputParameters = InputApplication.Parameters(movementAcceleration: 1, maxSpeed: 999, velocityDamping: 0, lookSensitivity: 0)
     var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1), input: inputParameters))
