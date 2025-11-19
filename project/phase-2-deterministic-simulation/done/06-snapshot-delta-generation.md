@@ -2,7 +2,7 @@
 
 - **Phase:** Phase 2 — Deterministic Simulation Kernel
 - **Goal Reference:** Build NumenSimulation as a headless, pure, deterministic runtime
-- **Status:** In Progress
+- **Status:** Done/Complete
 - **Owner:** TBD
 
 ## Objective
@@ -23,8 +23,8 @@ Add APIs within `NumenSimulation` to capture full snapshots from `WorldState`, c
 - project/ARCHITECTURE.md data-flow diagrams
 
 ## Work Notes
-- [ ] Snapshot exporter emits detached `WorldSnapshot` instances.
-- [ ] Delta builder produces deterministic `DeltaUpdate` payloads.
-- [ ] Snapshot hooks support interval + on-demand triggers.
-- [ ] Tests confirm deltas replay later states exactly.
-- [ ] Instrumentation captures snapshot sizing metrics.
+- [x] Snapshot exporter emits detached `WorldSnapshot` instances via `SnapshotDeltaGenerator`.
+- [x] Delta builder produces deterministic `DeltaUpdate` payloads derived from prior snapshots.
+- [x] Snapshot hooks support interval + on-demand triggers (see generator configuration + `requestSnapshotNow`).
+- [x] Tests confirm deltas replay later states exactly (unit + integration suites).
+- [x] Instrumentation captures snapshot sizing metrics (entity/components/payload byte counts).
