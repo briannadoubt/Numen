@@ -2,7 +2,7 @@
 
 - **Phase:** Phase 2 — Deterministic Simulation Kernel
 - **Goal Reference:** Build NumenSimulation as a headless, pure, deterministic runtime
-- **Status:** In Progress
+- **Status:** Done/Complete
 - **Owner:** TBD
 
 ## Objective
@@ -19,10 +19,10 @@ Author automated tests proving that identical command sequences applied to the s
 - Document seeding strategy for any pseudo-random elements.
 
 ## Working Notes
-- [ ] Tests live under `Tests/NumenSimulationTests` or integration equivalent
-- [ ] Harness replays recorded command logs and diffs serialized snapshots/deltas
-- [ ] Deterministic across macOS + Linux (document seed handling)
-- [ ] Failure messaging highlights entity/component mismatches
+- [x] Tests live under `Tests/NumenSimulationTests` or integration equivalent
+- [x] Harness replays recorded command logs and diffs serialized snapshots/deltas
+- [x] Deterministic across macOS + Linux (document seed handling)
+- [x] Failure messaging highlights entity/component mismatches
 
 ## References
 - project/ROADMAP.md#phase-2-—-deterministic-simulation-kernel
