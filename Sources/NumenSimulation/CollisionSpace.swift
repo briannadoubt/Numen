@@ -92,13 +92,25 @@ public struct AxisAlignedBounds: Sendable, Codable, Equatable {
         let centerDelta = center - other.center
 
         if overlapX <= overlapY && overlapX <= overlapZ {
-            let direction: Float = centerDelta.x >= 0 ? 1 : -1
+            let direction = separationDirection(
+                centerDelta: centerDelta.x,
+                selfMin: minimum.x,
+                otherMin: other.minimum.x
+            )
             return SimVec3(x: overlapX * direction, y: 0, z: 0)
         } else if overlapY <= overlapX && overlapY <= overlapZ {
-            let direction: Float = centerDelta.y >= 0 ? 1 : -1
+            let direction = separationDirection(
+                centerDelta: centerDelta.y,
+                selfMin: minimum.y,
+                otherMin: other.minimum.y
+            )
             return SimVec3(x: 0, y: overlapY * direction, z: 0)
         } else {
-            let direction: Float = centerDelta.z >= 0 ? 1 : -1
+            let direction = separationDirection(
+                centerDelta: centerDelta.z,
+                selfMin: minimum.z,
+                otherMin: other.minimum.z
+            )
             return SimVec3(x: 0, y: 0, z: overlapZ * direction)
         }
     }
@@ -111,6 +123,15 @@ public struct AxisAlignedBounds: Sendable, Codable, Equatable {
 
     private static func clampedHalfExtents(_ extents: SimVec3) -> SimVec3 {
         SimVec3(x: max(0, extents.x), y: max(0, extents.y), z: max(0, extents.z))
+    }
+
+    private func separationDirection(centerDelta: Float, selfMin: Float, otherMin: Float) -> Float {
+        let tolerance = SimMath.defaultTolerance
+        if centerDelta > tolerance { return 1 }
+        if centerDelta < -tolerance { return -1 }
+        if selfMin < otherMin { return -1 }
+        if selfMin > otherMin { return 1 }
+        return -1
     }
 }
 
