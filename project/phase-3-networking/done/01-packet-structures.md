@@ -2,7 +2,7 @@
 
 - **Phase:** Phase 3 — Networking Protocol & Packets
 - **Goal Reference:** Formalize how the simulation state moves between peers
-- **Status:** In Progress
+- **Status:** Done/Complete
 - **Owner:** TBD
 
 ## Objective
@@ -19,10 +19,10 @@ Design Swift structs/enums for all multiplayer packets, capturing headers (versi
 - Reserve fields for future compatibility.
 
 ## Work Notes
-- [ ] Define four packet structs in `Sources/NumenNetwork` with doc comments
-- [ ] Reference `WorldSnapshot`, `DeltaUpdate`, `PlayerCommand` without duplicating schemas
-- [ ] Include tick/ack/latency metadata, esp. for `TimeSyncPacket`
-- [ ] Provide initializer/validation helpers covered by tests
+- [x] Define four packet structs in `Sources/NumenNetwork` with doc comments
+- [x] Reference `WorldSnapshot`, `DeltaUpdate`, `PlayerCommand` without duplicating schemas
+- [x] Include tick/ack/latency metadata, esp. for `TimeSyncPacket`
+- [x] Provide initializer/validation helpers covered by tests
 
 ## References
 - project/ROADMAP.md#phase-3-—-networking-protocol--packets
