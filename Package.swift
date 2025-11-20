@@ -74,7 +74,7 @@ let package = Package(
         ),
         .testTarget(
             name: "NumenNetworkTests",
-            dependencies: ["NumenNetwork"]
+            dependencies: ["NumenNetwork", "NumenCore"]
         ),
         .testTarget(
             name: "NumenRealityKitTests",
