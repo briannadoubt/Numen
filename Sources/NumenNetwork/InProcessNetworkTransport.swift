@@ -70,6 +70,9 @@ public actor InProcessNetworkTransport: NetworkTransport {
         default:
             await transition(to: .disconnecting(reason: reason))
             await transition(to: .disconnected(reason: reason))
+            if let peer {
+                await peer.handleRemoteDisconnect(reason ?? .peerUnavailable)
+            }
         }
     }
 
@@ -102,6 +105,16 @@ public actor InProcessNetworkTransport: NetworkTransport {
     private func receive(_ packet: NetworkPacket, from sender: NetworkPeer) async {
         guard state.isConnected else { return }
         await publish(.packetReceived(.init(packet: packet, remotePeer: sender)))
+    }
+
+    private func handleRemoteDisconnect(_ reason: NetworkTransportError) async {
+        switch state {
+        case .disconnecting, .disconnected:
+            return
+        default:
+            await transition(to: .disconnecting(reason: reason))
+            await transition(to: .disconnected(reason: reason))
+        }
     }
 
     private func transition(to newState: NetworkConnectionState) async {
