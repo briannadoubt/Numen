@@ -289,13 +289,20 @@ public actor InProcessNetworkTransport: NetworkTransport {
     private func orderedDelay(from baseline: ContinuousClock.Instant, combinedDelay: Duration) -> Duration {
         let arrivalWithoutOrdering = baseline.advanced(by: combinedDelay)
         let target: ContinuousClock.Instant
+        let clamped: Bool
         if let nextInstant = nextOrderedDeliveryInstant, nextInstant > arrivalWithoutOrdering {
             target = nextInstant
+            clamped = true
         } else {
             target = arrivalWithoutOrdering
+            clamped = false
         }
 
-        nextOrderedDeliveryInstant = target
+        if clamped {
+            nextOrderedDeliveryInstant = target.advanced(by: .nanoseconds(1))
+        } else {
+            nextOrderedDeliveryInstant = target
+        }
         return baseline.duration(to: target)
     }
 
