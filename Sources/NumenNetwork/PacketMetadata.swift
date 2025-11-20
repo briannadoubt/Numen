@@ -91,13 +91,6 @@ public struct PacketHeader: Sendable, Hashable, Codable {
             throw PacketValidationError.invalidTick(tick)
         }
 
-        guard acknowledgedSequence <= sequenceNumber else {
-            throw PacketValidationError.acknowledgementOutOfRange(
-                sequence: sequenceNumber,
-                ack: acknowledgedSequence
-            )
-        }
-
         guard reservedFlags == 0, reserved == 0 else {
             throw PacketValidationError.reservedBitsNonZero
         }
