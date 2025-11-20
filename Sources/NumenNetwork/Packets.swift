@@ -256,3 +256,142 @@ public struct TimeSyncPacket: Sendable, Codable {
         return self
     }
 }
+
+// MARK: - Binary Encoding
+
+extension CommandPacket: NumenBinaryCodable {
+    public func encode(to encoder: inout NumenCodec.BinaryEncoder) throws {
+        try header.encode(to: &encoder)
+        try sender.encode(to: &encoder)
+        guard commands.count <= Int(UInt16.max) else {
+            throw NumenCodec.Binary.Error.lengthOverflow(commands.count)
+        }
+        encoder.write(UInt16(commands.count))
+        for command in commands {
+            try command.encode(to: &encoder)
+        }
+        try predictionWindow.encode(to: &encoder)
+        encoder.write(reserved)
+    }
+
+    public init(from decoder: inout NumenCodec.BinaryDecoder) throws {
+        let header = try PacketHeader(from: &decoder)
+        try header.validate(expectedChannel: .commands)
+        let sender = try PlayerID(from: &decoder)
+        let count = Int(try decoder.readUInt16())
+        var commands: [PlayerCommand] = []
+        commands.reserveCapacity(count)
+        for _ in 0..<count {
+            commands.append(try PlayerCommand(from: &decoder))
+        }
+        let predictionWindow = try PredictionWindow(from: &decoder)
+        let reserved = try decoder.readUInt32()
+
+        self.init(
+            tick: header.tick,
+            sequenceNumber: header.sequenceNumber,
+            sender: sender,
+            commands: commands,
+            predictionWindow: predictionWindow,
+            acknowledgedSequence: header.acknowledgedSequence,
+            acknowledgementMask: header.acknowledgementMask,
+            reserved: reserved
+        )
+        self.header = header
+    }
+}
+
+extension SnapshotPacket: NumenBinaryCodable {
+    public func encode(to encoder: inout NumenCodec.BinaryEncoder) throws {
+        try header.encode(to: &encoder)
+        try snapshot.encode(to: &encoder)
+        try authoritativePeer.encode(to: &encoder)
+        try acknowledgedCommandTick.encode(to: &encoder)
+        encoder.write(reserved)
+    }
+
+    public init(from decoder: inout NumenCodec.BinaryDecoder) throws {
+        let header = try PacketHeader(from: &decoder)
+        try header.validate(expectedChannel: .snapshots)
+        let snapshot = try WorldSnapshot(from: &decoder)
+        let authoritativePeer = try PlayerID(from: &decoder)
+        let acknowledgedCommandTick = try Tick(from: &decoder)
+        let reserved = try decoder.readUInt32()
+
+        self.init(
+            snapshot: snapshot,
+            sequenceNumber: header.sequenceNumber,
+            authoritativePeer: authoritativePeer,
+            acknowledgedCommandTick: acknowledgedCommandTick,
+            acknowledgedSequence: header.acknowledgedSequence,
+            acknowledgementMask: header.acknowledgementMask,
+            reserved: reserved
+        )
+        self.header = header
+    }
+}
+
+extension DeltaPacket: NumenBinaryCodable {
+    public func encode(to encoder: inout NumenCodec.BinaryEncoder) throws {
+        try header.encode(to: &encoder)
+        try baselineTick.encode(to: &encoder)
+        try delta.encode(to: &encoder)
+        encoder.write(predictionWindow != nil)
+        if let window = predictionWindow {
+            try window.encode(to: &encoder)
+        }
+        encoder.write(reserved)
+    }
+
+    public init(from decoder: inout NumenCodec.BinaryDecoder) throws {
+        let header = try PacketHeader(from: &decoder)
+        try header.validate(expectedChannel: .deltas)
+        let baselineTick = try Tick(from: &decoder)
+        let delta = try DeltaUpdate(from: &decoder)
+        let hasPredictionWindow = try decoder.readBool()
+        let predictionWindow = hasPredictionWindow ? try PredictionWindow(from: &decoder) : nil
+        let reserved = try decoder.readUInt32()
+
+        self.init(
+            delta: delta,
+            baselineTick: baselineTick,
+            sequenceNumber: header.sequenceNumber,
+            acknowledgedSequence: header.acknowledgedSequence,
+            acknowledgementMask: header.acknowledgementMask,
+            predictionWindow: predictionWindow,
+            reserved: reserved
+        )
+        self.header = header
+    }
+}
+
+extension TimeSyncPacket: NumenBinaryCodable {
+    public func encode(to encoder: inout NumenCodec.BinaryEncoder) throws {
+        try header.encode(to: &encoder)
+        encoder.write(requestID)
+        try sender.encode(to: &encoder)
+        try latencySample.encode(to: &encoder)
+        encoder.write(reserved)
+    }
+
+    public init(from decoder: inout NumenCodec.BinaryDecoder) throws {
+        let header = try PacketHeader(from: &decoder)
+        try header.validate(expectedChannel: .timeSync)
+        let requestID = try decoder.readUInt32()
+        let sender = try PlayerID(from: &decoder)
+        let latencySample = try LatencySample(from: &decoder)
+        let reserved = try decoder.readUInt32()
+
+        self.init(
+            sequenceNumber: header.sequenceNumber,
+            tick: header.tick,
+            requestID: requestID,
+            sender: sender,
+            latencySample: latencySample,
+            acknowledgedSequence: header.acknowledgedSequence,
+            acknowledgementMask: header.acknowledgementMask,
+            reserved: reserved
+        )
+        self.header = header
+    }
+}

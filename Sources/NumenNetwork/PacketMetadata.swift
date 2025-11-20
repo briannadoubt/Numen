@@ -99,6 +99,46 @@ public struct PacketHeader: Sendable, Hashable, Codable {
     }
 }
 
+extension PacketHeader: NumenBinaryCodable {
+    public func encode(to encoder: inout NumenCodec.BinaryEncoder) throws {
+        encoder.write(schemaVersion)
+        encoder.write(channel.rawValue)
+        encoder.write(sequenceNumber)
+        encoder.write(acknowledgedSequence)
+        encoder.write(acknowledgementMask)
+        try tick.encode(to: &encoder)
+        encoder.write(reservedFlags)
+        encoder.write(reserved)
+    }
+
+    public init(from decoder: inout NumenCodec.BinaryDecoder) throws {
+        let schemaVersion = try decoder.readUInt16()
+        let channelRaw = try decoder.readUInt8()
+        guard let channel = Channel(rawValue: channelRaw) else {
+            throw PacketValidationError.inconsistentPayload("unknown channel \(channelRaw)")
+        }
+        let sequenceNumber = try decoder.readUInt32()
+        let acknowledgedSequence = try decoder.readUInt32()
+        let acknowledgementMask = try decoder.readUInt32()
+        let tick = try Tick(from: &decoder)
+        let reservedFlags = try decoder.readUInt16()
+        let reserved = try decoder.readUInt16()
+
+        self.init(
+            schemaVersion: schemaVersion,
+            channel: channel,
+            sequenceNumber: sequenceNumber,
+            acknowledgedSequence: acknowledgedSequence,
+            acknowledgementMask: acknowledgementMask,
+            tick: tick,
+            reservedFlags: reservedFlags,
+            reserved: reserved
+        )
+
+        _ = try validate(expectedChannel: channel)
+    }
+}
+
 /// Describes the ticks a peer is predicting locally versus the last known
 /// authoritative tick that has been confirmed by the host. Command/delta
 /// packets embed this metadata so the runtime knows whether speculative inputs
@@ -166,6 +206,31 @@ public struct PredictionWindow: Sendable, Hashable, Codable {
     }
 }
 
+extension PredictionWindow: NumenBinaryCodable {
+    public func encode(to encoder: inout NumenCodec.BinaryEncoder) throws {
+        try lastAuthoritativeTick.encode(to: &encoder)
+        try predictedTick.encode(to: &encoder)
+        encoder.write(predictionHorizon)
+        encoder.write(rollbackAllowance)
+    }
+
+    public init(from decoder: inout NumenCodec.BinaryDecoder) throws {
+        let lastAuthoritativeTick = try Tick(from: &decoder)
+        let predictedTick = try Tick(from: &decoder)
+        let predictionHorizon = try decoder.readUInt16()
+        let rollbackAllowance = try decoder.readUInt16()
+
+        self.init(
+            lastAuthoritativeTick: lastAuthoritativeTick,
+            predictedTick: predictedTick,
+            predictionHorizon: predictionHorizon,
+            rollbackAllowance: rollbackAllowance
+        )
+
+        _ = try validate()
+    }
+}
+
 /// Timestamp markers exchanged as part of the time-synchronization flow. The
 /// fields mirror the canonical "send → receive → echo → receive" ping cycle so
 /// round-trip/one-way latency and drift can be calculated without additional
@@ -215,5 +280,30 @@ public struct LatencySample: Sendable, Hashable, Codable {
         }
 
         return self
+    }
+}
+
+extension LatencySample: NumenBinaryCodable {
+    public func encode(to encoder: inout NumenCodec.BinaryEncoder) throws {
+        try localSentAt.encode(to: &encoder)
+        try remoteReceivedAt.encode(to: &encoder)
+        try remoteSentAt.encode(to: &encoder)
+        try localReceivedAt.encode(to: &encoder)
+    }
+
+    public init(from decoder: inout NumenCodec.BinaryDecoder) throws {
+        let localSentAt = try SimTime(from: &decoder)
+        let remoteReceivedAt = try SimTime(from: &decoder)
+        let remoteSentAt = try SimTime(from: &decoder)
+        let localReceivedAt = try SimTime(from: &decoder)
+
+        self.init(
+            localSentAt: localSentAt,
+            remoteReceivedAt: remoteReceivedAt,
+            remoteSentAt: remoteSentAt,
+            localReceivedAt: localReceivedAt
+        )
+
+        _ = try validate()
     }
 }
