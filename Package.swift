@@ -80,7 +80,10 @@ let package = Package(
         ),
         .testTarget(
             name: "NumenNetworkTests",
-            dependencies: ["NumenNetwork", "NumenCore"]
+            dependencies: ["NumenNetwork", "NumenCore", "NumenSimulation"],
+            resources: [
+                .process("Resources")
+            ]
         ),
         .testTarget(
             name: "NumenRealityKitTests",
