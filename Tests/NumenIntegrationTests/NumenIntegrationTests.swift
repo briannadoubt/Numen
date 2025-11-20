@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import Numen
 
@@ -66,6 +67,67 @@ import Testing
     #expect(decoded.authoritativePeer == packet.authoritativePeer)
 }
 
+@Test func mockTransportRoundTripsPacketsInFacade() async throws {
+    let behavior = InProcessNetworkTransport.Behavior(
+        baseLatency: .milliseconds(5),
+        jitter: .milliseconds(2),
+        dropRate: 0,
+        ordering: .allowReordering,
+        randomSeed: 123
+    )
+
+    let (host, client) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: NetworkPeer(label: "integration-host")),
+        clientConfiguration: .init(role: .client, localPeer: NetworkPeer(label: "integration-client")),
+        hostBehavior: behavior,
+        clientBehavior: behavior
+    )
+
+    let hostRecorder = TransportEventRecorder()
+    let clientRecorder = TransportEventRecorder()
+
+    await host.setEventHandler { event in await hostRecorder.append(event) }
+    await client.setEventHandler { event in await clientRecorder.append(event) }
+
+    await host.connect()
+    await client.connect()
+
+    let commandPacket = integrationCommandPacket(tick: Tick(rawValue: 90))
+    let snapshotPacket = SnapshotPacket(
+        snapshot: integrationSnapshot(tick: Tick(rawValue: 180)),
+        sequenceNumber: 44,
+        authoritativePeer: PlayerID(rawValue: 8),
+        acknowledgedCommandTick: Tick(rawValue: 179)
+    )
+
+    try await host.send(NetworkPacket(.commands(commandPacket)))
+    try await client.send(NetworkPacket(.snapshots(snapshotPacket)))
+
+    guard let receivedCommand = await clientRecorder.waitForPacket(channel: .commands, timeout: .seconds(1)) else {
+        Issue.record("Expected client to receive command packet")
+        return
+    }
+
+    guard let receivedSnapshot = await hostRecorder.waitForPacket(channel: .snapshots, timeout: .seconds(1)) else {
+        Issue.record("Expected host to receive snapshot packet")
+        return
+    }
+
+    let commandPayload = try receivedCommand.packet.decode()
+    guard case let .commands(decodedCommand) = commandPayload else {
+        Issue.record("Decoded payload should be a command packet")
+        return
+    }
+    #expect(decodedCommand.commands == commandPacket.commands)
+
+    let snapshotPayload = try receivedSnapshot.packet.decode()
+    guard case let .snapshots(decodedSnapshot) = snapshotPayload else {
+        Issue.record("Decoded payload should be a snapshot packet")
+        return
+    }
+    #expect(decodedSnapshot.snapshot == snapshotPacket.snapshot)
+}
+
 private func integrationEntity(id: EntityID.RawValue, position: Float) -> WorldState.Entity {
     var state = EntityState(id: EntityID(rawValue: id))
     state.transform.position = SimVec3(x: position, y: 0, z: 0)
@@ -96,10 +158,64 @@ private func integrationSnapshot(tick: Tick) -> WorldSnapshot {
     )
 }
 
+private func integrationCommandPacket(tick: Tick) -> CommandPacket {
+    let playerID = PlayerID(rawValue: 3)
+    let command = PlayerCommand(
+        playerID: playerID,
+        tick: tick,
+        issuedAt: SimTime.seconds(0.1),
+        movement: .init(x: 0.5, y: 0.25),
+        look: .init(x: 0.1, y: 0.2),
+        actions: [.primaryFire, .jump]
+    )
+
+    return CommandPacket(
+        tick: tick,
+        sequenceNumber: 12,
+        sender: playerID,
+        commands: [command],
+        predictionWindow: PredictionWindow(
+            lastAuthoritativeTick: tick,
+            predictedTick: tick,
+            predictionHorizon: 2,
+            rollbackAllowance: 1
+        )
+    )
+}
+
 private final class SendableCounter: @unchecked Sendable {
     private(set) var value: Int = 0
 
     func increment() {
         value += 1
+    }
+}
+
+actor TransportEventRecorder {
+    private var events: [NetworkTransportEvent] = []
+
+    func append(_ event: NetworkTransportEvent) {
+        events.append(event)
+    }
+
+    func waitForPacket(channel: PacketHeader.Channel, timeout: Duration) async -> NetworkPacketContext? {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
+            if let context = packet(for: channel) {
+                return context
+            }
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+        return packet(for: channel)
+    }
+
+    private func packet(for channel: PacketHeader.Channel) -> NetworkPacketContext? {
+        for event in events {
+            if case let .packetReceived(context) = event, context.packet.channel == channel {
+                return context
+            }
+        }
+        return nil
     }
 }
