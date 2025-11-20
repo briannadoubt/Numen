@@ -1,5 +1,8 @@
 .DEFAULT_GOAL := make
 
+MODULE_CACHE_DIR ?= $(CURDIR)/.cache/clang/ModuleCache
+SWIFT_SANDBOX_FLAG ?= --disable-sandbox
+
 ACTIONS := build test run
 TARGETS := Numen NumenCore NumenNetwork NumenRealityKit NumenRuntime NumenSimulation
 PLATFORMS := mac pad phone tv vision linux
@@ -19,6 +22,9 @@ endif
 make:
 	@bash -c '\
 set -euo pipefail; \
+module_cache_dir="$(MODULE_CACHE_DIR)"; \
+mkdir -p "$$module_cache_dir"; \
+export CLANG_MODULE_CACHE_PATH="$$module_cache_dir"; \
 ACTION="$(ACTION)"; TARGET="$(TARGET)"; PLATFORM="$(PLATFORM)"; VERSION="$(VERSION)"; PLAN="$(PLAN)"; SCHEME="$(SCHEME)"; \
 valid_item() { \
   local value="$$1"; shift; \
@@ -46,14 +52,14 @@ dispatch_swift () { \
   local target="$$1"; shift; \
   local cmd=""; \
   case "$$action" in \
-    build) cmd="swift build --target \"$$target\"";; \
+    build) cmd="swift build $(SWIFT_SANDBOX_FLAG) --target \"$$target\"";; \
     test) \
       if [ "$$target" = "Numen" ]; then \
-        cmd="swift test"; \
+        cmd="swift test $(SWIFT_SANDBOX_FLAG)"; \
       else \
-        cmd="swift test --filter \"$$target\""; \
+        cmd="swift test $(SWIFT_SANDBOX_FLAG) --filter \"$$target\""; \
       fi;; \
-    run) cmd="swift run --target \"$$target\"";; \
+    run) cmd="swift run $(SWIFT_SANDBOX_FLAG) --target \"$$target\"";; \
   esac; \
   echo "▶ $$cmd"; \
   eval "$$cmd"; \
@@ -63,6 +69,15 @@ run_test_plan () { \
   local scheme="$$1"; shift; \
   local plan_file="$$raw_plan"; \
   local plan_name="$$raw_plan"; \
+  local has_xcode_project=0; \
+  if compgen -G "*.xcodeproj" >/dev/null 2>&1 || compgen -G "*.xcworkspace" >/dev/null 2>&1; then \
+    has_xcode_project=1; \
+  fi; \
+  if [ "$$has_xcode_project" -eq 0 ]; then \
+    echo "ℹ️ No Xcode project/workspace found; falling back to swift test."; \
+    dispatch_swift test "Numen"; \
+    return 0; \
+  fi; \
   case "$$raw_plan" in \
     *.xctestplan) \
       plan_name="$${raw_plan%.xctestplan}";; \

@@ -1,3 +1,4 @@
+import Foundation
 import NumenCore
 import Testing
 @testable import NumenNetwork
@@ -22,6 +23,18 @@ actor EventRecorder {
         return nil
     }
 
+    func waitForFirstPacketEvent(timeout: Duration) async -> NetworkPacketContext? {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
+            if let context = firstPacketEvent() {
+                return context
+            }
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+        return firstPacketEvent()
+    }
+
     func states() -> [NetworkConnectionState] {
         events.compactMap { event in
             if case let .stateChanged(state) = event {
@@ -29,6 +42,40 @@ actor EventRecorder {
             }
             return nil
         }
+    }
+}
+
+actor PacketArrivalTimer {
+    private var instants: [ContinuousClock.Instant] = []
+
+    func mark(_ instant: ContinuousClock.Instant) {
+        instants.append(instant)
+    }
+
+    func waitForFirst(timeout: Duration) async -> ContinuousClock.Instant? {
+        await waitForCount(1, timeout: timeout)?.first
+    }
+
+    func waitForCount(_ count: Int, timeout: Duration) async -> [ContinuousClock.Instant]? {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while instants.count < count, clock.now < deadline {
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+        guard instants.count >= count else { return nil }
+        return Array(instants.prefix(count))
+    }
+}
+
+actor DiagnosticsRecorder {
+    private var events: [InProcessNetworkTransport.DiagnosticsEvent] = []
+
+    func append(_ event: InProcessNetworkTransport.DiagnosticsEvent) {
+        events.append(event)
+    }
+
+    func snapshot() -> [InProcessNetworkTransport.DiagnosticsEvent] {
+        events
     }
 }
 
@@ -54,7 +101,7 @@ actor EventRecorder {
     let clientStates = await clientRecorder.states()
     #expect(clientStates.contains { if case .connected = $0 { true } else { false } })
 
-    guard let packetContext = await clientRecorder.firstPacketEvent() else {
+    guard let packetContext = await clientRecorder.waitForFirstPacketEvent(timeout: .seconds(1)) else {
         Issue.record("Expected packet event")
         return
     }
@@ -171,4 +218,126 @@ actor EventRecorder {
         reconnectedMatchesExpectation = false
     }
     #expect(reconnectedMatchesExpectation)
+}
+
+@Test func mockTransportSimulatesLatencyWindow() async throws {
+    let behavior = InProcessNetworkTransport.Behavior(
+        baseLatency: .milliseconds(50),
+        jitter: .milliseconds(0),
+        dropRate: 0,
+        ordering: .preserve,
+        randomSeed: 7
+    )
+
+    let (host, client) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: NetworkPeer(label: "latency-host")),
+        clientConfiguration: .init(role: .client, localPeer: NetworkPeer(label: "latency-client")),
+        hostBehavior: behavior,
+        clientBehavior: behavior
+    )
+
+    let arrivals = PacketArrivalTimer()
+    let clock = ContinuousClock()
+
+    await client.setEventHandler { event in
+        if case .packetReceived = event {
+            await arrivals.mark(clock.now)
+        }
+    }
+
+    await host.connect()
+    await client.connect()
+
+    let packet = NetworkPacket(channel: .commands, payload: Data([0x1, 0x2, 0x3]))
+    let start = clock.now
+    try await host.send(packet)
+
+    guard let arrivalInstant = await arrivals.waitForFirst(timeout: .seconds(1)) else {
+        Issue.record("Expected packet arrival within latency window")
+        return
+    }
+
+    let elapsed = start.duration(to: arrivalInstant)
+    #expect(elapsed >= Duration.milliseconds(40))
+    #expect(elapsed <= Duration.seconds(1))
+}
+
+@Test func mockTransportDeterministicallyDropsPackets() async throws {
+    let behavior = InProcessNetworkTransport.Behavior(dropRate: 1.0, randomSeed: 42)
+    let (host, client) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: NetworkPeer(label: "drop-host")),
+        clientConfiguration: .init(role: .client, localPeer: NetworkPeer(label: "drop-client")),
+        hostBehavior: behavior,
+        clientBehavior: behavior
+    )
+
+    let clientRecorder = EventRecorder()
+    let diagnosticsRecorder = DiagnosticsRecorder()
+
+    await client.setEventHandler { event in await clientRecorder.append(event) }
+    await host.setDiagnosticsHandler { event in await diagnosticsRecorder.append(event) }
+
+    await host.connect()
+    await client.connect()
+
+    let packet = NetworkPacket(channel: .commands, payload: Data([0xA5]))
+    try await host.send(packet)
+
+    try? await Task.sleep(nanoseconds: 20_000_000)
+
+    let packetEvent = await clientRecorder.firstPacketEvent()
+    #expect(packetEvent == nil)
+
+    let diagnostics = await host.diagnosticsSnapshot()
+    #expect(diagnostics.packetsDropped == 1)
+
+    let diagEvents = await diagnosticsRecorder.snapshot()
+    #expect(diagEvents.contains { event in
+        if case .dropped = event { return true }
+        return false
+    })
+}
+
+@Test func mockTransportHonorsBandwidthLimits() async throws {
+    let behavior = InProcessNetworkTransport.Behavior(
+        baseLatency: .milliseconds(5),
+        jitter: .milliseconds(0),
+        dropRate: 0,
+        bandwidthLimitBytesPerSecond: 256,
+        ordering: .preserve,
+        randomSeed: 91
+    )
+
+    let (host, client) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: NetworkPeer(label: "bandwidth-host")),
+        clientConfiguration: .init(role: .client, localPeer: NetworkPeer(label: "bandwidth-client")),
+        hostBehavior: behavior,
+        clientBehavior: behavior
+    )
+
+    let arrivals = PacketArrivalTimer()
+    let clock = ContinuousClock()
+
+    await client.setEventHandler { event in
+        if case .packetReceived = event {
+            await arrivals.mark(clock.now)
+        }
+    }
+
+    await host.connect()
+    await client.connect()
+
+    let payload = Data(repeating: 0x4A, count: 32)
+    let packet = NetworkPacket(channel: .commands, payload: payload)
+
+    try await host.send(packet)
+    try await host.send(packet)
+
+    guard let arrivalInstants = await arrivals.waitForCount(2, timeout: .seconds(2)) else {
+        Issue.record("Expected two packet arrivals for bandwidth test")
+        return
+    }
+
+    let gap = arrivalInstants[0].duration(to: arrivalInstants[1])
+    #expect(gap >= Duration.milliseconds(90))
 }
