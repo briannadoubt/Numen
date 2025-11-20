@@ -370,6 +370,9 @@ public actor InProcessNetworkTransport: NetworkTransport {
         diagnostics.packetsDropped += 1
         diagnostics.inFlightPackets = max(0, diagnostics.inFlightPackets - 1)
         await emitDiagnostics(.dropped(peer: destinationPeer, channel: packet.channel, reason: reason))
+        if pendingDeliveries.isEmpty {
+            resetSchedulingDelays()
+        }
     }
 
     private func cancelPendingDeliveries(reason: DropReason) {
@@ -378,6 +381,12 @@ public actor InProcessNetworkTransport: NetworkTransport {
             pendingCancellationReasons[identifier] = reason
             task.cancel()
         }
+        resetSchedulingDelays()
+    }
+
+    private func resetSchedulingDelays() {
+        nextBandwidthAvailableInstant = nil
+        nextOrderedDeliveryInstant = nil
     }
 
     private func emitDiagnostics(_ event: DiagnosticsEvent) async {
