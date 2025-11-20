@@ -240,14 +240,50 @@ private enum PacketGoldenFiles {
     }
 
     static func data(for fixture: Fixture) throws -> Data {
-        guard let url = Bundle.module.url(
-            forResource: fixture.rawValue,
-            withExtension: "npkt",
+        if let url = resourceURL(
+            name: fixture.rawValue,
+            extension: "npkt",
             subdirectory: "GoldenPackets"
-        ) else {
+        ) {
+            return try Data(contentsOf: url)
+        }
+
+        if let url = resourceURL(
+            name: "GoldenPackets/\(fixture.rawValue)",
+            extension: "npkt",
+            subdirectory: nil
+        ) {
+            return try Data(contentsOf: url)
+        }
+
+        if let url = resourceURL(
+            name: fixture.rawValue,
+            extension: "npkt",
+            subdirectory: nil
+        ) {
+            return try Data(contentsOf: url)
+        }
+
+        let repoRoot = try RepositoryLocator.locateRoot()
+        let fallback = repoRoot
+            .appendingPathComponent("Tests/NumenNetworkTests/Resources/GoldenPackets")
+            .appendingPathComponent("\(fixture.rawValue).npkt")
+        guard FileManager.default.fileExists(atPath: fallback.path) else {
             throw PacketGoldenError.missingResource(fixture.rawValue)
         }
-        return try Data(contentsOf: url)
+        return try Data(contentsOf: fallback)
+    }
+
+    private static func resourceURL(
+        name: String,
+        extension fileExtension: String,
+        subdirectory: String?
+    ) -> URL? {
+        Bundle.module.url(
+            forResource: name,
+            withExtension: fileExtension,
+            subdirectory: subdirectory
+        )
     }
 }
 

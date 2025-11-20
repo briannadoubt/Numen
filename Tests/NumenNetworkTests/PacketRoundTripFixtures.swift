@@ -394,7 +394,7 @@ private struct RecordedCommandLog: Decodable {
     }
 }
 
-private enum RepositoryLocator {
+enum RepositoryLocator {
     static func locateRoot(file: StaticString = #filePath) throws -> URL {
         var url = URL(fileURLWithPath: String(describing: file))
         url.deleteLastPathComponent()
