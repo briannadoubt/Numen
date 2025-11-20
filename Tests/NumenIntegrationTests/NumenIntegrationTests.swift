@@ -45,11 +45,55 @@ import Testing
     #expect(replay == forced.snapshot)
 }
 
+@Test func networkingCodecRoundTripsViaFacade() throws {
+    let tick = Tick(rawValue: 1_024)
+    let packet = SnapshotPacket(
+        snapshot: integrationSnapshot(tick: tick),
+        sequenceNumber: 99,
+        authoritativePeer: PlayerID(rawValue: 5),
+        acknowledgedCommandTick: Tick(rawValue: tick.rawValue - 1)
+    )
+
+    let encoded = try PacketBinaryCodec.encode(packet)
+    let payload = try PacketBinaryCodec.decode(encoded)
+    guard case let .snapshots(decoded) = payload else {
+        Issue.record("Expected snapshot payload from codec")
+        return
+    }
+
+    #expect(decoded.snapshot == packet.snapshot)
+    #expect(decoded.header == packet.header)
+    #expect(decoded.authoritativePeer == packet.authoritativePeer)
+}
+
 private func integrationEntity(id: EntityID.RawValue, position: Float) -> WorldState.Entity {
     var state = EntityState(id: EntityID(rawValue: id))
     state.transform.position = SimVec3(x: position, y: 0, z: 0)
     state.flags = [.isDynamic, .isVisible]
     return WorldState.Entity(state: state)
+}
+
+private func integrationSnapshot(tick: Tick) -> WorldSnapshot {
+    let entity = WorldSnapshot.EntityState(
+        entity: EntityID(rawValue: 42),
+        components: [
+            WorldSnapshot.ComponentState(
+                identifier: ComponentIdentifier(rawValue: "transform"),
+                payload: .init(bytes: [1, 2, 3])
+            ),
+            WorldSnapshot.ComponentState(
+                identifier: ComponentIdentifier(rawValue: "physics"),
+                payload: .init(bytes: [4, 5])
+            )
+        ]
+    )
+
+    return WorldSnapshot(
+        tick: tick,
+        timestamp: SimTime.seconds(1.25),
+        version: WorldSnapshot.initialVersion,
+        entities: [entity]
+    )
 }
 
 private final class SendableCounter: @unchecked Sendable {
