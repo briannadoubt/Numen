@@ -32,26 +32,30 @@ let package = Package(
                 "NumenRealityKit",
                 "NumenRuntime",
                 "NumenSimulation",
-            ]
+            ],
+            exclude: ["README.md"]
         ),
         .target(
             name: "NumenCore",
             dependencies: [
                 .product(name: "AxisCore", package: "Axis")
-            ]
+            ],
+            exclude: ["README.md"]
         ),
         .target(
             name: "NumenSimulation",
             dependencies: [
                 "NumenCore",
                 .product(name: "AxisCore", package: "Axis")
-            ]
+            ],
+            exclude: ["README.md"]
         ),
         .target(
             name: "NumenNetwork",
             dependencies: [
                 "NumenCore"
-            ]
+            ],
+            exclude: ["README.md"]
         ),
         .target(
             name: "NumenRuntime",
@@ -59,14 +63,16 @@ let package = Package(
                 "NumenCore",
                 "NumenSimulation",
                 "NumenNetwork"
-            ]
+            ],
+            exclude: ["README.md"]
         ),
         .target(
             name: "NumenRealityKit",
             dependencies: [
                 "NumenCore",
                 "NumenRuntime"
-            ]
+            ],
+            exclude: ["README.md"]
         ),
         .testTarget(
             name: "NumenCoreTests",
