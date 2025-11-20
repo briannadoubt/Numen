@@ -161,19 +161,26 @@ public enum PacketBinaryCodec {
         let (envelope, payload) = try parseEnvelope(from: data)
         var decoder = NumenCodec.BinaryDecoder(data: payload, endianness: envelope.endianness)
         let decodedPayload: Payload
-        switch envelope.channel {
-        case .commands:
-            let packet = try CommandPacket(from: &decoder)
-            decodedPayload = .commands(packet)
-        case .snapshots:
-            let packet = try SnapshotPacket(from: &decoder)
-            decodedPayload = .snapshots(packet)
-        case .deltas:
-            let packet = try DeltaPacket(from: &decoder)
-            decodedPayload = .deltas(packet)
-        case .timeSync:
-            let packet = try TimeSyncPacket(from: &decoder)
-            decodedPayload = .timeSync(packet)
+        do {
+            switch envelope.channel {
+            case .commands:
+                let packet = try CommandPacket(from: &decoder)
+                decodedPayload = .commands(packet)
+            case .snapshots:
+                let packet = try SnapshotPacket(from: &decoder)
+                decodedPayload = .snapshots(packet)
+            case .deltas:
+                let packet = try DeltaPacket(from: &decoder)
+                decodedPayload = .deltas(packet)
+            case .timeSync:
+                let packet = try TimeSyncPacket(from: &decoder)
+                decodedPayload = .timeSync(packet)
+            }
+        } catch let error as PacketValidationError {
+            if case let .mismatchedChannel(expected, actual) = error {
+                throw Error.unexpectedChannel(expected: expected, actual: actual)
+            }
+            throw error
         }
 
         guard decoder.isAtEnd else {

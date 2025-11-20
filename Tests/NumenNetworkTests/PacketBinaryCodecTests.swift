@@ -76,7 +76,7 @@ import Testing
         _ = try PacketBinaryCodec.decode(data)
         Issue.record("Expected channel mismatch error")
     } catch let error as PacketBinaryCodec.Error {
-        #expect(error == .unexpectedChannel(expected: .commands, actual: .snapshots))
+        #expect(error == .unexpectedChannel(expected: .snapshots, actual: .commands))
     }
 }
 
