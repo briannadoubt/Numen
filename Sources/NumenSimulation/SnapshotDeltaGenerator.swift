@@ -55,7 +55,7 @@ public struct SnapshotDeltaGenerator: Sendable {
 
         if let previous = cachedSnapshot {
             let delta = Self.buildDelta(current: snapshot, baseline: previous)
-            let deltaMetrics = DeltaMetrics(delta: delta)
+            let deltaMetrics = DeltaMetrics(delta: delta, currentSnapshot: snapshot)
             let emission = DeltaEmission(
                 delta: delta,
                 metrics: deltaMetrics,
@@ -179,8 +179,11 @@ public extension SnapshotDeltaGenerator {
         public var upserts: Int
         public var removals: Int
         public var payloadBytes: Int
+        public var estimatedUncompressedBytes: Int
+        public var compressionSavingsBytes: Int
+        public var compressionRatio: Double
 
-        init(delta: DeltaUpdate) {
+        init(delta: DeltaUpdate, currentSnapshot: WorldSnapshot) {
             tick = delta.tick
             entityChanges = delta.entityChanges.count
             var upsertCount = 0
@@ -202,6 +205,37 @@ public extension SnapshotDeltaGenerator {
             upserts = upsertCount
             removals = removalCount
             payloadBytes = byteTotal
+
+            let uncompressed = Self.estimateUncompressedBytes(delta: delta, snapshot: currentSnapshot)
+            estimatedUncompressedBytes = uncompressed
+            compressionSavingsBytes = max(0, uncompressed - byteTotal)
+            if uncompressed == 0 {
+                compressionRatio = 1.0
+            } else {
+                compressionRatio = Double(byteTotal) / Double(uncompressed)
+            }
+        }
+
+        private static func estimateUncompressedBytes(delta: DeltaUpdate, snapshot: WorldSnapshot) -> Int {
+            var lookup: [EntityID: WorldSnapshot.EntityState] = [:]
+            lookup.reserveCapacity(snapshot.entities.count)
+            for entity in snapshot.entities {
+                lookup[entity.entity] = entity
+            }
+
+            var total = 0
+            for change in delta.entityChanges where change.operation == .upsert {
+                if let entity = lookup[change.entity] {
+                    for component in entity.components {
+                        total += component.payload.bytes.count
+                    }
+                } else {
+                    for component in change.components {
+                        total += component.payload.bytes.count
+                    }
+                }
+            }
+            return total
         }
     }
 }
@@ -259,8 +293,12 @@ private extension SnapshotDeltaGenerator {
 
         for entity in current.entities {
             if let previous = baselineLookup.removeValue(forKey: entity.entity) {
-                if previous.components != entity.components {
-                    changes.append(.init(entity: entity.entity, operation: .upsert, components: entity.components))
+                if let diff = DeltaUpdate.EntityChange.diff(
+                    entity: entity.entity,
+                    currentComponents: entity.components,
+                    baselineComponents: previous.components
+                ) {
+                    changes.append(diff)
                 }
             } else {
                 changes.append(.init(entity: entity.entity, operation: .upsert, components: entity.components))

@@ -29,8 +29,10 @@ import Testing
     let decoded = try decoder.decode(WorldSnapshot.self, from: data)
 
     #expect(decoded.entities.map { $0.entity } == snapshot.entities.map { $0.entity })
-    #expect(decoded.entities[0].components.map { $0.identifier } == componentsEntityOne.map { $0.identifier })
-    #expect(decoded.entities[0].components[1].payload.bytes == [250])
+    let expectedFirstComponents = componentsEntityOne.sorted { $0.identifier.rawValue < $1.identifier.rawValue }
+    #expect(decoded.entities[0].components.map { $0.identifier } == expectedFirstComponents.map { $0.identifier })
+    let healthComponent = decoded.entities[0].components.first { $0.identifier.rawValue == "health" }
+    #expect(healthComponent?.payload.bytes == [250])
 }
 
 @Test func deltaUpdateApplyingMaintainsOrderingAndMetadata() async throws {
@@ -79,4 +81,86 @@ import Testing
 
     let chained = delta.applied(to: initialSnapshot)
     #expect(chained == merged)
+}
+
+@Test func entityDiffOmitsUnchangedComponentsAndUsesMask() async throws {
+    let baseline = WorldSnapshot.EntityState(
+        entity: EntityID(rawValue: 7),
+        components: [
+            .init(identifier: "health", payload: .init(bytes: [100])),
+            .init(identifier: "physics", payload: .init(bytes: [1, 2])),
+            .init(identifier: "transform", payload: .init(bytes: [0, 0, 0]))
+        ]
+    )
+
+    let current = WorldSnapshot.EntityState(
+        entity: baseline.entity,
+        components: [
+            .init(identifier: "health", payload: .init(bytes: [90])),
+            .init(identifier: "inventory", payload: .init(bytes: [3, 4])),
+            .init(identifier: "transform", payload: .init(bytes: [0, 0, 0]))
+        ]
+    )
+
+    guard let change = DeltaUpdate.EntityChange.diff(
+        entity: baseline.entity,
+        currentComponents: current.components,
+        baselineComponents: baseline.components
+    ) else {
+        Issue.record("Expected diff to be generated for changed entity")
+        return
+    }
+
+    #expect(change.components.count == 2)
+    #expect(change.components.contains(where: { $0.identifier.rawValue == "health" }))
+    #expect(change.components.contains(where: { $0.identifier.rawValue == "inventory" }))
+    #expect(change.removedComponentMask.contains(1))
+    #expect(change.removedComponentMask.setBitCount == 1)
+}
+
+@Test func componentMaskRemovalsApplyDeterministically() async throws {
+    var snapshot = WorldSnapshot(
+        tick: Tick(rawValue: 1),
+        timestamp: SimTime.seconds(0.1),
+        version: 1,
+        entities: [
+            .init(
+                entity: EntityID(rawValue: 10),
+                components: [
+                    .init(identifier: "health", payload: .init(bytes: [100])),
+                    .init(identifier: "physics", payload: .init(bytes: [5, 5])),
+                    .init(identifier: "transform", payload: .init(bytes: [1, 2, 3]))
+                ]
+            )
+        ]
+    )
+
+    var mask = DeltaUpdate.ComponentMask()
+    mask.insert(1)
+    let delta = DeltaUpdate(
+        tick: Tick(rawValue: 2),
+        timestamp: SimTime.seconds(0.116),
+        version: 2,
+        entityChanges: [
+            .init(
+                entity: EntityID(rawValue: 10),
+                operation: .upsert,
+                components: [
+                    .init(identifier: "health", payload: .init(bytes: [80]))
+                ],
+                removedComponentMask: mask
+            )
+        ]
+    )
+
+    snapshot.apply(delta)
+    #expect(snapshot.tick == delta.tick)
+    guard let entity = snapshot.entities.first else {
+        Issue.record("Expected entity to remain after delta application")
+        return
+    }
+
+    #expect(entity.components.count == 2)
+    #expect(entity.components.contains(where: { $0.identifier.rawValue == "health" && $0.payload.bytes == [80] }))
+    #expect(!entity.components.contains(where: { $0.identifier.rawValue == "physics" }))
 }
