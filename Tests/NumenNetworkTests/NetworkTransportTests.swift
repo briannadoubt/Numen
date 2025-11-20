@@ -23,6 +23,18 @@ actor EventRecorder {
         return nil
     }
 
+    func waitForFirstPacketEvent(timeout: Duration) async -> NetworkPacketContext? {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
+            if let context = firstPacketEvent() {
+                return context
+            }
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+        return firstPacketEvent()
+    }
+
     func states() -> [NetworkConnectionState] {
         events.compactMap { event in
             if case let .stateChanged(state) = event {
@@ -89,7 +101,7 @@ actor DiagnosticsRecorder {
     let clientStates = await clientRecorder.states()
     #expect(clientStates.contains { if case .connected = $0 { true } else { false } })
 
-    guard let packetContext = await clientRecorder.firstPacketEvent() else {
+    guard let packetContext = await clientRecorder.waitForFirstPacketEvent(timeout: .seconds(1)) else {
         Issue.record("Expected packet event")
         return
     }
