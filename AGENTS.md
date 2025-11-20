@@ -43,3 +43,6 @@ Match the existing history’s imperative tense: concise summaries like `Add sna
 
 ## Security & Configuration Notes
 Keep Axis dependency versions pinned in `Package.swift`/`Package.resolved`. Never store secrets or provisioning profiles in the repo; use environment variables when adding network transports. When experimenting with new RealityKit or networking capabilities, gate unfinished features behind compile-time flags so that the deterministic simulation layer remains unaffected.
+
+## Review Instructions
+When reviewing content, bugs, defects, and instability issues are the most important. Also check whether or not the new code is tested effectively.
