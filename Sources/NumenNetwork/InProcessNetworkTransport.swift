@@ -54,7 +54,15 @@ public actor InProcessNetworkTransport: NetworkTransport {
     }
 
     public func connect() async {
-        guard state == .idle || state == .disconnected(reason: nil) else { return }
+        let canReconnect: Bool
+        switch state {
+        case .idle, .disconnected:
+            canReconnect = true
+        default:
+            canReconnect = false
+        }
+
+        guard canReconnect else { return }
         await transition(to: .connecting)
         guard let peer else {
             await transition(to: .disconnected(reason: .peerUnavailable))

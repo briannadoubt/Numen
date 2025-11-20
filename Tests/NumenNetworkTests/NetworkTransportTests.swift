@@ -139,3 +139,36 @@ actor EventRecorder {
         #expect(error == .validation(.inconsistentLatencySample))
     }
 }
+
+@Test func reconnectAllowedAfterRemoteDrop() async throws {
+    let (host, client) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: NetworkPeer(label: "reconnect-host")),
+        clientConfiguration: .init(role: .client, localPeer: NetworkPeer(label: "reconnect-client"))
+    )
+
+    await host.connect()
+    await client.connect()
+
+    await host.disconnect(reason: nil)
+
+    let droppedState = await client.currentState()
+    let droppedMatchesExpectation: Bool
+    if case let .disconnected(reason) = droppedState {
+        droppedMatchesExpectation = (reason == .peerUnavailable)
+    } else {
+        droppedMatchesExpectation = false
+    }
+    #expect(droppedMatchesExpectation)
+
+    await host.connect()
+    await client.connect()
+
+    let reconnectedState = await client.currentState()
+    let reconnectedMatchesExpectation: Bool
+    if case .connected = reconnectedState {
+        reconnectedMatchesExpectation = true
+    } else {
+        reconnectedMatchesExpectation = false
+    }
+    #expect(reconnectedMatchesExpectation)
+}
