@@ -158,14 +158,12 @@ public extension WorldState {
 
         for entity in entityStorage.entities {
             if let previous = baseline.entityStorage.entity(for: entity.id) {
-                if previous.components != entity.components {
-                    changes.append(
-                        DeltaUpdate.EntityChange(
-                            entity: entity.id,
-                            operation: .upsert,
-                            components: entity.components
-                        )
-                    )
+                if let diff = DeltaUpdate.EntityChange.diff(
+                    entity: entity.id,
+                    currentComponents: entity.components,
+                    baselineComponents: previous.components
+                ) {
+                    changes.append(diff)
                 }
             } else {
                 changes.append(

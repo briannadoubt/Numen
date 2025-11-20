@@ -60,6 +60,9 @@ import Testing
     #expect(deltaMetrics.upserts >= 1)
     #expect(deltaMetrics.removals == 0)
     #expect(deltaMetrics.payloadBytes > 0)
+    #expect(deltaMetrics.estimatedUncompressedBytes >= deltaMetrics.payloadBytes)
+    #expect(deltaMetrics.compressionSavingsBytes == deltaMetrics.estimatedUncompressedBytes - deltaMetrics.payloadBytes)
+    #expect(deltaMetrics.compressionRatio <= 1.0)
 }
 
 @Test func manualSnapshotsBypassDisabledIntervals() async throws {

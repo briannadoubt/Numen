@@ -30,6 +30,53 @@ import Testing
     #expect(snapshot == next.makeSnapshot())
 }
 
+@Test func deltaOnlyIncludesChangedComponents() async throws {
+    var baseline = WorldState()
+    baseline.upsert(entity: makeEntity(1, components: [
+        makeComponent("transform", bytes: [1, 2, 3]),
+        makeComponent("health", bytes: [100])
+    ]))
+
+    var next = baseline
+    next.advanceTick()
+    next.modifyEntity(withID: EntityID(rawValue: 1)) { entity in
+        entity.upsertComponent(makeComponent("health", bytes: [75]))
+    }
+
+    let delta = next.delta(since: baseline)
+    #expect(delta.entityChanges.count == 1)
+    guard let change = delta.entityChanges.first else {
+        Issue.record("Expected change for modified entity")
+        return
+    }
+    #expect(change.components.count == 1)
+    #expect(change.components.first?.identifier.rawValue == "health")
+    #expect(change.removedComponentMask.isEmpty)
+}
+
+@Test func deltaCarriesComponentRemovalMask() async throws {
+    var baseline = WorldState()
+    baseline.upsert(entity: makeEntity(3, components: [
+        makeComponent("transform", bytes: [0, 0, 0]),
+        makeComponent("inventory", bytes: [9, 9])
+    ]))
+
+    var next = baseline
+    next.advanceTick()
+    next.modifyEntity(withID: EntityID(rawValue: 3)) { entity in
+        _ = entity.removeComponent(with: ComponentIdentifier(rawValue: "inventory"))
+    }
+
+    let delta = next.delta(since: baseline)
+    guard let change = delta.entityChanges.first else {
+        Issue.record("Expected delta for entity removal")
+        return
+    }
+    #expect(change.components.isEmpty)
+    #expect(!change.removedComponentMask.isEmpty)
+    #expect(change.removedComponentMask.setBitCount == 1)
+}
+
 @Test func advancingTickUsesConfiguredFixedTimeStep() async throws {
     var state = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.5)))
     state.advanceTick()

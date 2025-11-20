@@ -60,11 +60,15 @@ public struct WorldSnapshot: Sendable, Codable, Equatable {
         for change in delta.entityChanges {
             switch change.operation {
             case .upsert:
-                let replacement = EntityState(entity: change.entity, components: change.components)
+                let normalizedDeltaComponents = EntityState.normalizeComponents(change.components)
                 if let index = entities.firstIndex(where: { $0.entity == change.entity }) {
-                    entities[index] = replacement
+                    var existing = entities[index]
+                    existing.components.removeComponents(using: change.removedComponentMask)
+                    existing.components.applyUpdates(from: normalizedDeltaComponents)
+                    existing.components.normalizeOrdering()
+                    entities[index] = existing
                 } else {
-                    entities.append(replacement)
+                    entities.append(EntityState(entity: change.entity, components: normalizedDeltaComponents))
                 }
             case .remove:
                 if let index = entities.firstIndex(where: { $0.entity == change.entity }) {
@@ -89,7 +93,15 @@ public extension WorldSnapshot {
 
         public init(entity: EntityID, components: [ComponentState] = []) {
             self.entity = entity
-            self.components = components
+            self.components = Self.normalizeComponents(components)
+        }
+
+        static func normalizeComponents(_ components: [ComponentState]) -> [ComponentState] {
+            components.sorted(by: Self.componentOrdering)
+        }
+
+        private static func componentOrdering(_ lhs: ComponentState, _ rhs: ComponentState) -> Bool {
+            lhs.identifier.rawValue < rhs.identifier.rawValue
         }
     }
 
@@ -163,21 +175,133 @@ public extension DeltaUpdate {
         public var entity: EntityID
         public var operation: Operation
         public var components: [WorldSnapshot.ComponentState]
+        public var removedComponentMask: ComponentMask
 
         public init(
             entity: EntityID,
             operation: Operation,
-            components: [WorldSnapshot.ComponentState] = []
+            components: [WorldSnapshot.ComponentState] = [],
+            removedComponentMask: ComponentMask = ComponentMask()
         ) {
             self.entity = entity
             self.operation = operation
             self.components = components
+            self.removedComponentMask = removedComponentMask
+        }
+
+        public static func diff(
+            entity: EntityID,
+            currentComponents: [WorldSnapshot.ComponentState],
+            baselineComponents: [WorldSnapshot.ComponentState]
+        ) -> DeltaUpdate.EntityChange? {
+            var removalMask = ComponentMask()
+            var changedComponents: [WorldSnapshot.ComponentState] = []
+
+            var baselineLookup: [ComponentIdentifier: (index: Int, component: WorldSnapshot.ComponentState)] = [:]
+            baselineLookup.reserveCapacity(baselineComponents.count)
+            for (index, component) in baselineComponents.enumerated() {
+                baselineLookup[component.identifier] = (index, component)
+            }
+
+            for component in currentComponents {
+                if let match = baselineLookup.removeValue(forKey: component.identifier) {
+                    if match.component.payload != component.payload {
+                        changedComponents.append(component)
+                    }
+                } else {
+                    changedComponents.append(component)
+                }
+            }
+
+            if !baselineLookup.isEmpty {
+                for (_, info) in baselineLookup {
+                    removalMask.insert(info.index)
+                }
+            }
+
+            guard !changedComponents.isEmpty || !removalMask.isEmpty else {
+                return nil
+            }
+
+            return DeltaUpdate.EntityChange(
+                entity: entity,
+                operation: .upsert,
+                components: changedComponents,
+                removedComponentMask: removalMask
+            )
         }
     }
 
     /// Hints for upcoming compression/diffing work described in the Phase 3 roadmap. Keeping the field
     /// in the wire format now allows the networking layer to flip algorithms without refactoring the
     /// core types later.
+    @frozen
+    struct ComponentMask: Sendable, Codable, Equatable {
+        private var words: [UInt64]
+
+        public init() {
+            self.words = []
+        }
+
+        init(words: [UInt64]) {
+            self.words = words
+            trimTrailingZeros()
+        }
+
+        public var isEmpty: Bool {
+            words.allSatisfy { $0 == 0 }
+        }
+
+        public func contains(_ index: Int) -> Bool {
+            guard index >= 0 else { return false }
+            let wordIndex = index / 64
+            guard wordIndex < words.count else { return false }
+            let bitPosition = index % 64
+            let mask = UInt64(1) << UInt64(bitPosition)
+            return (words[wordIndex] & mask) != 0
+        }
+
+        public mutating func insert(_ index: Int) {
+            guard index >= 0 else { return }
+            ensureCapacity(for: index)
+            let wordIndex = index / 64
+            let bitPosition = index % 64
+            let mask = UInt64(1) << UInt64(bitPosition)
+            words[wordIndex] |= mask
+        }
+
+        public func forEachSetBitDescending(_ body: (Int) -> Void) {
+            guard !words.isEmpty else { return }
+            for wordIndex in stride(from: words.count - 1, through: 0, by: -1) {
+                var word = words[wordIndex]
+                guard word != 0 else { continue }
+                while word != 0 {
+                    let msbIndex = 63 - word.leadingZeroBitCount
+                    let absoluteIndex = wordIndex * 64 + msbIndex
+                    body(absoluteIndex)
+                    word &= ~(UInt64(1) << UInt64(msbIndex))
+                }
+            }
+        }
+
+        public var setBitCount: Int {
+            words.reduce(0) { $0 + $1.nonzeroBitCount }
+        }
+
+        private mutating func ensureCapacity(for index: Int) {
+            let requiredWords = index / 64 + 1
+            if requiredWords > words.count {
+                words.append(contentsOf: repeatElement(0, count: requiredWords - words.count))
+            }
+        }
+
+        private mutating func trimTrailingZeros() {
+            while let last = words.last, last == 0 {
+                words.removeLast()
+            }
+        }
+    }
+
     @frozen
     struct CompressionHint: Sendable, Codable, Equatable {
         public enum Strategy: String, Codable, Sendable {
@@ -283,6 +407,35 @@ extension WorldSnapshot: NumenBinaryCodable {
     }
 }
 
+private extension Array where Element == WorldSnapshot.ComponentState {
+    mutating func removeComponents(using mask: DeltaUpdate.ComponentMask) {
+        guard !mask.isEmpty else { return }
+        mask.forEachSetBitDescending { index in
+            if index >= 0 && index < count {
+                remove(at: index)
+            }
+        }
+    }
+
+    mutating func applyUpdates(from updates: [WorldSnapshot.ComponentState]) {
+        guard !updates.isEmpty else { return }
+        for component in updates {
+            if let existingIndex = firstIndex(where: { $0.identifier == component.identifier }) {
+                self[existingIndex] = component
+            } else {
+                append(component)
+            }
+        }
+    }
+
+    mutating func normalizeOrdering() {
+        guard count > 1 else { return }
+        sort { lhs, rhs in
+            lhs.identifier.rawValue < rhs.identifier.rawValue
+        }
+    }
+}
+
 extension DeltaUpdate.EntityChange: NumenBinaryCodable {
     public func encode(to encoder: inout NumenCodec.BinaryEncoder) throws {
         try entity.encode(to: &encoder)
@@ -299,6 +452,7 @@ extension DeltaUpdate.EntityChange: NumenBinaryCodable {
         for component in components {
             try component.encode(to: &encoder)
         }
+        try removedComponentMask.encode(to: &encoder)
     }
 
     public init(from decoder: inout NumenCodec.BinaryDecoder) throws {
@@ -320,8 +474,31 @@ extension DeltaUpdate.EntityChange: NumenBinaryCodable {
         for _ in 0..<count {
             components.append(try WorldSnapshot.ComponentState(from: &decoder))
         }
+        let removedMask = try DeltaUpdate.ComponentMask(from: &decoder)
 
-        self.init(entity: entity, operation: operation, components: components)
+        self.init(entity: entity, operation: operation, components: components, removedComponentMask: removedMask)
+    }
+}
+
+extension DeltaUpdate.ComponentMask: NumenBinaryCodable {
+    public func encode(to encoder: inout NumenCodec.BinaryEncoder) throws {
+        guard words.count <= Int(UInt16.max) else {
+            throw NumenCodec.Binary.Error.lengthOverflow(words.count)
+        }
+        encoder.write(UInt16(words.count))
+        for word in words {
+            encoder.write(word)
+        }
+    }
+
+    public init(from decoder: inout NumenCodec.BinaryDecoder) throws {
+        let count = Int(try decoder.readUInt16())
+        var words: [UInt64] = []
+        words.reserveCapacity(count)
+        for _ in 0..<count {
+            words.append(try decoder.readUInt64())
+        }
+        self.init(words: words)
     }
 }
 
