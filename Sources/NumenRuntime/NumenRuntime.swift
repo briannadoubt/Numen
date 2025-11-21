@@ -23,25 +23,34 @@ public actor NumenEngine {
         public typealias LifecycleCallback = @Sendable (State, Config) -> Void
         public typealias RendererCallback = @Sendable (RendererEvent) -> Void
         public typealias ErrorCallback = @Sendable (RuntimeError) -> Void
+        public typealias ReconciliationCallback = @Sendable (ReconciliationEvent) -> Void
 
         public var onStateChanged: LifecycleCallback?
         public var onRendererEvent: RendererCallback?
         public var onError: ErrorCallback?
+        public var onReconciliationEvent: ReconciliationCallback?
 
         public init(
             onStateChanged: LifecycleCallback? = nil,
             onRendererEvent: RendererCallback? = nil,
-            onError: ErrorCallback? = nil
+            onError: ErrorCallback? = nil,
+            onReconciliationEvent: ReconciliationCallback? = nil
         ) {
             self.onStateChanged = onStateChanged
             self.onRendererEvent = onRendererEvent
             self.onError = onError
+            self.onReconciliationEvent = onReconciliationEvent
         }
     }
 
     public enum RendererEvent: Sendable, Equatable {
         case endpointUpdated(RendererEndpointDescriptor)
         case snapshotEmitted(SnapshotDeltaGenerator.SnapshotEmission)
+    }
+
+    public enum ReconciliationEvent: Sendable, Equatable {
+        case baselineReset(peer: NetworkPeer, reason: DeltaBaselineTracker.DivergenceReason)
+        case acknowledged(peer: NetworkPeer, tick: Tick)
     }
 
     public struct RendererEndpointDescriptor: Sendable, Equatable {
@@ -77,6 +86,16 @@ public actor NumenEngine {
         }
 
         public struct Networking: Sendable, Equatable {
+            public struct Connection: Sendable, Equatable {
+                public var role: NetworkConfiguration.EndpointRole
+                public var remotePeer: NetworkPeer?
+                public var playerID: PlayerID?
+                public var state: NetworkConnectionState
+                public var queuedCommands: Int
+                public var lastAckedTick: Tick
+                public var lastSnapshotTick: Tick?
+            }
+
             public struct Endpoint: Sendable, Equatable {
                 public var role: NetworkConfiguration.EndpointRole
                 public var endpoint: NetworkEndpoint?
@@ -86,6 +105,7 @@ public actor NumenEngine {
             public var autoConnect: Bool
             public var supportsPeerToPeerFallback: Bool
             public var endpoints: [Endpoint]
+            public var connections: [Connection]
         }
 
         public struct Renderer: Sendable, Equatable {
@@ -141,6 +161,7 @@ public actor NumenEngine {
         }
         simulation.prepareForRun()
         networking.refreshHandles()
+        Task { await connectTransportsIfNeeded() }
         loopState = RuntimeLoopState()
         renderer.prepareForRun()
         transition(to: .running)
@@ -206,6 +227,42 @@ public actor NumenEngine {
     public func enqueueInputs(_ payloads: [PlayerCommandPayload]) {
         for payload in payloads {
             simulation.inputBuffer.enqueue(payload)
+        }
+    }
+
+    /// Registers a `NetworkTransport` that the runtime can use to exchange
+    /// commands, snapshots, or time-sync packets depending on its assigned
+    /// role. The engine installs its own event handler; callers should not
+    /// override it after attachment.
+    public func attachTransport(
+        _ transport: NetworkTransport,
+        role: NetworkConfiguration.EndpointRole,
+        connectIfNeeded: Bool? = nil
+    ) async {
+        let transportID = ObjectIdentifier(transport)
+        let localPlayerID = playerRegistry.resolvePlayerID(for: transport.configuration.localPeer.id.rawValue)
+        networking.registerTransport(
+            id: transportID,
+            role: role,
+            transport: transport,
+            configuration: transport.configuration,
+            localPlayer: localPlayerID
+        )
+
+        await transport.setEventHandler { [weak self] event in
+            await self?.handleTransportEvent(event, transportID: transportID)
+        }
+
+        if connectIfNeeded ?? config.networking.autoConnect {
+            await transport.connect()
+            let state = await transport.currentState()
+            networking.updateConnectionState(
+                for: transportID,
+                state: state,
+                resolvePlayerID: { peer in
+                    playerRegistry.resolvePlayerID(for: peer.id.rawValue)
+                }
+            )
         }
     }
 
@@ -285,6 +342,163 @@ public actor NumenEngine {
         hooks.onError?(error)
     }
 
+    private func emitReconciliationEvent(_ event: ReconciliationEvent) {
+        hooks.onReconciliationEvent?(event)
+    }
+
+    private func handleTransportEvent(_ event: NetworkTransportEvent, transportID: ObjectIdentifier) async {
+        switch event {
+        case .stateChanged(let state):
+            networking.updateConnectionState(
+                for: transportID,
+                state: state,
+                resolvePlayerID: { peer in
+                    playerRegistry.resolvePlayerID(for: peer.id.rawValue)
+                }
+            )
+        case .packetReceived:
+            // Client-side reconciliation and ack handling will arrive in
+            // later phases. Host-authority runtime surfaces callbacks now so
+            // clients can hook into divergence events once decoding lands.
+            break
+        case .latencySample:
+            break
+        }
+    }
+
+    private func connectTransportsIfNeeded() async {
+        guard config.networking.autoConnect else { return }
+        for transport in networking.allTransports() {
+            guard !transport.state.isConnected else { continue }
+            await transport.transport.connect()
+        }
+    }
+
+    private func broadcastCommands(_ commands: [PlayerCommand], tick: Tick) async {
+        guard config.networking.authorityMode != .singlePlayer else { return }
+        let transports = networking.connectedTransports(for: .commands)
+        guard !transports.isEmpty else {
+            networking.recordCommandBacklog(commands.count)
+            return
+        }
+
+        let grouped = Dictionary(grouping: commands, by: { $0.playerID })
+        for transport in transports {
+            for (playerID, batch) in grouped {
+                guard let first = batch.first else { continue }
+                let sequence = networking.nextSequence(for: transport.id, channel: .commands)
+                let packet = CommandPacket(
+                    tick: first.tick,
+                    sequenceNumber: sequence,
+                    sender: playerID,
+                    commands: batch,
+                    predictionWindow: predictionWindow(for: tick)
+                )
+
+                networking.updateTransport(transport.id) { tracked in
+                    tracked.queuedCommands &+= batch.count
+                }
+
+                do {
+                    try await transport.transport.send(NetworkPacket(.commands(packet)))
+                    networking.recordCommandSend(for: transport.id, tick: first.tick, sentCount: batch.count)
+                } catch {
+                    networking.recordCommandBacklog(batch.count)
+                }
+            }
+        }
+    }
+
+    private func broadcastSnapshotEmission(
+        _ emission: SnapshotDeltaGenerator.SnapshotEmission,
+        baselineTick: Tick? = nil
+    ) async {
+        guard config.networking.authorityMode != .singlePlayer else { return }
+        let transports = networking.connectedTransports(for: .snapshots)
+        guard !transports.isEmpty else { return }
+
+        for transport in transports {
+            guard let peer = transport.remotePeer, let playerID = transport.remotePlayerID else { continue }
+
+            let channel: PacketHeader.Channel
+            if let delta = emission.delta, let baselineTick {
+                switch networking.decision(for: playerID, baselineTick: baselineTick) {
+                case .delta(let baseline):
+                    channel = .deltas
+                    let sequence = networking.nextSequence(for: transport.id, channel: .deltas)
+                    let packet = DeltaPacket(
+                        delta: delta,
+                        baselineTick: baseline.tick,
+                        sequenceNumber: sequence,
+                        predictionWindow: config.prediction.isPredictionEnabled ? predictionWindow(for: emission.snapshot.tick) : nil
+                    )
+
+                    networking.updateTransport(transport.id) { tracked in
+                        tracked.queuedCommands &+= 1
+                    }
+
+                    do {
+                        try await transport.transport.send(NetworkPacket(.deltas(packet)))
+                        networking.recordSnapshotSend(for: transport.id, tick: delta.tick, divergence: nil)
+                        networking.acknowledgeDelta(delta, for: playerID)
+                        emitReconciliationEvent(.acknowledged(peer: peer, tick: delta.tick))
+                    } catch {
+                        networking.markDivergence(.tickMismatch(expected: baseline.tick, actual: delta.tick), for: playerID)
+                    }
+                case .needsBootstrap(let reason):
+                    channel = .snapshots
+                    let sequence = networking.nextSequence(for: transport.id, channel: .snapshots)
+                    let packet = SnapshotPacket(
+                        snapshot: emission.snapshot,
+                        sequenceNumber: sequence,
+                        authoritativePeer: networking.localAuthorityPlayerID ?? .zero,
+                        acknowledgedCommandTick: emission.snapshot.tick
+                    )
+                    networking.updateTransport(transport.id) { tracked in
+                        tracked.queuedCommands &+= 1
+                    }
+                    do {
+                        try await transport.transport.send(NetworkPacket(.snapshots(packet)))
+                        networking.recordSnapshotSend(for: transport.id, tick: emission.snapshot.tick, divergence: reason)
+                        networking.acknowledgeSnapshot(emission.snapshot, for: playerID)
+                        emitReconciliationEvent(.baselineReset(peer: peer, reason: reason))
+                    } catch {}
+                }
+            } else {
+                channel = .snapshots
+                let sequence = networking.nextSequence(for: transport.id, channel: .snapshots)
+                let packet = SnapshotPacket(
+                    snapshot: emission.snapshot,
+                    sequenceNumber: sequence,
+                    authoritativePeer: networking.localAuthorityPlayerID ?? .zero,
+                    acknowledgedCommandTick: emission.snapshot.tick
+                )
+                networking.updateTransport(transport.id) { tracked in
+                    tracked.queuedCommands &+= 1
+                }
+                do {
+                    try await transport.transport.send(NetworkPacket(.snapshots(packet)))
+                    networking.recordSnapshotSend(for: transport.id, tick: emission.snapshot.tick, divergence: nil)
+                    networking.acknowledgeSnapshot(emission.snapshot, for: playerID)
+                    emitReconciliationEvent(.baselineReset(peer: peer, reason: .missingBaseline))
+                } catch {}
+            }
+
+            _ = channel // suppress unused in future extensions
+        }
+    }
+
+    private func predictionWindow(for tick: Tick) -> PredictionWindow {
+        let horizon = max(UInt16(1), config.prediction.maxPredictionTicks == 0 ? 1 : config.prediction.maxPredictionTicks)
+        let rollback = min(config.prediction.reconciliationLookbackTicks, horizon)
+        return PredictionWindow(
+            lastAuthoritativeTick: tick,
+            predictedTick: tick,
+            predictionHorizon: horizon,
+            rollbackAllowance: rollback
+        )
+    }
+
     private func startLoopTaskIfNeeded() {
         guard loopTask == nil else { return }
         loopTask = Task { [weak self] in
@@ -349,6 +563,10 @@ public actor NumenEngine {
             commands.append(command)
         }
 
+        if !commands.isEmpty {
+            await broadcastCommands(commands, tick: localWorld.tick)
+        }
+
         // 2) Apply input to the current world tick before stepping.
         phases.append(.applyInput)
         if !commands.isEmpty {
@@ -378,6 +596,8 @@ public actor NumenEngine {
 
         if let emission = simulation.snapshotGenerator.update(world: localWorld) {
             hooks.onRendererEvent?(.snapshotEmitted(emission))
+            let baselineTick = simulation.snapshotGenerator.lastDeltaEmission?.baselineTick
+            await broadcastSnapshotEmission(emission, baselineTick: baselineTick)
         }
 
         // Drift + sleep recommendations.
@@ -463,29 +683,205 @@ private struct SimulationSubsystem {
 private struct NetworkingSubsystem {
     var configuration: NetworkConfiguration
     private var handles: [NetworkConfiguration.EndpointRole: NetworkEndpoint?]
+    private var transports: [ObjectIdentifier: TrackedTransport]
+    private var peerDirectory: [PlayerID: NetworkPeer]
+    private var baselineTracker: DeltaBaselineTracker
+    private var pendingCommandBacklog: Int
+    var localAuthorityPlayerID: PlayerID?
 
     init(configuration: NetworkConfiguration) {
         self.configuration = configuration
         self.handles = Self.makeHandleSnapshot(configuration: configuration)
+        self.transports = [:]
+        self.peerDirectory = [:]
+        self.baselineTracker = DeltaBaselineTracker()
+        self.pendingCommandBacklog = 0
+        self.localAuthorityPlayerID = nil
     }
 
     mutating func refreshHandles() {
         handles = Self.makeHandleSnapshot(configuration: configuration)
     }
 
+    mutating func registerTransport(
+        id: ObjectIdentifier,
+        role: NetworkConfiguration.EndpointRole,
+        transport: NetworkTransport,
+        configuration: NetworkTransportConfiguration,
+        localPlayer: PlayerID
+    ) {
+        transports[id] = TrackedTransport(
+            id: id,
+            role: role,
+            transport: transport,
+            configuration: configuration
+        )
+        if localAuthorityPlayerID == nil {
+            localAuthorityPlayerID = localPlayer
+        }
+    }
+
+    mutating func updateConnectionState(
+        for transportID: ObjectIdentifier,
+        state: NetworkConnectionState,
+        resolvePlayerID: (NetworkPeer) -> PlayerID
+    ) {
+        guard var tracked = transports[transportID] else { return }
+        tracked.state = state
+        switch state {
+        case .connected(let peer):
+            let playerID = resolvePlayerID(peer)
+            tracked.remotePeer = peer
+            tracked.remotePlayerID = playerID
+            peerDirectory[playerID] = peer
+        case .disconnecting, .disconnected:
+            tracked.remotePeer = nil
+            tracked.remotePlayerID = nil
+        default:
+            break
+        }
+        transports[transportID] = tracked
+    }
+
+    mutating func recordCommandBacklog(_ count: Int) {
+        pendingCommandBacklog &+= count
+    }
+
+    mutating func recordCommandSend(
+        for transportID: ObjectIdentifier,
+        tick: Tick,
+        sentCount: Int
+    ) {
+        if pendingCommandBacklog > 0 {
+            pendingCommandBacklog = max(0, pendingCommandBacklog - sentCount)
+        }
+        updateTransport(transportID) { transport in
+            transport.queuedCommands = max(0, transport.queuedCommands - sentCount)
+            transport.lastAckedTick = max(transport.lastAckedTick, tick)
+        }
+    }
+
+    mutating func recordSnapshotSend(
+        for transportID: ObjectIdentifier,
+        tick: Tick,
+        divergence: DeltaBaselineTracker.DivergenceReason?
+    ) {
+        updateTransport(transportID) { transport in
+            transport.queuedCommands = max(0, transport.queuedCommands - 1)
+            transport.lastSnapshotTick = tick
+            if let divergence { transport.lastDivergence = divergence }
+        }
+    }
+
+    mutating func acknowledgeSnapshot(_ snapshot: WorldSnapshot, for playerID: PlayerID) {
+        baselineTracker.acknowledgeSnapshot(snapshot, for: playerID)
+    }
+
+    mutating func acknowledgeDelta(_ delta: DeltaUpdate, for playerID: PlayerID) {
+        try? baselineTracker.acknowledgeDelta(delta, for: playerID)
+    }
+
     mutating func recordPump(for tick: Tick) {
         metrics.recordPump(tick: tick)
+    }
+
+    mutating func markDivergence(_ reason: DeltaBaselineTracker.DivergenceReason, for playerID: PlayerID) {
+        baselineTracker.markDivergence(for: playerID)
+        updateTransport(for: playerID) { transport in
+            transport.lastDivergence = reason
+        }
+    }
+
+    mutating func decision(for playerID: PlayerID, baselineTick: Tick) -> DeltaBaselineTracker.Decision {
+        baselineTracker.decision(for: playerID, expectingBaselineTick: baselineTick)
+    }
+
+    func peer(for playerID: PlayerID) -> NetworkPeer? {
+        peerDirectory[playerID]
+    }
+
+    func connectedTransports(for role: NetworkConfiguration.EndpointRole) -> [TrackedTransport] {
+        transports.values.filter { tracked in
+            tracked.role == role && tracked.state.isConnected
+        }
+    }
+
+    func allTransports() -> [TrackedTransport] {
+        Array(transports.values)
+    }
+
+    func transport(for id: ObjectIdentifier) -> TrackedTransport? {
+        transports[id]
+    }
+
+    mutating func updateTransport(_ id: ObjectIdentifier, _ mutate: (inout TrackedTransport) -> Void) {
+        guard var transport = transports[id] else { return }
+        mutate(&transport)
+        transports[id] = transport
+    }
+
+    mutating func updateTransport(for playerID: PlayerID, mutate: (inout TrackedTransport) -> Void) {
+        let matches = transports.values.filter { $0.remotePlayerID == playerID }
+        for match in matches {
+            updateTransport(match.id, mutate)
+        }
+    }
+
+    mutating func nextSequence(for transportID: ObjectIdentifier, channel: PacketHeader.Channel) -> UInt32 {
+        guard var tracked = transports[transportID] else { return 0 }
+        let sequence: UInt32
+        switch channel {
+        case .commands:
+            sequence = tracked.commandSequence
+            tracked.commandSequence &+= 1
+        case .snapshots, .deltas:
+            sequence = tracked.snapshotSequence
+            tracked.snapshotSequence &+= 1
+        case .timeSync:
+            sequence = tracked.commandSequence
+            tracked.commandSequence &+= 1
+        }
+        transports[transportID] = tracked
+        return sequence
     }
 
     func statusSnapshot() -> NumenEngine.SubsystemStatus.Networking {
         let endpoints = NetworkConfiguration.EndpointRole.allCases.map { role in
             NumenEngine.SubsystemStatus.Networking.Endpoint(role: role, endpoint: handles[role] ?? nil)
         }
+
+        var connections = transports.values.map { tracked in
+            NumenEngine.SubsystemStatus.Networking.Connection(
+                role: tracked.role,
+                remotePeer: tracked.remotePeer,
+                playerID: tracked.remotePlayerID,
+                state: tracked.state,
+                queuedCommands: tracked.queuedCommands,
+                lastAckedTick: tracked.lastAckedTick,
+                lastSnapshotTick: tracked.lastSnapshotTick
+            )
+        }
+
+        if connections.isEmpty && pendingCommandBacklog > 0 {
+            connections.append(
+                NumenEngine.SubsystemStatus.Networking.Connection(
+                    role: .commands,
+                    remotePeer: nil,
+                    playerID: nil,
+                    state: .idle,
+                    queuedCommands: pendingCommandBacklog,
+                    lastAckedTick: .zero,
+                    lastSnapshotTick: nil
+                )
+            )
+        }
+
         return NumenEngine.SubsystemStatus.Networking(
             authorityMode: configuration.authorityMode,
             autoConnect: configuration.autoConnect,
             supportsPeerToPeerFallback: configuration.supportsPeerToPeerFallback,
-            endpoints: endpoints
+            endpoints: endpoints,
+            connections: connections
         )
     }
 
@@ -497,6 +893,22 @@ private struct NetworkingSubsystem {
             snapshot[role] = configuration.endpoint(for: role)
         }
         return snapshot
+    }
+
+    struct TrackedTransport {
+        var id: ObjectIdentifier
+        var role: NetworkConfiguration.EndpointRole
+        var transport: NetworkTransport
+        var configuration: NetworkTransportConfiguration
+        var state: NetworkConnectionState = .idle
+        var remotePeer: NetworkPeer?
+        var remotePlayerID: PlayerID?
+        var commandSequence: UInt32 = 0
+        var snapshotSequence: UInt32 = 0
+        var queuedCommands: Int = 0
+        var lastAckedTick: Tick = .zero
+        var lastSnapshotTick: Tick?
+        var lastDivergence: DeltaBaselineTracker.DivergenceReason?
     }
 
     struct Metrics {
