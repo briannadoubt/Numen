@@ -136,3 +136,34 @@ actor LifecycleRecorder {
     }
     #expect(containsClamp)
 }
+
+@Test func pauseResumeDoesNotFastForward() async throws {
+    let engine = NumenEngine(config: .defaultDesktop)
+    await engine.start()
+    try await Task.sleep(for: .milliseconds(30))
+    let prePauseFrame = await engine.latestLoopSample()?.frameIndex ?? 0
+
+    await engine.pause()
+    try await Task.sleep(for: .milliseconds(50))
+    await engine.resume()
+
+    // Wait for the next frame after resume
+    try await Task.sleep(for: .milliseconds(30))
+    guard let sample = await engine.latestLoopSample() else {
+        Issue.record("No sample emitted after resume")
+        await engine.stop()
+        return
+    }
+
+    #expect(sample.frameIndex > prePauseFrame)
+    let target = SimTime.seconds(1.0 / Double(await engine.config.simulation.ticksPerSecond))
+    #expect(sample.hostDelta.rawValue <= target.rawValue &* 2)
+
+    await engine.stop()
+}
+
+@Test func runTestFramesHandlesNegativeCounts() async throws {
+    let engine = NumenEngine(config: .defaultDesktop)
+    let samples = await engine.runTestFrames(-5)
+    #expect(samples.isEmpty)
+}

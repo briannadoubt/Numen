@@ -153,6 +153,7 @@ public actor NumenEngine {
             emitError(.invalidTransition(from: state, to: .paused))
             return
         }
+        loopState.lastFrameInstant = nil
         transition(to: .paused)
     }
 
@@ -162,6 +163,7 @@ public actor NumenEngine {
             emitError(.invalidTransition(from: state, to: .running))
             return
         }
+        loopState.lastFrameInstant = nil
         transition(to: .running)
         startLoopTaskIfNeeded()
     }
@@ -173,6 +175,7 @@ public actor NumenEngine {
             simulation.resetState()
             networking.refreshHandles()
             renderer.markStopped()
+            loopState.lastFrameInstant = nil
             transition(to: .stopped)
             emitRendererEndpointUpdate()
             loopTask?.cancel()
@@ -217,6 +220,7 @@ public actor NumenEngine {
         delta: SimTime? = nil,
         applySleepStrategy: Bool = false
     ) async -> [RuntimeLoopSample] {
+        guard frameCount > 0 else { return [] }
         var samples: [RuntimeLoopSample] = []
         samples.reserveCapacity(max(0, frameCount))
         for _ in 0..<frameCount {
@@ -297,6 +301,10 @@ public actor NumenEngine {
                 let sleepDuration = nextDeadline - now
                 try? await clock.sleep(until: now + sleepDuration, tolerance: .zero)
             }
+
+            // Always yield once per iteration so actor-isolated callers (pause/stop/hooks) can run
+            // even when frames overrun and skip the scheduled sleep.
+            await Task.yield()
         }
     }
 
