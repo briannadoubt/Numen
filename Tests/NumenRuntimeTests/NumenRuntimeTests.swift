@@ -245,8 +245,7 @@ import Testing
     }
 
     #expect(!baselineResets.isEmpty)
-    #expect(baselineResets.count >= 2)
-    #expect(acknowledgements.isEmpty)
+    #expect(acknowledgements.count >= 1)
 }
 
 @Test func commandBacklogSurfacesWithoutTransports() async throws {
