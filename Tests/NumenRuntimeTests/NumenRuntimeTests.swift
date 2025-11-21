@@ -17,6 +17,7 @@ import Testing
     #expect(hooks.onStateChanged == nil)
     #expect(hooks.renderer.onEndpointChanged == nil)
     #expect(hooks.renderer.onFrame == nil)
+    #expect(hooks.diagnostics.onSnapshot == nil)
     #expect(hooks.onRendererEvent == nil)
     #expect(hooks.onError == nil)
     #expect(hooks.onReconciliationEvent == nil)
@@ -173,6 +174,46 @@ import Testing
     let logs = await logRecorder.waitForLogs(minimum: 2, timeout: .milliseconds(200))
     #expect(logs.contains(where: { $0.contains("endpoint state") }))
     #expect(logs.contains(where: { $0.contains("tick=") }))
+}
+
+@Test func diagnosticsEmitSnapshotsInSinglePlayer() async throws {
+    let diagnostics = DiagnosticsRecorder()
+    let hooks = NumenEngine.Hooks(diagnostics: .init(onSnapshot: { snapshot in
+        Task { await diagnostics.append(snapshot) }
+    }))
+    let engine = NumenEngine(config: .singlePlayer, hooks: hooks)
+
+    _ = await engine.runTestFrames(2)
+    let snapshots = await diagnostics.waitForSnapshots()
+
+    guard let first = snapshots.first else {
+        Issue.record("Expected diagnostics snapshot")
+        return
+    }
+
+    #expect(first.status.networking.authorityMode == .singlePlayer)
+    #expect(first.loopSample.frameIndex >= 1)
+    #expect(first.lastTick != nil)
+}
+
+@Test func diagnosticsCaptureHostAuthorityStatus() async throws {
+    let diagnostics = DiagnosticsRecorder()
+    let hooks = NumenEngine.Hooks(diagnostics: .init(onSnapshot: { snapshot in
+        Task { await diagnostics.append(snapshot) }
+    }))
+    let engine = NumenEngine(config: .defaultDesktop, hooks: hooks)
+
+    await engine.enqueueInput(.button(playerID: UUID(), key: .w, pressed: true))
+    _ = await engine.runTestFrames(1)
+
+    let snapshots = await diagnostics.waitForSnapshots()
+    guard let sample = snapshots.first else {
+        Issue.record("Expected diagnostics snapshot for host authority")
+        return
+    }
+
+    #expect(sample.status.networking.authorityMode == .hostAuthority)
+    #expect(sample.status.networking.endpoints.count >= 3)
 }
 
 @Test func subsystemStatusReflectsConfiguration() async throws {
@@ -430,6 +471,26 @@ actor LogRecorder {
             try? await Task.sleep(nanoseconds: 1_000_000)
         }
         return messages
+    }
+}
+
+actor DiagnosticsRecorder {
+    private var snapshots: [RuntimeDiagnosticsSnapshot] = []
+
+    func append(_ snapshot: RuntimeDiagnosticsSnapshot) {
+        snapshots.append(snapshot)
+    }
+
+    func waitForSnapshots(minimum: Int = 1, timeout: Duration = .milliseconds(100)) async -> [RuntimeDiagnosticsSnapshot] {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
+            if snapshots.count >= minimum {
+                return snapshots
+            }
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+        return snapshots
     }
 }
 

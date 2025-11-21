@@ -21,6 +21,10 @@ let package = Package(
         .package(
             url: "https://github.com/briannadoubt/Axis.git",
             exact: "0.1.0"
+        ),
+        .package(
+            url: "https://github.com/apple/swift-log.git",
+            exact: "1.5.4"
         )
     ],
     targets: [
@@ -62,7 +66,8 @@ let package = Package(
             dependencies: [
                 "NumenCore",
                 "NumenSimulation",
-                "NumenNetwork"
+                "NumenNetwork",
+                .product(name: "Logging", package: "swift-log")
             ],
             exclude: ["README.md"]
         ),

@@ -1,4 +1,5 @@
 import Foundation
+import Logging
 import NumenCore
 import NumenNetwork
 import NumenSimulation
@@ -26,6 +27,7 @@ public actor NumenEngine {
 
         public var onStateChanged: LifecycleCallback?
         public var renderer: RendererCallbacks
+        public var diagnostics: DiagnosticsCallbacks
         public var onError: ErrorCallback?
         public var onReconciliationEvent: ReconciliationCallback?
         public var onRendererEvent: RendererEventCallback?
@@ -33,12 +35,14 @@ public actor NumenEngine {
         public init(
             onStateChanged: LifecycleCallback? = nil,
             renderer: RendererCallbacks = RendererCallbacks(),
+            diagnostics: DiagnosticsCallbacks = DiagnosticsCallbacks(),
             onError: ErrorCallback? = nil,
             onReconciliationEvent: ReconciliationCallback? = nil,
             onRendererEvent: RendererEventCallback? = nil
         ) {
             self.onStateChanged = onStateChanged
             self.renderer = renderer
+            self.diagnostics = diagnostics
             self.onError = onError
             self.onReconciliationEvent = onReconciliationEvent
             self.onRendererEvent = onRendererEvent
@@ -147,6 +151,7 @@ public actor NumenEngine {
     private var loopTask: Task<Void, Never>?
     private let clock = ContinuousClock()
     private var playerRegistry: PlayerRegistry = PlayerRegistry()
+    private var logger: RuntimeLogger
 
     public init(config: Config = .defaultDesktop, hooks: Hooks = Hooks()) {
         self.config = config
@@ -154,6 +159,7 @@ public actor NumenEngine {
         self.simulation = SimulationSubsystem(configuration: config.simulation)
         self.networking = NetworkingSubsystem(configuration: config.networking)
         self.renderer = RendererSubsystem(configuration: config.renderer)
+        self.logger = RuntimeLogger(configuration: config.debug)
     }
 
     /// Starts (or restarts) the runtime, rebuilding subsystem handles so subsequent cards can wire
@@ -336,6 +342,15 @@ public actor NumenEngine {
     private func transition(to newState: State) {
         state = newState
         hooks.onStateChanged?(newState, config)
+        logger.log(
+            .lifecycle,
+            level: .info,
+            "state transitioned",
+            metadata: [
+                "state": .string("\(newState)"),
+                "rendererEnabled": .string("\(config.renderer.isRendererEnabled)")
+            ]
+        )
     }
 
     private func emitRendererEndpointUpdate() {
@@ -343,6 +358,7 @@ public actor NumenEngine {
     }
 
     private func emitError(_ error: RuntimeError) {
+        logger.log(.lifecycle, level: .error, "runtime error: \(error)")
         hooks.onError?(error)
     }
 
@@ -351,6 +367,16 @@ public actor NumenEngine {
     }
 
     private func emitRendererFrame(_ frame: RendererFrame) {
+        logger.log(
+            .renderer,
+            level: .debug,
+            "emitted renderer frame",
+            tick: frame.tick,
+            metadata: [
+                "reason": .string("\(frame.reason)"),
+                "provenance": .string(frame.isAuthoritative ? "authoritative" : "predicted")
+            ]
+        )
         dispatchRendererCallbacks(frame: frame)
     }
 
@@ -406,6 +432,24 @@ public actor NumenEngine {
                     action()
                 }
             }
+        }
+    }
+
+    private func emitDiagnostics(loopSample: RuntimeLoopSample, lastTick: Tick?) {
+        guard config.debug.enableRuntimeMetrics else { return }
+        guard hooks.diagnostics.hasHandlers else { return }
+        let snapshot = RuntimeDiagnosticsSnapshot(
+            loopSample: loopSample,
+            status: subsystemStatus(),
+            lastTick: lastTick
+        )
+        dispatchDiagnostics(snapshot)
+    }
+
+    private func dispatchDiagnostics(_ snapshot: RuntimeDiagnosticsSnapshot) {
+        guard let handler = hooks.diagnostics.onSnapshot else { return }
+        Task.detached(priority: .utility) {
+            handler(snapshot)
         }
     }
 
@@ -522,6 +566,17 @@ public actor NumenEngine {
                         emitReconciliationEvent(.acknowledged(peer: peer, tick: delta.tick))
                     } catch {
                         networking.markDivergence(.tickMismatch(expected: baseline.tick, actual: delta.tick), for: playerID)
+                        logger.log(
+                            .network,
+                            level: .warning,
+                            "failed to send delta packet",
+                            tick: delta.tick,
+                            metadata: [
+                                "peer": .string(peer.label),
+                                "reason": .string("\(error)"),
+                                "baseline": .string("\(baseline.tick.rawValue)")
+                            ]
+                        )
                     }
                 case .needsBootstrap(let reason):
                     channel = .snapshots
@@ -540,7 +595,19 @@ public actor NumenEngine {
                         networking.recordSnapshotSend(for: transport.id, tick: emission.snapshot.tick, divergence: reason)
                         networking.acknowledgeSnapshot(emission.snapshot, for: playerID)
                         emitReconciliationEvent(.baselineReset(peer: peer, reason: reason))
-                    } catch {}
+                    } catch {
+                        logger.log(
+                            .network,
+                            level: .warning,
+                            "failed to send bootstrap snapshot",
+                            tick: emission.snapshot.tick,
+                            metadata: [
+                                "peer": .string(peer.label),
+                                "reason": .string("\(error)"),
+                                "divergence": .string("\(reason)")
+                            ]
+                        )
+                    }
                 }
             } else {
                 channel = .snapshots
@@ -559,7 +626,18 @@ public actor NumenEngine {
                     networking.recordSnapshotSend(for: transport.id, tick: emission.snapshot.tick, divergence: nil)
                     networking.acknowledgeSnapshot(emission.snapshot, for: playerID)
                     emitReconciliationEvent(.baselineReset(peer: peer, reason: .missingBaseline))
-                } catch {}
+                } catch {
+                    logger.log(
+                        .network,
+                        level: .warning,
+                        "failed to send snapshot",
+                        tick: emission.snapshot.tick,
+                        metadata: [
+                            "peer": .string(peer.label),
+                            "reason": .string("\(error)")
+                        ]
+                    )
+                }
             }
 
             _ = channel // suppress unused in future extensions
@@ -708,6 +786,19 @@ public actor NumenEngine {
         )
 
         loopState.latestSample = sample
+        if !warnings.isEmpty {
+            logger.log(
+                .simulation,
+                level: .warning,
+                "frame emitted warnings",
+                tick: lastTick,
+                metadata: [
+                    "frameIndex": .string("\(frameIndex)"),
+                    "warnings": .array(warnings.map { .string("\($0)") })
+                ]
+            )
+        }
+        emitDiagnostics(loopSample: sample, lastTick: lastTick)
         return sample
     }
 }
