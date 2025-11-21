@@ -41,17 +41,6 @@ public actor NumenEngine {
             self.onError = onError
             self.onReconciliationEvent = onReconciliationEvent
         }
-
-        public init(
-            onStateChanged: LifecycleCallback? = nil,
-            onRendererEvent: RendererCallback? = nil,
-            onError: ErrorCallback? = nil
-        ) {
-            self.onStateChanged = onStateChanged
-            self.onRendererEvent = onRendererEvent
-            self.onError = onError
-            self.onReconciliationEvent = nil
-        }
     }
 
     public enum RendererEvent: Sendable, Equatable {
