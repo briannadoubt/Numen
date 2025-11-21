@@ -156,7 +156,7 @@ public extension SnapshotDeltaGenerator {
         public var componentCount: Int
         public var payloadBytes: Int
 
-        init(snapshot: WorldSnapshot) {
+        public init(snapshot: WorldSnapshot) {
             tick = snapshot.tick
             timestamp = snapshot.timestamp
             var componentTotal = 0

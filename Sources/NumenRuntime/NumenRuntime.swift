@@ -121,6 +121,7 @@ public actor NumenEngine {
             public var callbackDispatch: RealityKitHookConfiguration.CallbackDispatch
             public var automaticallyCreatesDefaultScene: Bool
             public var hookIdentifier: String?
+            public var despawnGraceTicks: UInt16
             public var state: RendererEndpointDescriptor.State
         }
 
@@ -1129,6 +1130,7 @@ private struct RendererSubsystem {
             callbackDispatch: configuration.callbackDispatch,
             automaticallyCreatesDefaultScene: configuration.automaticallyCreatesDefaultScene,
             hookIdentifier: configuration.hookIdentifier,
+            despawnGraceTicks: configuration.despawnGraceTicks,
             state: endpoint.state
         )
     }

@@ -194,19 +194,22 @@ public struct RealityKitHookConfiguration: Sendable, Codable, Equatable {
     public var interpolationDelayTicks: UInt16
     public var callbackDispatch: CallbackDispatch
     public var hookIdentifier: String?
+    public var despawnGraceTicks: UInt16
 
     public init(
         isRendererEnabled: Bool = true,
         automaticallyCreatesDefaultScene: Bool = true,
         interpolationDelayTicks: UInt16 = 2,
         callbackDispatch: CallbackDispatch = .automatic,
-        hookIdentifier: String? = nil
+        hookIdentifier: String? = nil,
+        despawnGraceTicks: UInt16 = 2
     ) {
         self.isRendererEnabled = isRendererEnabled
         self.automaticallyCreatesDefaultScene = automaticallyCreatesDefaultScene
         self.interpolationDelayTicks = interpolationDelayTicks
         self.callbackDispatch = callbackDispatch
         self.hookIdentifier = hookIdentifier
+        self.despawnGraceTicks = despawnGraceTicks
     }
 }
 

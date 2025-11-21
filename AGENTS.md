@@ -23,6 +23,9 @@ Numen is a single Swift package (`Package.swift`) whose engine layers live under
 ## Build, Test, and Development Commands
 Prefer the Makefile entry point: `make ACTION=<build|test|run> TARGET=<Module> PLATFORM=<mac|pad|phone|tv|vision|linux> VERSION=<OS>` with defaults `ACTION=build`, `TARGET=Numen`, `PLATFORM=mac`. Examples: `make ACTION=test` (all targets on macOS) or `make ACTION=run TARGET=NumenSimulation PLATFORM=pad VERSION=18.0`. For direct SPM workflows, use `swift build --target NumenRuntime` or `swift test --filter NumenIntegrationTests` from the repo root.
 
+## Tooling guidelines
+Try to always use the tooling available to you to read and edit files. Try not to use CLI commands like `apply_patch`, `grep`, etc. For git operations you can use the `gh` CLI tool as needed.
+
 ## Coding Style & Naming Conventions
 Adopt Swift API Design Guidelines: 4-space indentation, braces on the same line, camelCase for members/functions, PascalCase for types, and lower_snake_case for files only when mirroring C structs. Central math/ID types belong in `NumenCore`; avoid duplicating helpers across modules. Prefer protocol-oriented design and keep platform-specific imports isolated to the RealityKit layer. Default to Swift Concurrency (`async`/`await`, actors, `Task`) rather than manual locking; only reach for `NSLock`/`DispatchQueue` when bridging with legacy APIs. For state propagation, use Apple’s Observation framework (`@Observable`, `@Bindable`) or the open-source Observable library instead of `ObservableObject` + custom Combine publishers.
 
