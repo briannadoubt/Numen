@@ -110,6 +110,8 @@ public final class NumenRKRenderer: @unchecked Sendable {
     // MARK: - Runtime Event Handling
 
     func receive(endpoint descriptor: NumenEngine.RendererEndpointDescriptor) {
+        let wasRendererEnabled = isRendererEnabled
+        let previousAutomaticallyCreatesDefaultScene = automaticallyCreatesDefaultScene
         endpoint = descriptor
         configuration = descriptor.configuration
 
@@ -118,7 +120,11 @@ public final class NumenRKRenderer: @unchecked Sendable {
             return
         }
 
-        pendingScenePreparation = true
+        if pendingScenePreparation
+            || !wasRendererEnabled
+            || descriptor.configuration.automaticallyCreatesDefaultScene != previousAutomaticallyCreatesDefaultScene {
+            pendingScenePreparation = true
+        }
         prepareSceneIfNeeded()
     }
 
