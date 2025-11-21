@@ -233,6 +233,39 @@ import Testing
     #expect(acknowledgements.isEmpty)
 }
 
+@Test func commandBacklogSurfacesWithoutTransports() async throws {
+    let engine = NumenEngine(config: .defaultDesktop)
+    let playerUUID = UUID(uuidString: "00000000-0000-0000-0000-00000000BEEF")!
+
+    await engine.enqueueInput(.button(playerID: playerUUID, key: .w, pressed: true))
+    _ = await engine.runTestFrames(1, delta: engine.config.simulation.fixedTimeStep)
+
+    let status = await engine.subsystemStatus()
+    let queued = status.networking.connections.first?.queuedCommands ?? 0
+    #expect(queued >= 1)
+    #expect(status.networking.connections.first?.state == .idle)
+}
+
+@Test func attachTransportAutoConnectsAndUpdatesStatus() async throws {
+    let (hostTransport, clientTransport) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: NetworkPeer(label: "runtime-host-connect")),
+        clientConfiguration: .init(role: .client, localPeer: NetworkPeer(label: "runtime-client-connect"))
+    )
+
+    let engine = NumenEngine(config: .defaultDesktop)
+    await engine.attachTransport(hostTransport, role: .snapshots, connectIfNeeded: true)
+    await clientTransport.connect()
+
+    try await Task.sleep(for: .milliseconds(10))
+    let status = await engine.subsystemStatus()
+    guard let connection = status.networking.connections.first else {
+        Issue.record("Expected a connection entry in networking status")
+        return
+    }
+    #expect(connection.state.isConnected)
+    #expect(connection.remotePeer != nil)
+}
+
 actor LifecycleRecorder {
     private var storage: [NumenEngine.State] = []
 
