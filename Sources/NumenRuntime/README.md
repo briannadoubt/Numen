@@ -14,12 +14,31 @@ Coordinator that ties input, simulation, networking, and rendering together via 
 
 **Key APIs & Types**
 - `NumenEngine` and its configuration surface
+- `NumenEngine.Hooks` for lifecycle/renderer callbacks
+- `NumenEngine.SubsystemStatus` snapshots
 - Tick scheduler + logging/diagnostics interfaces
 
 **Testing Notes**
 Use `Tests/NumenRuntimeTests` for scheduler/unit coverage and `Tests/NumenIntegrationTests` for full-loop scenarios.
 
+**Sample Usage**
+
+```swift
+import Numen
+
+let engine = NumenEngine(config: .defaultDesktop)
+await engine.updateHooks(.init(onStateChanged: { state, _ in
+    print("Engine transitioned to \(state)")
+}))
+
+await engine.start()
+
+let status = await engine.subsystemStatus()
+print("Renderer enabled: \(status.renderer.isRendererEnabled)")
+
+await engine.stop()
+```
+
 **References**
 - project/ARCHITECTURE.md
 - project/ROADMAP.md
-
