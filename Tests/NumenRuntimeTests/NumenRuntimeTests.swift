@@ -1,3 +1,4 @@
+import NumenCore
 import Testing
 @testable import NumenRuntime
 
@@ -76,4 +77,62 @@ actor LifecycleRecorder {
     var states: [NumenEngine.State] {
         storage
     }
+}
+
+@Test func schedulerProcessesTicksAndPumpsNetworkInOrder() async throws {
+    let engine = NumenEngine(config: .defaultDesktop)
+    let tickDuration = await engine.config.simulation.fixedTimeStep
+    let samples = await engine.runTestFrames(1, delta: SimTime(rawValue: tickDuration.rawValue * 2))
+    guard let sample = samples.first else {
+        Issue.record("No sample produced")
+        return
+    }
+
+    #expect(sample.processedTicks == 2)
+    #expect(sample.phases == [
+        .pollInput,
+        .applyInput,
+        .stepSimulation(tick: 1),
+        .pumpNetwork(tick: 1),
+        .stepSimulation(tick: 2),
+        .pumpNetwork(tick: 2),
+        .dispatchRenderer(lastTick: 2)
+    ])
+}
+
+@Test func schedulerReportsOverruns() async throws {
+    let engine = NumenEngine(config: .defaultDesktop)
+    let sample = await engine.runTestFrames(1, delta: SimTime.seconds(0.05)).first!
+
+    #expect(sample.overrunBy != nil)
+    let containsOverrun = sample.warnings.contains { warning in
+        if case .overrun = warning { return true }
+        return false
+    }
+    #expect(containsOverrun)
+}
+
+@Test func schedulerSuggestsSleepWhenAheadOfTarget() async throws {
+    let engine = NumenEngine(config: .defaultDesktop)
+    let target = await engine.config.simulation.fixedTimeStep
+    let delta = SimTime.seconds(1.0 / 120.0)
+
+    let sample = await engine.runTestFrames(1, delta: delta, applySleepStrategy: true).first!
+    #expect(sample.overrunBy == nil)
+    #expect(sample.suggestedSleep == SimTime(rawValue: target.rawValue &- delta.rawValue))
+}
+
+@Test func schedulerClampsWhenTickBudgetExceeded() async throws {
+    var config = NumenEngine.Config.defaultDesktop
+    config.simulation.maxStepBatchesPerFrame = 2
+    let engine = NumenEngine(config: config)
+
+    // Large delta should attempt many ticks but clamp to budget of 2
+    let sample = await engine.runTestFrames(1, delta: SimTime.seconds(0.2)).first!
+    #expect(sample.processedTicks == 2)
+    let containsClamp = sample.warnings.contains { warning in
+        if case .clampedTickBudget = warning { return true }
+        return false
+    }
+    #expect(containsClamp)
 }
