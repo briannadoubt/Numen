@@ -1,4 +1,6 @@
+import Foundation
 import NumenCore
+import NumenNetwork
 import NumenSimulation
 import Testing
 @testable import NumenRuntime
@@ -119,6 +121,81 @@ import Testing
     #expect(descriptor.state == .inactive)
 }
 
+@Test func hostAuthorityBroadcastsCommands() async throws {
+    let (hostTransport, clientTransport) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: NetworkPeer(label: "runtime-host")),
+        clientConfiguration: .init(role: .client, localPeer: NetworkPeer(label: "runtime-client"))
+    )
+
+    let clientRecorder = TransportEventRecorder()
+    await clientTransport.setEventHandler { event in await clientRecorder.append(event) }
+
+    let engine = NumenEngine(config: .defaultDesktop)
+    await engine.attachTransport(hostTransport, role: .commands, connectIfNeeded: true)
+    await clientTransport.connect()
+
+    let playerUUID = UUID(uuidString: "00000000-0000-0000-0000-00000000C0DE")!
+    await engine.enqueueInput(.button(playerID: playerUUID, key: .w, pressed: true))
+
+    _ = await engine.runTestFrames(1, delta: engine.config.simulation.fixedTimeStep)
+
+    guard let context = await clientRecorder.waitForPacket(channel: .commands, timeout: .seconds(1)) else {
+        Issue.record("Expected command packet to arrive at client transport")
+        return
+    }
+
+    let payload = try context.packet.decode()
+    guard case let .commands(packet) = payload else {
+        Issue.record("Decoded payload should be a command packet")
+        return
+    }
+
+    #expect(!packet.commands.isEmpty)
+    #expect(packet.commands.first?.tick == Tick(rawValue: 0))
+
+    let status = await engine.subsystemStatus()
+    #expect(status.networking.connections.first?.state.isConnected == true)
+}
+
+@Test func hostAuthorityBroadcastsSnapshotsAndSignalsReconciliation() async throws {
+    var config = NumenEngine.Config.defaultDesktop
+    config.simulation.interpolationDelayTicks = 1
+
+    let reconciliation = ReconciliationRecorder()
+    let hooks = NumenEngine.Hooks(onReconciliationEvent: { event in Task { await reconciliation.append(event) } })
+
+    let (hostTransport, clientTransport) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: NetworkPeer(label: "runtime-host-snap")),
+        clientConfiguration: .init(role: .client, localPeer: NetworkPeer(label: "runtime-client-snap"))
+    )
+
+    let clientRecorder = TransportEventRecorder()
+    await clientTransport.setEventHandler { event in await clientRecorder.append(event) }
+
+    let engine = NumenEngine(config: config, hooks: hooks)
+    await engine.attachTransport(hostTransport, role: .snapshots, connectIfNeeded: true)
+    await clientTransport.connect()
+
+    _ = await engine.runTestFrames(1, delta: engine.config.simulation.fixedTimeStep)
+
+    guard let context = await clientRecorder.waitForPacket(channel: .snapshots, timeout: .seconds(1)) else {
+        Issue.record("Expected snapshot packet to arrive at client transport")
+        return
+    }
+
+    let payload = try context.packet.decode()
+    guard case let .snapshots(packet) = payload else {
+        Issue.record("Decoded payload should be a snapshot packet")
+        return
+    }
+
+    let reconciliations = await reconciliation.events
+    #expect(!reconciliations.isEmpty)
+
+    let status = await engine.subsystemStatus()
+    #expect(status.networking.connections.first?.lastSnapshotTick == packet.snapshot.tick)
+}
+
 actor LifecycleRecorder {
     private var storage: [NumenEngine.State] = []
 
@@ -158,6 +235,47 @@ actor RendererEventRecorder {
             try? await Task.sleep(nanoseconds: 500_000)
         }
         return snapshotEmissions
+    }
+}
+
+actor ReconciliationRecorder {
+    private var storage: [NumenEngine.ReconciliationEvent] = []
+
+    func append(_ event: NumenEngine.ReconciliationEvent) {
+        storage.append(event)
+    }
+
+    var events: [NumenEngine.ReconciliationEvent] {
+        storage
+    }
+}
+
+actor TransportEventRecorder {
+    private var events: [NetworkTransportEvent] = []
+
+    func append(_ event: NetworkTransportEvent) {
+        events.append(event)
+    }
+
+    func waitForPacket(channel: PacketHeader.Channel, timeout: Duration) async -> NetworkPacketContext? {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
+            if let context = packet(for: channel) {
+                return context
+            }
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+        return packet(for: channel)
+    }
+
+    private func packet(for channel: PacketHeader.Channel) -> NetworkPacketContext? {
+        for event in events {
+            if case let .packetReceived(context) = event, context.packet.channel == channel {
+                return context
+            }
+        }
+        return nil
     }
 }
 
