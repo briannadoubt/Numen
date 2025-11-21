@@ -7,7 +7,8 @@ import NumenRuntime
 @MainActor
 protocol SceneManaging: AnyObject {
     func prepareScene(automaticallyCreatesDefaultScene: Bool)
-    func apply(snapshot: WorldSnapshot)
+    func apply(frame: RendererFrame)
+    func updateConfiguration(_ configuration: RealityKitHookConfiguration)
     func reset()
 }
 
@@ -19,6 +20,7 @@ protocol SceneManaging: AnyObject {
 public final class NumenRKRenderer: @unchecked Sendable {
     private var sceneManager: SceneManaging?
     private var lastSnapshot: WorldSnapshot?
+    private var lastFrame: RendererFrame?
     private var pendingScenePreparation: Bool = true
     private var configuration: RealityKitHookConfiguration
     private(set) var endpoint: NumenEngine.RendererEndpointDescriptor?
@@ -84,9 +86,21 @@ public final class NumenRKRenderer: @unchecked Sendable {
     /// exists so late attachments can catch up immediately.
     func attachSceneManager(_ manager: SceneManaging) {
         sceneManager = manager
+        manager.updateConfiguration(configuration)
         prepareSceneIfNeeded()
-        if let snapshot = lastSnapshot, isRendererEnabled {
-            manager.apply(snapshot: snapshot)
+        if let frame = lastFrame, isRendererEnabled {
+            manager.apply(frame: frame)
+        } else if let snapshot = lastSnapshot, isRendererEnabled {
+            let frame = RendererFrame(
+                snapshot: snapshot,
+                delta: nil,
+                reason: .manual("replayed-snapshot"),
+                metrics: SnapshotDeltaGenerator.SnapshotMetrics(snapshot: snapshot),
+                deltaMetrics: nil,
+                predictionWindow: nil,
+                provenance: .authoritative
+            )
+            manager.apply(frame: frame)
         }
     }
 
@@ -103,6 +117,7 @@ public final class NumenRKRenderer: @unchecked Sendable {
     /// simulation state.
     public func resetScene() {
         lastSnapshot = nil
+        lastFrame = nil
         pendingScenePreparation = true
         sceneManager?.reset()
     }
@@ -114,6 +129,7 @@ public final class NumenRKRenderer: @unchecked Sendable {
         let previousAutomaticallyCreatesDefaultScene = automaticallyCreatesDefaultScene
         endpoint = descriptor
         configuration = descriptor.configuration
+        sceneManager?.updateConfiguration(configuration)
 
         guard descriptor.isRendererEnabled && descriptor.state != .inactive else {
             resetScene()
@@ -131,8 +147,10 @@ public final class NumenRKRenderer: @unchecked Sendable {
     func receive(frame: RendererFrame) {
         guard isRendererEnabled else { return }
         lastSnapshot = frame.snapshot
+        lastFrame = frame
         prepareSceneIfNeeded()
-        sceneManager?.apply(snapshot: frame.snapshot)
+        sceneManager?.updateConfiguration(configuration)
+        sceneManager?.apply(frame: frame)
     }
 
     // MARK: - Helpers

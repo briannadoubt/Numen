@@ -2,18 +2,54 @@
 import Foundation
 import RealityKit
 import NumenCore
+import NumenRuntime
+
+public protocol RealityKitEntityProviding: Sendable {
+    func makeEntity(for state: WorldSnapshot.EntityState, reusing candidate: Entity?) -> Entity
+}
+
+public struct DefaultRealityKitEntityProvider: RealityKitEntityProviding {
+    public init() {}
+
+    public func makeEntity(for state: WorldSnapshot.EntityState, reusing candidate: Entity?) -> Entity {
+        if let reusable = candidate as? ModelEntity {
+            reusable.name = "entity-\(state.entity.rawValue)"
+            reusable.transform = .identity
+            return reusable
+        }
+
+        let defaultSize: Float = 0.1
+        let entity = ModelEntity(mesh: .generateBox(size: defaultSize))
+        entity.name = "entity-\(state.entity.rawValue)"
+        entity.transform = .identity
+        return entity
+    }
+}
 
 @MainActor
 final class RealityKitSceneManager: SceneManaging {
     private let sceneProvider: () -> Scene?
     private var rootAnchor: AnchorEntity?
     private var entities: [EntityID: Entity] = [:]
+    private var reusableEntities: [Entity] = []
+    private var lifecycle = EntityLifecycleTracker()
     private var autoCreatedRoot: Bool = false
     private var allowsAutomaticRootCreation: Bool = false
+    private var configuration: RealityKitHookConfiguration = RealityKitHookConfiguration()
+    private let entityProvider: RealityKitEntityProviding
 
-    init(sceneProvider: @escaping () -> Scene?, initialAnchor: AnchorEntity? = nil) {
+    init(
+        sceneProvider: @escaping () -> Scene?,
+        initialAnchor: AnchorEntity? = nil,
+        entityProvider: RealityKitEntityProviding = DefaultRealityKitEntityProvider()
+    ) {
         self.sceneProvider = sceneProvider
         self.rootAnchor = initialAnchor
+        self.entityProvider = entityProvider
+    }
+
+    func updateConfiguration(_ configuration: RealityKitHookConfiguration) {
+        self.configuration = configuration
     }
 
     func prepareScene(automaticallyCreatesDefaultScene: Bool) {
@@ -21,14 +57,24 @@ final class RealityKitSceneManager: SceneManaging {
         _ = resolveRootAnchor(allowCreate: allowsAutomaticRootCreation || rootAnchor != nil)
     }
 
-    func apply(snapshot: WorldSnapshot) {
+    func apply(frame: RendererFrame) {
+        let snapshot = frame.snapshot
         let shouldCreate = allowsAutomaticRootCreation && (autoCreatedRoot || snapshot.entities.isEmpty == false)
         guard let anchor = resolveRootAnchor(allowCreate: shouldCreate || rootAnchor != nil) else { return }
 
-        let activeIDs = Set(snapshot.entities.map { $0.entity })
-        pruneEntities(notIn: activeIDs)
+        let explicitRemovals = Set(frame.delta?.entityChanges.compactMap { change in
+            change.operation == .remove ? change.entity : nil
+        } ?? [])
 
-        for entityState in snapshot.entities {
+        let lifecycleChanges = lifecycle.reconcile(
+            snapshot: snapshot,
+            explicitRemovals: explicitRemovals,
+            graceTicks: configuration.despawnGraceTicks
+        )
+
+        despawnEntities(withIDs: lifecycleChanges.despawned)
+
+        for entityState in lifecycleChanges.upserts {
             let entity = upsertEntity(for: entityState, under: anchor)
             entity.transform = transform(for: entityState).realityKitTransform()
         }
@@ -37,8 +83,10 @@ final class RealityKitSceneManager: SceneManaging {
     func reset() {
         for (_, entity) in entities {
             entity.removeFromParent()
+            reusableEntities.append(entity)
         }
         entities.removeAll()
+        lifecycle.reset()
 
         if autoCreatedRoot, let anchor = rootAnchor {
             anchor.removeFromParent()
@@ -82,10 +130,12 @@ final class RealityKitSceneManager: SceneManaging {
         autoCreatedRoot = false
     }
 
-    private func pruneEntities(notIn activeIDs: Set<EntityID>) {
-        for (id, entity) in entities where !activeIDs.contains(id) {
+    private func despawnEntities(withIDs ids: [EntityID]) {
+        for id in ids {
+            guard let entity = entities[id] else { continue }
             entity.removeFromParent()
             entities.removeValue(forKey: id)
+            reusableEntities.append(entity)
         }
     }
 
@@ -97,10 +147,16 @@ final class RealityKitSceneManager: SceneManaging {
             return existing
         }
 
-        let defaultSize: Float = 0.1
-        let entity = ModelEntity(mesh: .generateBox(size: defaultSize))
+        return spawnEntity(for: state, under: anchor)
+    }
+
+    private func spawnEntity(for state: WorldSnapshot.EntityState, under anchor: AnchorEntity) -> Entity {
+        let candidate = reusableEntities.popLast()
+        let entity = entityProvider.makeEntity(for: state, reusing: candidate)
+        if let candidate, candidate !== entity {
+            reusableEntities.append(candidate)
+        }
         entity.name = "entity-\(state.entity.rawValue)"
-        entity.transform = transform(for: state).realityKitTransform()
         anchor.addChild(entity)
         entities[state.entity] = entity
         return entity
@@ -127,30 +183,37 @@ final class RealityKitSceneManager: SceneManaging {
 public extension NumenRKRenderer {
     /// Attaches the renderer to an existing `ARView` and installs a default root
     /// anchor when the engine reports the renderer is ready.
-    func attach(to arView: ARView) {
-        let manager = RealityKitSceneManager(sceneProvider: { [weak arView] in
-            arView?.scene
-        })
+    func attach(to arView: ARView, entityProvider: RealityKitEntityProviding = DefaultRealityKitEntityProvider()) {
+        let manager = RealityKitSceneManager(
+            sceneProvider: { [weak arView] in
+                arView?.scene
+            },
+            entityProvider: entityProvider
+        )
         attachSceneManager(manager)
     }
 
     /// Opens the renderer against a raw RealityKit scene. Use this for
     /// visionOS `RealityView` setups by passing the view's `scene`.
-    func attach(to scene: Scene) {
-        let manager = RealityKitSceneManager(sceneProvider: { [weak scene] in
-            scene
-        })
+    func attach(to scene: Scene, entityProvider: RealityKitEntityProviding = DefaultRealityKitEntityProvider()) {
+        let manager = RealityKitSceneManager(
+            sceneProvider: { [weak scene] in
+                scene
+            },
+            entityProvider: entityProvider
+        )
         attachSceneManager(manager)
     }
 
     /// Installs a caller-provided anchor so apps that manage their own scene graph
     /// can still use the renderer when automatic root creation is disabled.
-    func attach(to anchor: AnchorEntity) {
+    func attach(to anchor: AnchorEntity, entityProvider: RealityKitEntityProviding = DefaultRealityKitEntityProvider()) {
         let manager = RealityKitSceneManager(
             sceneProvider: { [weak anchor] in
                 anchor?.scene
             },
-            initialAnchor: anchor
+            initialAnchor: anchor,
+            entityProvider: entityProvider
         )
         manager.installRootAnchor(anchor)
         attachSceneManager(manager)

@@ -179,11 +179,86 @@ import RealityKit
     #expect(manager.appliedSnapshots.count == 1)
 }
 
+@Test func lifecycleTrackerExpiresEntitiesAfterGracePeriod() async throws {
+    var tracker = EntityLifecycleTracker()
+    let populatedSnapshot = WorldSnapshot(
+        tick: Tick(rawValue: 1),
+        timestamp: .seconds(0.0),
+        entities: [WorldSnapshot.EntityState(entity: 1)]
+    )
+
+    let initialChanges = tracker.reconcile(
+        snapshot: populatedSnapshot,
+        explicitRemovals: [],
+        graceTicks: 2
+    )
+
+    #expect(initialChanges.upserts.map(\.entity) == [1])
+    #expect(initialChanges.despawned.isEmpty)
+
+    let missingSnapshot = WorldSnapshot(tick: Tick(rawValue: 2), timestamp: .seconds(0.1), entities: [])
+    _ = tracker.reconcile(snapshot: missingSnapshot, explicitRemovals: [], graceTicks: 2)
+
+    let expiredSnapshot = WorldSnapshot(tick: Tick(rawValue: 4), timestamp: .seconds(0.2), entities: [])
+    let expiredChanges = tracker.reconcile(
+        snapshot: expiredSnapshot,
+        explicitRemovals: [],
+        graceTicks: 2
+    )
+
+    #expect(expiredChanges.despawned == [1])
+    #expect(expiredChanges.upserts.isEmpty)
+}
+
+@Test func lifecycleTrackerRemovesExplicitDespawnImmediately() async throws {
+    var tracker = EntityLifecycleTracker()
+    let seededSnapshot = WorldSnapshot(
+        tick: Tick(rawValue: 5),
+        timestamp: .seconds(0.3),
+        entities: [WorldSnapshot.EntityState(entity: 7)]
+    )
+
+    _ = tracker.reconcile(snapshot: seededSnapshot, explicitRemovals: [], graceTicks: 3)
+
+    let removalSnapshot = WorldSnapshot(tick: Tick(rawValue: 6), timestamp: .seconds(0.4), entities: [])
+    let removalChanges = tracker.reconcile(
+        snapshot: removalSnapshot,
+        explicitRemovals: [7],
+        graceTicks: 3
+    )
+
+    #expect(removalChanges.despawned == [7])
+    #expect(removalChanges.upserts.isEmpty)
+}
+
+@Test func rendererUpdatesSceneConfiguration() async throws {
+    let initialConfig = RealityKitHookConfiguration(isRendererEnabled: true, despawnGraceTicks: 4)
+    let renderer = NumenRKRenderer(configuration: initialConfig)
+    let manager = RecordingSceneManager()
+    renderer.attachSceneManager(manager)
+
+    #expect(manager.latestConfiguration?.despawnGraceTicks == initialConfig.despawnGraceTicks)
+
+    let updatedConfiguration = RealityKitHookConfiguration(
+        isRendererEnabled: true,
+        automaticallyCreatesDefaultScene: false,
+        interpolationDelayTicks: 1,
+        callbackDispatch: .mainActor,
+        hookIdentifier: "test-hook",
+        despawnGraceTicks: 1
+    )
+
+    renderer.receive(endpoint: NumenEngine.RendererEndpointDescriptor(configuration: updatedConfiguration, state: .ready))
+
+    #expect(manager.latestConfiguration?.despawnGraceTicks == updatedConfiguration.despawnGraceTicks)
+}
+
 @MainActor
 final class RecordingSceneManager: SceneManaging {
     private(set) var prepareCount: Int = 0
     private(set) var resetCount: Int = 0
-    private(set) var appliedSnapshots: [WorldSnapshot] = []
+    private(set) var appliedFrames: [RendererFrame] = []
+    private(set) var latestConfiguration: RealityKitHookConfiguration?
 
     func prepareScene(automaticallyCreatesDefaultScene: Bool) {
         if automaticallyCreatesDefaultScene {
@@ -191,14 +266,22 @@ final class RecordingSceneManager: SceneManaging {
         }
     }
 
-    func apply(snapshot: WorldSnapshot) {
-        appliedSnapshots.append(snapshot)
+    func apply(frame: RendererFrame) {
+        appliedFrames.append(frame)
+    }
+
+    func updateConfiguration(_ configuration: RealityKitHookConfiguration) {
+        latestConfiguration = configuration
     }
 
     func reset() {
         resetCount += 1
-        appliedSnapshots.removeAll()
+        appliedFrames.removeAll()
     }
+}
+
+extension RecordingSceneManager {
+    var appliedSnapshots: [WorldSnapshot] { appliedFrames.map { $0.snapshot } }
 }
 
 @MainActor
