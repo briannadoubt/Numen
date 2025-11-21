@@ -15,6 +15,7 @@ Coordinator that ties input, simulation, networking, and rendering together via 
 **Key APIs & Types**
 - `NumenEngine` and its configuration surface
 - `NumenEngine.Hooks` + `RendererCallbacks`/`RendererDelegate` for lifecycle + renderer callbacks
+- `DiagnosticsCallbacks` + `RuntimeDiagnosticsSnapshot` for metrics + logging
 - `NumenEngine.SubsystemStatus` snapshots
 - Tick scheduler + logging/diagnostics interfaces
 
@@ -29,7 +30,10 @@ import Numen
 let renderer = LoggingRenderer(label: "phase-4-sample")
 let hooks = NumenEngine.Hooks(
     onStateChanged: { state, _ in print("Engine transitioned to \(state)") },
-    renderer: .init(delegate: renderer)
+    renderer: .init(delegate: renderer),
+    diagnostics: .init { snapshot in
+        print("Frame \(snapshot.loopSample.frameIndex) lag=\(snapshot.loopSample.lagAfterFrame.rawValue)µs")
+    }
 )
 
 let engine = NumenEngine(config: .singlePlayer, hooks: hooks)
