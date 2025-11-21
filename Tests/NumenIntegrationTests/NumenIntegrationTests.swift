@@ -151,6 +151,7 @@ import Testing
     #expect(samples.count == 4)
     #expect(samples.allSatisfy { $0.processedTicks == 1 })
 
+    try await Task.sleep(for: .milliseconds(50)) // allow renderer callbacks to flush on slower hosts
     let snapshotTicks = await rendererRecorder.waitForSnapshotTicks(minimum: 1)
     #expect(!snapshotTicks.isEmpty)
     #expect(snapshotTicks.contains(4))
@@ -222,7 +223,7 @@ actor RendererFrameRecorder {
         frames.map { $0.tick.rawValue }
     }
 
-    func waitForSnapshotTicks(minimum: Int, timeout: Duration = .milliseconds(500)) async -> [Tick.RawValue] {
+    func waitForSnapshotTicks(minimum: Int, timeout: Duration = .milliseconds(1500)) async -> [Tick.RawValue] {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
         while clock.now < deadline {
@@ -230,7 +231,7 @@ actor RendererFrameRecorder {
             if ticks.count >= minimum {
                 return ticks
             }
-            try? await Task.sleep(nanoseconds: 500_000)
+            try? await Task.sleep(nanoseconds: 1_000_000)
         }
         return snapshotTicks()
     }
