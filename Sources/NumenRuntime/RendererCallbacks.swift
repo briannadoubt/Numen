@@ -1,0 +1,126 @@
+import Foundation
+import NumenCore
+import NumenNetwork
+import NumenSimulation
+
+public struct RendererFrame: Sendable, Equatable {
+    public enum Provenance: Sendable, Equatable {
+        case authoritative
+        case predicted
+
+        public var isAuthoritative: Bool {
+            self == .authoritative
+        }
+    }
+
+    public var snapshot: WorldSnapshot
+    public var delta: DeltaUpdate?
+    public var reason: SnapshotDeltaGenerator.TriggerReason
+    public var metrics: SnapshotDeltaGenerator.SnapshotMetrics
+    public var deltaMetrics: SnapshotDeltaGenerator.DeltaMetrics?
+    public var predictionWindow: PredictionWindow?
+    public var provenance: Provenance
+
+    public init(
+        snapshot: WorldSnapshot,
+        delta: DeltaUpdate?,
+        reason: SnapshotDeltaGenerator.TriggerReason,
+        metrics: SnapshotDeltaGenerator.SnapshotMetrics,
+        deltaMetrics: SnapshotDeltaGenerator.DeltaMetrics?,
+        predictionWindow: PredictionWindow?,
+        provenance: Provenance
+    ) {
+        self.snapshot = snapshot
+        self.delta = delta
+        self.reason = reason
+        self.metrics = metrics
+        self.deltaMetrics = deltaMetrics
+        self.predictionWindow = predictionWindow
+        self.provenance = provenance
+    }
+
+    public var tick: Tick {
+        snapshot.tick
+    }
+
+    public var timestamp: SimTime {
+        snapshot.timestamp
+    }
+
+    public var isAuthoritative: Bool {
+        provenance.isAuthoritative
+    }
+}
+
+public protocol RendererDelegate: AnyObject, Sendable {
+    func rendererEndpointDidChange(_ descriptor: NumenEngine.RendererEndpointDescriptor)
+    func rendererDidEmitFrame(_ frame: RendererFrame)
+}
+
+public struct RendererCallbacks: Sendable {
+    public typealias EndpointHandler = @Sendable (NumenEngine.RendererEndpointDescriptor) -> Void
+    public typealias FrameHandler = @Sendable (RendererFrame) -> Void
+
+    public var onEndpointChanged: EndpointHandler?
+    public var onFrame: FrameHandler?
+
+    public init(onEndpointChanged: EndpointHandler? = nil, onFrame: FrameHandler? = nil) {
+        self.onEndpointChanged = onEndpointChanged
+        self.onFrame = onFrame
+    }
+
+    public init(delegate: any RendererDelegate) {
+        let box = RendererDelegateBox(delegate: delegate)
+        self.onEndpointChanged = { [box] descriptor in
+            box.delegate.rendererEndpointDidChange(descriptor)
+        }
+        self.onFrame = { [box] frame in
+            box.delegate.rendererDidEmitFrame(frame)
+        }
+    }
+
+    var hasHandlers: Bool {
+        onEndpointChanged != nil || onFrame != nil
+    }
+}
+
+private final class RendererDelegateBox: @unchecked Sendable {
+    let delegate: any RendererDelegate
+
+    init(delegate: any RendererDelegate) {
+        self.delegate = delegate
+    }
+}
+
+/// Logging stub used by the Phase 4 sample app until RealityKit wiring arrives. The logger prints
+/// renderer callbacks so developers can verify cadence and payloads without a visual renderer.
+public final class LoggingRenderer: RendererDelegate, @unchecked Sendable {
+    private let label: String
+    private let log: @Sendable (String) -> Void
+
+    public init(label: String = "RendererStub", log: @escaping @Sendable (String) -> Void = { message in
+        print(message)
+    }) {
+        self.label = label
+        self.log = log
+    }
+
+    public func rendererEndpointDidChange(_ descriptor: NumenEngine.RendererEndpointDescriptor) {
+        let identifier = descriptor.identifier ?? "none"
+        log("[\(label)] endpoint state=\(descriptor.state) dispatch=\(descriptor.configuration.callbackDispatch) hook=\(identifier)")
+    }
+
+    public func rendererDidEmitFrame(_ frame: RendererFrame) {
+        let deltaLabel = frame.delta == nil ? "snapshot" : "snapshot+delta"
+        let authority = frame.isAuthoritative ? "authoritative" : "predicted"
+        log("[\(label)] tick=\(frame.tick.rawValue) \(deltaLabel) \(authority) reason=\(frame.reason)")
+    }
+}
+
+public extension RendererCallbacks {
+    static func logging(label: String = "RendererStub", log: @escaping @Sendable (String) -> Void = { message in
+        print(message)
+    }) -> RendererCallbacks {
+        RendererCallbacks(delegate: LoggingRenderer(label: label, log: log))
+    }
+}

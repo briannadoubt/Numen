@@ -129,9 +129,9 @@ import Testing
 }
 
 @Test func singlePlayerModeEmitsSnapshotsWithoutNetworking() async throws {
-    let rendererRecorder = RendererEventRecorder()
+    let rendererRecorder = RendererFrameRecorder()
     let hooks = NumenEngine.Hooks(
-        onRendererEvent: { event in Task { await rendererRecorder.append(event) } }
+        renderer: .init(onFrame: { frame in Task { await rendererRecorder.append(frame) } })
     )
 
     let engine = NumenEngine(config: .singlePlayer, hooks: hooks)
@@ -211,20 +211,15 @@ private func integrationCommandPacket(tick: Tick) -> CommandPacket {
     )
 }
 
-actor RendererEventRecorder {
-    private var events: [NumenEngine.RendererEvent] = []
+actor RendererFrameRecorder {
+    private var frames: [RendererFrame] = []
 
-    func append(_ event: NumenEngine.RendererEvent) {
-        events.append(event)
+    func append(_ frame: RendererFrame) {
+        frames.append(frame)
     }
 
     func snapshotTicks() -> [Tick.RawValue] {
-        events.compactMap { event in
-            if case let .snapshotEmitted(emission) = event {
-                return emission.snapshot.tick.rawValue
-            }
-            return nil
-        }
+        frames.map { $0.tick.rawValue }
     }
 
     func waitForSnapshotTicks(minimum: Int, timeout: Duration = .milliseconds(50)) async -> [Tick.RawValue] {
