@@ -177,6 +177,7 @@ import Testing
     await clientTransport.connect()
 
     _ = await engine.runTestFrames(1, delta: engine.config.simulation.fixedTimeStep)
+    try await Task.sleep(for: .milliseconds(10)) // allow reconciliation events to flush
 
     guard let context = await clientRecorder.waitForPacket(channel: .snapshots, timeout: .seconds(1)) else {
         Issue.record("Expected snapshot packet to arrive at client transport")
@@ -194,6 +195,42 @@ import Testing
 
     let status = await engine.subsystemStatus()
     #expect(status.networking.connections.first?.lastSnapshotTick == packet.snapshot.tick)
+}
+
+@Test func hostAuthorityRetriesBootstrapWhenPacketsDrop() async throws {
+    var config = NumenEngine.Config.defaultDesktop
+    config.simulation.interpolationDelayTicks = 1
+
+    let reconciliation = ReconciliationRecorder()
+    let hooks = NumenEngine.Hooks(onReconciliationEvent: { event in Task { await reconciliation.append(event) } })
+
+    let (hostTransport, clientTransport) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: NetworkPeer(label: "runtime-host-drop")),
+        clientConfiguration: .init(role: .client, localPeer: NetworkPeer(label: "runtime-client-drop")),
+        hostBehavior: .init(dropRate: 1.0),
+        clientBehavior: .init()
+    )
+
+    let engine = NumenEngine(config: config, hooks: hooks)
+    await engine.attachTransport(hostTransport, role: .snapshots, connectIfNeeded: true)
+    await clientTransport.connect()
+
+    _ = await engine.runTestFrames(2, delta: engine.config.simulation.fixedTimeStep)
+    try await Task.sleep(for: .milliseconds(10))
+
+    let events = await reconciliation.events
+    let baselineResets = events.filter { event in
+        if case .baselineReset = event { return true }
+        return false
+    }
+    let acknowledgements = events.filter { event in
+        if case .acknowledged = event { return true }
+        return false
+    }
+
+    #expect(!baselineResets.isEmpty)
+    #expect(baselineResets.count >= 2)
+    #expect(acknowledgements.isEmpty)
 }
 
 actor LifecycleRecorder {
