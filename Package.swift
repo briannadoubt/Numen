@@ -92,7 +92,7 @@ let package = Package(
         ),
         .testTarget(
             name: "NumenRealityKitTests",
-            dependencies: ["NumenRealityKit"]
+            dependencies: ["NumenRealityKit", "NumenSimulation"]
         ),
         .testTarget(
             name: "NumenRuntimeTests",

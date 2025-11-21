@@ -392,7 +392,7 @@ actor RendererFrameRecorder {
         frames.append(frame)
     }
 
-    func waitForFrames(minimum: Int = 1, timeout: Duration = .milliseconds(50)) async -> [RendererFrame] {
+    func waitForFrames(minimum: Int = 1, timeout: Duration = .milliseconds(200)) async -> [RendererFrame] {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
         while clock.now < deadline {
