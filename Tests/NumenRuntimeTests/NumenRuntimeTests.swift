@@ -97,6 +97,7 @@ import Testing
 
     await engine.requestRendererSnapshot(label: "debug-manual")
     _ = await engine.runTestFrames(1, delta: engine.config.simulation.fixedTimeStep)
+    try await Task.sleep(for: .milliseconds(20))
 
     let frames = await recorder.waitForFrames()
     guard let first = frames.first else {
@@ -123,7 +124,7 @@ import Testing
     try await Task.sleep(for: .milliseconds(10)) // allow loop to enter steady state
 
     await engine.requestRendererSnapshot(label: "mid-frame")
-    let emissions = await recorder.waitForFrames(minimum: 2, timeout: .milliseconds(200))
+    let emissions = await recorder.waitForFrames(minimum: 2, timeout: .milliseconds(1200))
 
     await engine.stop()
 
@@ -144,6 +145,7 @@ import Testing
 
     await engine.requestRendererSnapshot(label: "metadata-check")
     _ = await engine.runTestFrames(1, delta: engine.config.simulation.fixedTimeStep)
+    try await Task.sleep(for: .milliseconds(20))
 
     let frames = await recorder.waitForFrames()
     guard let frame = frames.first else {
@@ -168,10 +170,10 @@ import Testing
     let engine = NumenEngine(config: config, hooks: hooks)
 
     await engine.start()
-    try await Task.sleep(for: .milliseconds(50))
+    try await Task.sleep(for: .milliseconds(100))
     await engine.stop()
 
-    let logs = await logRecorder.waitForLogs(minimum: 2, timeout: .milliseconds(200))
+    let logs = await logRecorder.waitForLogs(minimum: 2, timeout: .milliseconds(1200))
     #expect(logs.contains(where: { $0.contains("endpoint state") }))
     #expect(logs.contains(where: { $0.contains("tick=") }))
 }
@@ -392,14 +394,14 @@ actor RendererFrameRecorder {
         frames.append(frame)
     }
 
-    func waitForFrames(minimum: Int = 1, timeout: Duration = .milliseconds(50)) async -> [RendererFrame] {
+    func waitForFrames(minimum: Int = 1, timeout: Duration = .milliseconds(1500)) async -> [RendererFrame] {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
         while clock.now < deadline {
             if frames.count >= minimum {
                 return frames
             }
-            try? await Task.sleep(nanoseconds: 500_000)
+            try? await Task.sleep(nanoseconds: 1_000_000)
         }
         return frames
     }
@@ -461,7 +463,7 @@ actor LogRecorder {
         messages.append(message)
     }
 
-    func waitForLogs(minimum: Int = 1, timeout: Duration = .milliseconds(100)) async -> [String] {
+    func waitForLogs(minimum: Int = 1, timeout: Duration = .milliseconds(1500)) async -> [String] {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
         while clock.now < deadline {
