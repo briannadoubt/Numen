@@ -21,32 +21,36 @@ public actor NumenEngine {
 
     public struct Hooks: Sendable {
         public typealias LifecycleCallback = @Sendable (State, Config) -> Void
-        public typealias RendererCallback = @Sendable (RendererEvent) -> Void
         public typealias ErrorCallback = @Sendable (RuntimeError) -> Void
         public typealias ReconciliationCallback = @Sendable (ReconciliationEvent) -> Void
 
         public var onStateChanged: LifecycleCallback?
-        public var onRendererEvent: RendererCallback?
+        public var renderer: RendererCallbacks
         public var onError: ErrorCallback?
         public var onReconciliationEvent: ReconciliationCallback?
+        public var onRendererEvent: RendererEventCallback?
 
         public init(
             onStateChanged: LifecycleCallback? = nil,
-            onRendererEvent: RendererCallback? = nil,
+            renderer: RendererCallbacks = RendererCallbacks(),
             onError: ErrorCallback? = nil,
-            onReconciliationEvent: ReconciliationCallback? = nil
+            onReconciliationEvent: ReconciliationCallback? = nil,
+            onRendererEvent: RendererEventCallback? = nil
         ) {
             self.onStateChanged = onStateChanged
-            self.onRendererEvent = onRendererEvent
+            self.renderer = renderer
             self.onError = onError
             self.onReconciliationEvent = onReconciliationEvent
+            self.onRendererEvent = onRendererEvent
         }
     }
 
     public enum RendererEvent: Sendable, Equatable {
         case endpointUpdated(RendererEndpointDescriptor)
-        case snapshotEmitted(SnapshotDeltaGenerator.SnapshotEmission)
+        case frame(RendererFrame)
     }
+
+    public typealias RendererEventCallback = @Sendable (RendererEvent) -> Void
 
     public enum ReconciliationEvent: Sendable, Equatable {
         case baselineReset(peer: NetworkPeer, reason: DeltaBaselineTracker.DivergenceReason)
@@ -335,7 +339,7 @@ public actor NumenEngine {
     }
 
     private func emitRendererEndpointUpdate() {
-        hooks.onRendererEvent?(.endpointUpdated(renderer.endpoint))
+        dispatchRendererCallbacks(descriptor: renderer.endpoint)
     }
 
     private func emitError(_ error: RuntimeError) {
@@ -344,6 +348,80 @@ public actor NumenEngine {
 
     private func emitReconciliationEvent(_ event: ReconciliationEvent) {
         hooks.onReconciliationEvent?(event)
+    }
+
+    private func emitRendererFrame(_ frame: RendererFrame) {
+        dispatchRendererCallbacks(frame: frame)
+    }
+
+    private func dispatchRendererCallbacks(
+        descriptor: RendererEndpointDescriptor? = nil,
+        frame: RendererFrame? = nil
+    ) {
+        let callbacks = hooks.renderer
+        let legacy = hooks.onRendererEvent
+        guard callbacks.hasHandlers || legacy != nil else { return }
+
+        let event: RendererEvent?
+        if let descriptor {
+            event = .endpointUpdated(descriptor)
+        } else if let frame {
+            event = .frame(frame)
+        } else {
+            event = nil
+        }
+
+        let action: @Sendable () -> Void = {
+            if let descriptor {
+                callbacks.onEndpointChanged?(descriptor)
+            }
+            if let frame {
+                callbacks.onFrame?(frame)
+            }
+            if let event, let legacy {
+                legacy(event)
+            }
+        }
+
+        dispatchRendererAction(action)
+    }
+
+    private func dispatchRendererAction(_ action: @Sendable @escaping () -> Void) {
+        switch config.renderer.callbackDispatch {
+        case .mainActor:
+            Task { @MainActor in
+                action()
+            }
+        case .detached:
+            Task.detached(priority: .userInitiated) {
+                action()
+            }
+        case .automatic:
+            if config.renderer.automaticallyCreatesDefaultScene {
+                Task { @MainActor in
+                    action()
+                }
+            } else {
+                Task.detached(priority: .userInitiated) {
+                    action()
+                }
+            }
+        }
+    }
+
+    private func makeRendererFrame(from emission: SnapshotDeltaGenerator.SnapshotEmission) -> RendererFrame {
+        let predictionWindow = config.prediction.isPredictionEnabled
+            ? predictionWindow(for: emission.snapshot.tick)
+            : nil
+        return RendererFrame(
+            snapshot: emission.snapshot,
+            delta: emission.delta,
+            reason: emission.reason,
+            metrics: emission.metrics,
+            deltaMetrics: emission.deltaMetrics,
+            predictionWindow: predictionWindow,
+            provenance: .authoritative
+        )
     }
 
     private func handleTransportEvent(_ event: NetworkTransportEvent, transportID: ObjectIdentifier) async {
@@ -595,7 +673,7 @@ public actor NumenEngine {
         }
 
         if let emission = simulation.snapshotGenerator.update(world: localWorld) {
-            hooks.onRendererEvent?(.snapshotEmitted(emission))
+            emitRendererFrame(makeRendererFrame(from: emission))
             let baselineTick = simulation.snapshotGenerator.lastDeltaEmission?.baselineTick
             await broadcastSnapshotEmission(emission, baselineTick: baselineTick)
         }

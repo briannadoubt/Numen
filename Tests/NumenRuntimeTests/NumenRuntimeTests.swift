@@ -15,6 +15,8 @@ import Testing
 @Test func hooksDefaultInitializerKeepsCallbacksNil() async throws {
     let hooks = NumenEngine.Hooks()
     #expect(hooks.onStateChanged == nil)
+    #expect(hooks.renderer.onEndpointChanged == nil)
+    #expect(hooks.renderer.onFrame == nil)
     #expect(hooks.onRendererEvent == nil)
     #expect(hooks.onError == nil)
     #expect(hooks.onReconciliationEvent == nil)
@@ -85,36 +87,42 @@ import Testing
     #expect(recorded == [.running, .stopped])
 }
 
-@Test func requestSnapshotNowEmitsRendererEvent() async throws {
-    let recorder = RendererEventRecorder()
-    let hooks = NumenEngine.Hooks(onRendererEvent: { event in Task { await recorder.append(event) } })
+@Test func requestSnapshotNowEmitsRendererFrame() async throws {
+    let recorder = RendererFrameRecorder()
+    let hooks = NumenEngine.Hooks(renderer: .init(onFrame: { frame in
+        Task { await recorder.append(frame) }
+    }))
     let engine = NumenEngine(config: .singlePlayer, hooks: hooks)
 
     await engine.requestRendererSnapshot(label: "debug-manual")
     _ = await engine.runTestFrames(1, delta: engine.config.simulation.fixedTimeStep)
 
-    let emissions = await recorder.waitForSnapshotEmissions()
-    guard let first = emissions.first else {
+    let frames = await recorder.waitForFrames()
+    guard let first = frames.first else {
         Issue.record("Expected renderer snapshot emission")
         return
     }
 
     #expect(first.reason == .manual("debug-manual"))
-    #expect(first.snapshot.tick == Tick(rawValue: 1))
+    #expect(first.tick == Tick(rawValue: 1))
+    #expect(first.isAuthoritative)
+    #expect(first.predictionWindow == nil)
 }
 
 @Test func manualSnapshotRequestSurvivesRunningLoop() async throws {
-    let recorder = RendererEventRecorder()
+    let recorder = RendererFrameRecorder()
     var config = NumenEngine.Config.singlePlayer
     config.simulation.interpolationDelayTicks = 100 // disable interval-driven emissions for this window
-    let hooks = NumenEngine.Hooks(onRendererEvent: { event in Task { await recorder.append(event) } })
+    let hooks = NumenEngine.Hooks(renderer: .init(onFrame: { frame in
+        Task { await recorder.append(frame) }
+    }))
     let engine = NumenEngine(config: config, hooks: hooks)
 
     await engine.start()
     try await Task.sleep(for: .milliseconds(10)) // allow loop to enter steady state
 
     await engine.requestRendererSnapshot(label: "mid-frame")
-    let emissions = await recorder.waitForSnapshotEmissions(minimum: 2, timeout: .milliseconds(200))
+    let emissions = await recorder.waitForFrames(minimum: 2, timeout: .milliseconds(200))
 
     await engine.stop()
 
@@ -122,6 +130,49 @@ import Testing
         emission.reason == .manual("mid-frame")
     }
     #expect(hasManual)
+}
+
+@Test func rendererCallbacksExposePredictionMetadata() async throws {
+    var config = NumenEngine.Config.defaultDesktop
+    config.simulation.interpolationDelayTicks = 1
+    let recorder = RendererFrameRecorder()
+    let hooks = NumenEngine.Hooks(renderer: .init(onFrame: { frame in
+        Task { await recorder.append(frame) }
+    }))
+    let engine = NumenEngine(config: config, hooks: hooks)
+
+    await engine.requestRendererSnapshot(label: "metadata-check")
+    _ = await engine.runTestFrames(1, delta: engine.config.simulation.fixedTimeStep)
+
+    let frames = await recorder.waitForFrames()
+    guard let frame = frames.first else {
+        Issue.record("Expected renderer frame emission")
+        return
+    }
+
+    #expect(frame.predictionWindow != nil)
+    #expect(frame.isAuthoritative)
+    #expect(frame.provenance == .authoritative)
+}
+
+@Test func loggingRendererLogsCallbacks() async throws {
+    let logRecorder = LogRecorder()
+    let renderer = LoggingRenderer(label: "logger") { message in
+        Task { await logRecorder.append(message) }
+    }
+
+    var config = NumenEngine.Config.singlePlayer
+    config.simulation.interpolationDelayTicks = 1
+    let hooks = NumenEngine.Hooks(renderer: .init(delegate: renderer))
+    let engine = NumenEngine(config: config, hooks: hooks)
+
+    await engine.start()
+    try await Task.sleep(for: .milliseconds(50))
+    await engine.stop()
+
+    let logs = await logRecorder.waitForLogs(minimum: 2, timeout: .milliseconds(200))
+    #expect(logs.contains(where: { $0.contains("endpoint state") }))
+    #expect(logs.contains(where: { $0.contains("tick=") }))
 }
 
 @Test func subsystemStatusReflectsConfiguration() async throws {
@@ -293,33 +344,23 @@ actor LifecycleRecorder {
     }
 }
 
-actor RendererEventRecorder {
-    private var events: [NumenEngine.RendererEvent] = []
+actor RendererFrameRecorder {
+    private var frames: [RendererFrame] = []
 
-    func append(_ event: NumenEngine.RendererEvent) {
-        events.append(event)
+    func append(_ frame: RendererFrame) {
+        frames.append(frame)
     }
 
-    var snapshotEmissions: [SnapshotDeltaGenerator.SnapshotEmission] {
-        events.compactMap { event in
-            if case let .snapshotEmitted(emission) = event {
-                return emission
-            }
-            return nil
-        }
-    }
-
-    func waitForSnapshotEmissions(minimum: Int = 1, timeout: Duration = .milliseconds(50)) async -> [SnapshotDeltaGenerator.SnapshotEmission] {
+    func waitForFrames(minimum: Int = 1, timeout: Duration = .milliseconds(50)) async -> [RendererFrame] {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
         while clock.now < deadline {
-            let emissions = snapshotEmissions
-            if emissions.count >= minimum {
-                return emissions
+            if frames.count >= minimum {
+                return frames
             }
             try? await Task.sleep(nanoseconds: 500_000)
         }
-        return snapshotEmissions
+        return frames
     }
 }
 
@@ -369,6 +410,26 @@ actor TransportEventRecorder {
             }
         }
         return nil
+    }
+}
+
+actor LogRecorder {
+    private var messages: [String] = []
+
+    func append(_ message: String) {
+        messages.append(message)
+    }
+
+    func waitForLogs(minimum: Int = 1, timeout: Duration = .milliseconds(100)) async -> [String] {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
+            if messages.count >= minimum {
+                return messages
+            }
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+        return messages
     }
 }
 

@@ -14,7 +14,7 @@ Coordinator that ties input, simulation, networking, and rendering together via 
 
 **Key APIs & Types**
 - `NumenEngine` and its configuration surface
-- `NumenEngine.Hooks` for lifecycle/renderer callbacks
+- `NumenEngine.Hooks` + `RendererCallbacks`/`RendererDelegate` for lifecycle + renderer callbacks
 - `NumenEngine.SubsystemStatus` snapshots
 - Tick scheduler + logging/diagnostics interfaces
 
@@ -26,13 +26,10 @@ Use `Tests/NumenRuntimeTests` for scheduler/unit coverage and `Tests/NumenIntegr
 ```swift
 import Numen
 
+let renderer = LoggingRenderer(label: "phase-4-sample")
 let hooks = NumenEngine.Hooks(
     onStateChanged: { state, _ in print("Engine transitioned to \(state)") },
-    onRendererEvent: { event in
-        if case let .snapshotEmitted(emission) = event {
-            print("Renderer received snapshot at tick \(emission.snapshot.tick.rawValue)")
-        }
-    }
+    renderer: .init(delegate: renderer)
 )
 
 let engine = NumenEngine(config: .singlePlayer, hooks: hooks)
@@ -46,6 +43,11 @@ print("Renderer enabled: \(status.renderer.isRendererEnabled)")
 // Drive a few deterministic frames without waiting on wall-clock time.
 _ = await engine.runTestFrames(3)
 await engine.stop()
+
+// Renderer callbacks dispatch according to `EngineConfiguration.renderer.callbackDispatch`:
+// - `.mainActor` ensures callbacks run on the main actor (recommended for RealityKit).
+// - `.detached` hops to a detached task.
+// - `.automatic` uses the main actor when `automaticallyCreatesDefaultScene` is true.
 ```
 
 **References**
