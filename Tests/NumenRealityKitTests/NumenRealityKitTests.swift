@@ -82,6 +82,49 @@ import RealityKit
 }
 
 @MainActor
+@Test func rendererPreparesSceneAfterDetachingManagerWhileActive() async throws {
+    let renderer = NumenRKRenderer()
+    let initialManager = RecordingSceneManager()
+    renderer.attachSceneManager(initialManager)
+
+    let descriptor = NumenEngine.RendererEndpointDescriptor(
+        configuration: RealityKitHookConfiguration(isRendererEnabled: true),
+        state: .ready
+    )
+    renderer.receive(endpoint: descriptor)
+
+    let snapshot = WorldSnapshot(
+        tick: Tick(rawValue: 6),
+        timestamp: .seconds(0.2),
+        entities: [WorldSnapshot.EntityState(entity: 8)]
+    )
+    let metrics = SnapshotDeltaGenerator.SnapshotMetrics(snapshot: snapshot)
+    let frame = RendererFrame(
+        snapshot: snapshot,
+        delta: nil,
+        reason: .manual("detach-replay"),
+        metrics: metrics,
+        deltaMetrics: nil,
+        predictionWindow: nil,
+        provenance: .authoritative
+    )
+
+    renderer.receive(frame: frame)
+
+    #expect(initialManager.prepareCount == 1)
+    #expect(initialManager.appliedSnapshots.count == 1)
+
+    renderer.detachScene()
+
+    let replacementManager = RecordingSceneManager()
+    renderer.attachSceneManager(replacementManager)
+
+    #expect(replacementManager.prepareCount == 1)
+    #expect(replacementManager.appliedSnapshots.count == 1)
+    #expect(replacementManager.appliedSnapshots.first?.tick == snapshot.tick)
+}
+
+@MainActor
 @Test func mergedHooksPreserveExistingCallbacks() async throws {
     let existing = NumenEngine.Hooks(onStateChanged: { _, _ in })
     let renderer = NumenRKRenderer()

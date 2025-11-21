@@ -95,6 +95,7 @@ public final class NumenRKRenderer: @unchecked Sendable {
     public func detachScene() {
         sceneManager?.reset()
         sceneManager = nil
+        pendingScenePreparation = true
     }
 
     /// Explicitly clears tracked entities and cached snapshots. Useful for
