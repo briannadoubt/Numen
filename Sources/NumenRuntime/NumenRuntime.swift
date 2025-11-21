@@ -118,6 +118,10 @@ public actor NumenEngine {
     private var simulation: SimulationSubsystem
     private var networking: NetworkingSubsystem
     private var renderer: RendererSubsystem
+    private var loopState: RuntimeLoopState = RuntimeLoopState()
+    private var loopTask: Task<Void, Never>?
+    private let clock = ContinuousClock()
+    private var playerRegistry: PlayerRegistry = PlayerRegistry()
 
     public init(config: Config = .defaultDesktop, hooks: Hooks = Hooks()) {
         self.config = config
@@ -136,9 +140,11 @@ public actor NumenEngine {
         }
         simulation.prepareForRun()
         networking.refreshHandles()
+        loopState = RuntimeLoopState()
         renderer.prepareForRun()
         transition(to: .running)
         emitRendererEndpointUpdate()
+        startLoopTaskIfNeeded()
     }
 
     /// Pauses the runtime loop without tearing down subsystem state.
@@ -147,6 +153,7 @@ public actor NumenEngine {
             emitError(.invalidTransition(from: state, to: .paused))
             return
         }
+        loopState.lastFrameInstant = nil
         transition(to: .paused)
     }
 
@@ -156,7 +163,9 @@ public actor NumenEngine {
             emitError(.invalidTransition(from: state, to: .running))
             return
         }
+        loopState.lastFrameInstant = nil
         transition(to: .running)
+        startLoopTaskIfNeeded()
     }
 
     /// Stops the runtime loop and resets subsystem state so a subsequent `start()` boots cleanly.
@@ -166,8 +175,11 @@ public actor NumenEngine {
             simulation.resetState()
             networking.refreshHandles()
             renderer.markStopped()
+            loopState.lastFrameInstant = nil
             transition(to: .stopped)
             emitRendererEndpointUpdate()
+            loopTask?.cancel()
+            loopTask = nil
         case .stopped:
             return
         case .idle:
@@ -189,8 +201,34 @@ public actor NumenEngine {
         SubsystemStatus(
             simulation: simulation.statusSnapshot(),
             networking: networking.statusSnapshot(),
-            renderer: renderer.statusSnapshot()
+        renderer: renderer.statusSnapshot()
         )
+    }
+
+    /// Returns the most recent runtime loop sample produced by either the live scheduler or the
+    /// test helper `runTestFrames`. Useful for diagnostics overlays.
+    public func latestLoopSample() -> RuntimeLoopSample? {
+        loopState.latestSample
+    }
+
+    /// Advances the runtime loop deterministically for the provided number of frames. This helper
+    /// is intended for tests and tooling; it bypasses wall-clock waiting while exercising the same
+    /// scheduling path as the live loop.
+    @discardableResult
+    public func runTestFrames(
+        _ frameCount: Int,
+        delta: SimTime? = nil,
+        applySleepStrategy: Bool = false
+    ) async -> [RuntimeLoopSample] {
+        guard frameCount > 0 else { return [] }
+        var samples: [RuntimeLoopSample] = []
+        samples.reserveCapacity(max(0, frameCount))
+        for _ in 0..<frameCount {
+            let frameDelta = delta ?? simulation.configuration.fixedTimeStep
+            let sample = await performFrame(deltaTime: frameDelta, applySleepStrategy: applySleepStrategy)
+            samples.append(sample)
+        }
+        return samples
     }
 
     /// Current renderer endpoint descriptor, useful for integrating RealityKit shims.
@@ -226,6 +264,127 @@ public actor NumenEngine {
 
     private func emitError(_ error: RuntimeError) {
         hooks.onError?(error)
+    }
+
+    private func startLoopTaskIfNeeded() {
+        guard loopTask == nil else { return }
+        loopTask = Task { [weak self] in
+            await self?.runLoop()
+        }
+    }
+
+    private func runLoop() async {
+        let targetDuration = simulation.configuration.fixedTimeStep.duration
+        loopState.lastFrameInstant = clock.now
+
+        while !Task.isCancelled {
+            guard state == .running else {
+                try? await Task.sleep(for: .milliseconds(2))
+                continue
+            }
+
+            let frameStart = clock.now
+            let deltaDuration: ContinuousClock.Duration
+            if let last = loopState.lastFrameInstant {
+                deltaDuration = frameStart - last
+            } else {
+                deltaDuration = targetDuration
+            }
+
+            loopState.lastFrameInstant = frameStart
+            let deltaTime = deltaDuration.toSimTime()
+            _ = await performFrame(deltaTime: deltaTime, applySleepStrategy: true)
+
+            let nextDeadline = frameStart + targetDuration
+            let now = clock.now
+            if nextDeadline > now {
+                let sleepDuration = nextDeadline - now
+                try? await clock.sleep(until: now + sleepDuration, tolerance: .zero)
+            }
+
+            // Always yield once per iteration so actor-isolated callers (pause/stop/hooks) can run
+            // even when frames overrun and skip the scheduled sleep.
+            await Task.yield()
+        }
+    }
+
+    @discardableResult
+    private func performFrame(deltaTime: SimTime, applySleepStrategy: Bool) async -> RuntimeLoopSample {
+        let frameIndex = loopState.nextFrameIndex()
+        var phases: [RuntimeLoopSample.Phase] = [.pollInput]
+        var warnings: [RuntimeLoopSample.Warning] = []
+        var localWorld = simulation.world
+        var localStepper = simulation.stepper
+
+        // 1) Poll input
+        let payloads = simulation.inputBuffer.drain()
+        var commands: [PlayerCommand] = []
+        commands.reserveCapacity(payloads.count)
+        for payload in payloads {
+            let playerID = playerRegistry.resolvePlayerID(for: payload.playerID)
+            let command = payload.canonicalCommand(
+                playerID: playerID,
+                tick: localWorld.tick,
+                issuedAt: localWorld.timestamp
+            )
+            commands.append(command)
+        }
+
+        // 2) Apply input to the current world tick before stepping.
+        phases.append(.applyInput)
+        if !commands.isEmpty {
+            InputApplication.apply(commands, to: &localWorld)
+        }
+
+        // 3) Advance simulation using fixed-step controller.
+        let stepResult = localStepper.step(worldState: &localWorld, deltaTime: deltaTime)
+        if stepResult.wasClamped {
+            warnings.append(.clampedTickBudget(processed: stepResult.processedTicks))
+        }
+
+        var lastTick: Tick?
+        for event in stepResult.tickEvents {
+            phases.append(.stepSimulation(tick: event.tick))
+            networking.recordPump(for: event.tick)
+            phases.append(.pumpNetwork(tick: event.tick))
+            lastTick = event.tick
+        }
+
+        // 4) Notify renderer layer.
+        phases.append(.dispatchRenderer(lastTick: lastTick))
+        renderer.observeTick(lastTick)
+
+        // Drift + sleep recommendations.
+        let targetDelta = simulation.configuration.fixedTimeStep
+        var overrunBy: SimTime?
+        var suggestedSleep: SimTime?
+
+        if deltaTime.rawValue > targetDelta.rawValue {
+            overrunBy = SimTime(rawValue: deltaTime.rawValue &- targetDelta.rawValue)
+            if let overrun = overrunBy {
+                warnings.append(.overrun(by: overrun))
+            }
+        } else if targetDelta.rawValue > deltaTime.rawValue && applySleepStrategy {
+            suggestedSleep = SimTime(rawValue: targetDelta.rawValue &- deltaTime.rawValue)
+        }
+
+        simulation.world = localWorld
+        simulation.stepper = localStepper
+
+        let sample = RuntimeLoopSample(
+            frameIndex: frameIndex,
+            hostDelta: deltaTime,
+            targetDelta: targetDelta,
+            processedTicks: stepResult.processedTicks,
+            phases: phases,
+            overrunBy: overrunBy,
+            suggestedSleep: suggestedSleep,
+            lagAfterFrame: localStepper.lag,
+            warnings: warnings
+        )
+
+        loopState.latestSample = sample
+        return sample
     }
 }
 
@@ -278,6 +437,10 @@ private struct NetworkingSubsystem {
         handles = Self.makeHandleSnapshot(configuration: configuration)
     }
 
+    mutating func recordPump(for tick: Tick) {
+        metrics.recordPump(tick: tick)
+    }
+
     func statusSnapshot() -> NumenEngine.SubsystemStatus.Networking {
         let endpoints = NetworkConfiguration.EndpointRole.allCases.map { role in
             NumenEngine.SubsystemStatus.Networking.Endpoint(role: role, endpoint: handles[role] ?? nil)
@@ -299,6 +462,18 @@ private struct NetworkingSubsystem {
         }
         return snapshot
     }
+
+    struct Metrics {
+        private(set) var totalPumps: UInt64 = 0
+        private(set) var lastPumpTick: Tick?
+
+        mutating func recordPump(tick: Tick) {
+            totalPumps &+= 1
+            lastPumpTick = tick
+        }
+    }
+
+    private var metrics: Metrics = Metrics()
 }
 
 private struct RendererSubsystem {
@@ -322,6 +497,12 @@ private struct RendererSubsystem {
         endpoint = NumenEngine.RendererEndpointDescriptor(configuration: configuration, state: .inactive)
     }
 
+    mutating func observeTick(_ tick: Tick?) {
+        guard configuration.isRendererEnabled else { return }
+        guard tick != nil else { return }
+        endpoint = NumenEngine.RendererEndpointDescriptor(configuration: configuration, state: .attached)
+    }
+
     func statusSnapshot() -> NumenEngine.SubsystemStatus.Renderer {
         NumenEngine.SubsystemStatus.Renderer(
             isRendererEnabled: endpoint.isRendererEnabled,
@@ -330,6 +511,21 @@ private struct RendererSubsystem {
             hookIdentifier: configuration.hookIdentifier,
             state: endpoint.state
         )
+    }
+}
+
+private struct PlayerRegistry {
+    private var mapping: [UUID: PlayerID] = [:]
+    private var nextID: PlayerID = .zero
+
+    mutating func resolvePlayerID(for uuid: UUID) -> PlayerID {
+        if let existing = mapping[uuid] {
+            return existing
+        }
+        let assigned = nextID
+        mapping[uuid] = assigned
+        nextID = assigned.next()
+        return assigned
     }
 }
 
