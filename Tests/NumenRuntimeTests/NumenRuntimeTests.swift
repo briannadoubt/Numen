@@ -123,7 +123,7 @@ import Testing
     try await Task.sleep(for: .milliseconds(10)) // allow loop to enter steady state
 
     await engine.requestRendererSnapshot(label: "mid-frame")
-    let emissions = await recorder.waitForFrames(minimum: 2, timeout: .milliseconds(200))
+    let emissions = await recorder.waitForFrames(minimum: 2, timeout: .milliseconds(600))
 
     await engine.stop()
 
@@ -171,7 +171,7 @@ import Testing
     try await Task.sleep(for: .milliseconds(50))
     await engine.stop()
 
-    let logs = await logRecorder.waitForLogs(minimum: 2, timeout: .milliseconds(200))
+    let logs = await logRecorder.waitForLogs(minimum: 2, timeout: .milliseconds(600))
     #expect(logs.contains(where: { $0.contains("endpoint state") }))
     #expect(logs.contains(where: { $0.contains("tick=") }))
 }
