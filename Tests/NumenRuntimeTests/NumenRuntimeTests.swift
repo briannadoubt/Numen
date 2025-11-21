@@ -12,6 +12,22 @@ import Testing
     #expect(config.networking.endpoint(for: .commands)?.host == "127.0.0.1")
 }
 
+@Test func hooksDefaultInitializerKeepsCallbacksNil() async throws {
+    let hooks = NumenEngine.Hooks()
+    #expect(hooks.onStateChanged == nil)
+    #expect(hooks.onRendererEvent == nil)
+    #expect(hooks.onError == nil)
+    #expect(hooks.onReconciliationEvent == nil)
+}
+
+@Test func hooksInitializerStoresReconciliationCallback() async throws {
+    let expectation = LocalCounter()
+    let hooks = NumenEngine.Hooks(onReconciliationEvent: { _ in expectation.increment() })
+    #expect(hooks.onReconciliationEvent != nil)
+    hooks.onReconciliationEvent?(NumenEngine.ReconciliationEvent.acknowledged(peer: NetworkPeer(label: "peer"), tick: Tick(rawValue: 1)))
+    #expect(expectation.value == 1)
+}
+
 @Test func dedicatedServerPresetDisablesRenderer() async throws {
     let config = NumenEngine.Config.defaultDedicatedServer
     #expect(config.renderer.isRendererEnabled == false)
@@ -305,6 +321,14 @@ actor RendererEventRecorder {
             try? await Task.sleep(nanoseconds: 500_000)
         }
         return snapshotEmissions
+    }
+}
+
+private final class LocalCounter: @unchecked Sendable {
+    private(set) var value: Int = 0
+
+    func increment() {
+        value += 1
     }
 }
 
