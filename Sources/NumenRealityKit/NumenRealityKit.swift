@@ -1,5 +1,6 @@
 import Foundation
 import NumenCore
+import NumenSimulation
 import NumenRuntime
 
 /// Internal abstraction over the actual RealityKit scene so tests can validate

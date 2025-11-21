@@ -231,6 +231,7 @@ import RealityKit
     #expect(removalChanges.upserts.isEmpty)
 }
 
+@MainActor
 @Test func rendererUpdatesSceneConfiguration() async throws {
     let initialConfig = RealityKitHookConfiguration(isRendererEnabled: true, despawnGraceTicks: 4)
     let renderer = NumenRKRenderer(configuration: initialConfig)

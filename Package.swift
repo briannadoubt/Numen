@@ -75,6 +75,7 @@ let package = Package(
             name: "NumenRealityKit",
             dependencies: [
                 "NumenCore",
+                "NumenSimulation",
                 "NumenRuntime"
             ],
             exclude: ["README.md"]
