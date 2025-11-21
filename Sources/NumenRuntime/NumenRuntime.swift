@@ -266,6 +266,14 @@ public actor NumenEngine {
 
         if connectIfNeeded ?? config.networking.autoConnect {
             await transport.connect()
+            let state = await transport.currentState()
+            networking.updateConnectionState(
+                for: transportID,
+                state: state,
+                resolvePlayerID: { peer in
+                    playerRegistry.resolvePlayerID(for: peer.id.rawValue)
+                }
+            )
         }
     }
 
@@ -442,7 +450,6 @@ public actor NumenEngine {
 
                     do {
                         try await transport.transport.send(NetworkPacket(.deltas(packet)))
-                        networking.acknowledgeDelta(delta, for: playerID)
                         networking.recordSnapshotSend(for: transport.id, tick: delta.tick, divergence: nil)
                         emitReconciliationEvent(.acknowledged(peer: peer, tick: delta.tick))
                     } catch {
@@ -457,17 +464,16 @@ public actor NumenEngine {
                         authoritativePeer: networking.localAuthorityPlayerID ?? .zero,
                         acknowledgedCommandTick: emission.snapshot.tick
                     )
-                    networking.updateTransport(transport.id) { tracked in
-                        tracked.queuedCommands &+= 1
-                    }
-                    do {
-                        try await transport.transport.send(NetworkPacket(.snapshots(packet)))
-                        networking.acknowledgeSnapshot(emission.snapshot, for: playerID)
-                        networking.recordSnapshotSend(for: transport.id, tick: emission.snapshot.tick, divergence: reason)
-                        emitReconciliationEvent(.baselineReset(peer: peer, reason: reason))
-                    } catch {
-                        networking.recordCommandBacklog(1)
-                    }
+                networking.updateTransport(transport.id) { tracked in
+                    tracked.queuedCommands &+= 1
+                }
+                do {
+                    try await transport.transport.send(NetworkPacket(.snapshots(packet)))
+                    networking.recordSnapshotSend(for: transport.id, tick: emission.snapshot.tick, divergence: reason)
+                    emitReconciliationEvent(.baselineReset(peer: peer, reason: reason))
+                } catch {
+                    networking.recordCommandBacklog(1)
+                }
                 }
             } else {
                 channel = .snapshots
@@ -483,7 +489,6 @@ public actor NumenEngine {
                 }
                 do {
                     try await transport.transport.send(NetworkPacket(.snapshots(packet)))
-                    networking.acknowledgeSnapshot(emission.snapshot, for: playerID)
                     networking.recordSnapshotSend(for: transport.id, tick: emission.snapshot.tick, divergence: nil)
                     emitReconciliationEvent(.baselineReset(peer: peer, reason: .missingBaseline))
                 } catch {
