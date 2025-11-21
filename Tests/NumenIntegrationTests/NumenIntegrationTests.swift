@@ -128,6 +128,34 @@ import Testing
     #expect(decodedSnapshot.snapshot == snapshotPacket.snapshot)
 }
 
+@Test func singlePlayerModeEmitsSnapshotsWithoutNetworking() async throws {
+    let rendererRecorder = RendererEventRecorder()
+    let hooks = NumenEngine.Hooks(
+        onRendererEvent: { event in Task { await rendererRecorder.append(event) } }
+    )
+
+    let engine = NumenEngine(config: .singlePlayer, hooks: hooks)
+    let playerID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+
+    await engine.enqueueInputs([
+        .button(playerID: playerID, key: .w, pressed: true),
+        .button(playerID: playerID, key: .space, pressed: true)
+    ])
+
+    let samples = await engine.runTestFrames(4)
+    let status = await engine.subsystemStatus()
+
+    #expect(status.networking.authorityMode == .singlePlayer)
+    #expect(status.networking.autoConnect == false)
+    #expect(status.networking.endpoints.allSatisfy { $0.endpoint == nil })
+    #expect(samples.count == 4)
+    #expect(samples.allSatisfy { $0.processedTicks == 1 })
+
+    let snapshotTicks = await rendererRecorder.waitForSnapshotTicks(minimum: 1)
+    #expect(!snapshotTicks.isEmpty)
+    #expect(snapshotTicks.contains(4))
+}
+
 private func integrationEntity(id: EntityID.RawValue, position: Float) -> WorldState.Entity {
     var state = EntityState(id: EntityID(rawValue: id))
     state.transform.position = SimVec3(x: position, y: 0, z: 0)
@@ -181,6 +209,36 @@ private func integrationCommandPacket(tick: Tick) -> CommandPacket {
             rollbackAllowance: 1
         )
     )
+}
+
+actor RendererEventRecorder {
+    private var events: [NumenEngine.RendererEvent] = []
+
+    func append(_ event: NumenEngine.RendererEvent) {
+        events.append(event)
+    }
+
+    func snapshotTicks() -> [Tick.RawValue] {
+        events.compactMap { event in
+            if case let .snapshotEmitted(emission) = event {
+                return emission.snapshot.tick.rawValue
+            }
+            return nil
+        }
+    }
+
+    func waitForSnapshotTicks(minimum: Int, timeout: Duration = .milliseconds(50)) async -> [Tick.RawValue] {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
+            let ticks = snapshotTicks()
+            if ticks.count >= minimum {
+                return ticks
+            }
+            try? await Task.sleep(nanoseconds: 500_000)
+        }
+        return snapshotTicks()
+    }
 }
 
 private final class SendableCounter: @unchecked Sendable {
