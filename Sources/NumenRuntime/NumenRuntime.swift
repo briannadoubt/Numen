@@ -41,6 +41,7 @@ public actor NumenEngine {
 
     public enum RendererEvent: Sendable, Equatable {
         case endpointUpdated(RendererEndpointDescriptor)
+        case snapshotEmitted(SnapshotDeltaGenerator.SnapshotEmission)
     }
 
     public struct RendererEndpointDescriptor: Sendable, Equatable {
@@ -196,12 +197,30 @@ public actor NumenEngine {
         emitRendererEndpointUpdate()
     }
 
+    /// Queues a raw Axis payload (or stub) to be consumed on the next runtime frame.
+    public func enqueueInput(_ payload: PlayerCommandPayload) {
+        simulation.inputBuffer.enqueue(payload)
+    }
+
+    /// Convenience wrapper for batching multiple payloads in a single hop.
+    public func enqueueInputs(_ payloads: [PlayerCommandPayload]) {
+        for payload in payloads {
+            simulation.inputBuffer.enqueue(payload)
+        }
+    }
+
+    /// Forces the next frame to emit a renderer snapshot even if the configured interval
+    /// has not elapsed. Handy for instrumentation and debug overlays.
+    public func requestRendererSnapshot(label: String? = nil) {
+        simulation.snapshotGenerator.requestSnapshotNow(label: label)
+    }
+
     /// Returns lightweight summaries of subsystem state for diagnostics dashboards or overlays.
     public func subsystemStatus() -> SubsystemStatus {
         SubsystemStatus(
             simulation: simulation.statusSnapshot(),
             networking: networking.statusSnapshot(),
-        renderer: renderer.statusSnapshot()
+            renderer: renderer.statusSnapshot()
         )
     }
 
@@ -352,7 +371,14 @@ public actor NumenEngine {
 
         // 4) Notify renderer layer.
         phases.append(.dispatchRenderer(lastTick: lastTick))
-        renderer.observeTick(lastTick)
+        let rendererStateChanged = renderer.observeTick(lastTick)
+        if rendererStateChanged {
+            emitRendererEndpointUpdate()
+        }
+
+        if let emission = simulation.snapshotGenerator.update(world: localWorld) {
+            hooks.onRendererEvent?(.snapshotEmitted(emission))
+        }
 
         // Drift + sleep recommendations.
         let targetDelta = simulation.configuration.fixedTimeStep
@@ -400,7 +426,7 @@ private struct SimulationSubsystem {
         self.world = WorldState(parameters: WorldState.Parameters(simulation: configuration))
         self.inputBuffer = SimulationInputBuffer()
         self.stepper = FixedTimeStepStepper(configuration: configuration)
-        self.snapshotGenerator = SnapshotDeltaGenerator()
+        self.snapshotGenerator = Self.makeSnapshotGenerator(for: configuration)
     }
 
     mutating func prepareForRun() {
@@ -411,7 +437,7 @@ private struct SimulationSubsystem {
         world = WorldState(parameters: WorldState.Parameters(simulation: configuration))
         inputBuffer = SimulationInputBuffer()
         stepper = FixedTimeStepStepper(configuration: configuration)
-        snapshotGenerator = SnapshotDeltaGenerator()
+        snapshotGenerator = Self.makeSnapshotGenerator(for: configuration)
     }
 
     func statusSnapshot() -> NumenEngine.SubsystemStatus.Simulation {
@@ -420,6 +446,16 @@ private struct SimulationSubsystem {
             interpolationDelayTicks: configuration.interpolationDelayTicks,
             currentTick: world.tick,
             lag: stepper.lag
+        )
+    }
+
+    private static func makeSnapshotGenerator(for configuration: SimulationConfiguration) -> SnapshotDeltaGenerator {
+        let intervalTicks = SnapshotDeltaGenerator.Tick.RawValue(
+            max(1, UInt64(max(configuration.interpolationDelayTicks, 1)))
+        )
+        return SnapshotDeltaGenerator(
+            configuration: .init(interval: .everyTicks(intervalTicks), emitsInitialSnapshot: true),
+            hooks: .init()
         )
     }
 }
@@ -497,10 +533,13 @@ private struct RendererSubsystem {
         endpoint = NumenEngine.RendererEndpointDescriptor(configuration: configuration, state: .inactive)
     }
 
-    mutating func observeTick(_ tick: Tick?) {
-        guard configuration.isRendererEnabled else { return }
-        guard tick != nil else { return }
+    @discardableResult
+    mutating func observeTick(_ tick: Tick?) -> Bool {
+        guard configuration.isRendererEnabled else { return false }
+        guard tick != nil else { return false }
+        let previous = endpoint.state
         endpoint = NumenEngine.RendererEndpointDescriptor(configuration: configuration, state: .attached)
+        return previous != endpoint.state
     }
 
     func statusSnapshot() -> NumenEngine.SubsystemStatus.Renderer {
@@ -532,6 +571,37 @@ private struct PlayerRegistry {
 // MARK: - Default presets
 
 public extension EngineConfiguration {
+    /// Local single-player preset that keeps everything on-device with networking disabled.
+    /// Useful for deterministic regression testing and CLI samples.
+    static let singlePlayer: EngineConfiguration = {
+        EngineConfiguration(
+            simulation: SimulationConfiguration(ticksPerSecond: 60, interpolationDelayTicks: 1, maxStepBatchesPerFrame: 2, jitterBufferTicks: 0),
+            prediction: PredictionConfiguration(isPredictionEnabled: false, allowsStateReconciliation: false, maxPredictionTicks: 0, reconciliationLookbackTicks: 0),
+            networking: NetworkConfiguration(
+                authorityMode: .singlePlayer,
+                commandEndpoint: nil,
+                snapshotEndpoint: nil,
+                timeSyncEndpoint: nil,
+                discoveryEndpoint: nil,
+                autoConnect: false,
+                supportsPeerToPeerFallback: false,
+                dedicatedServer: nil
+            ),
+            renderer: RealityKitHookConfiguration(
+                isRendererEnabled: true,
+                automaticallyCreatesDefaultScene: true,
+                interpolationDelayTicks: 1,
+                callbackDispatch: .mainActor
+            ),
+            debug: DebugConfiguration(
+                logVerbosity: .info,
+                enableDeterminismChecks: true,
+                enableNetworkTracing: false,
+                enableRuntimeMetrics: true
+            )
+        )
+    }()
+
     /// Desktop default (macOS/iPad simulator) tuned for host-authority development sessions.
     static let defaultDesktop: EngineConfiguration = {
         var networking = NetworkConfiguration(

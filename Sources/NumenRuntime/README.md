@@ -26,16 +26,25 @@ Use `Tests/NumenRuntimeTests` for scheduler/unit coverage and `Tests/NumenIntegr
 ```swift
 import Numen
 
-let engine = NumenEngine(config: .defaultDesktop)
-await engine.updateHooks(.init(onStateChanged: { state, _ in
-    print("Engine transitioned to \(state)")
-}))
+let hooks = NumenEngine.Hooks(
+    onStateChanged: { state, _ in print("Engine transitioned to \(state)") },
+    onRendererEvent: { event in
+        if case let .snapshotEmitted(emission) = event {
+            print("Renderer received snapshot at tick \(emission.snapshot.tick.rawValue)")
+        }
+    }
+)
+
+let engine = NumenEngine(config: .singlePlayer, hooks: hooks)
+await engine.enqueueInput(.button(playerID: UUID(), key: .w, pressed: true))
 
 await engine.start()
 
 let status = await engine.subsystemStatus()
 print("Renderer enabled: \(status.renderer.isRendererEnabled)")
 
+// Drive a few deterministic frames without waiting on wall-clock time.
+_ = await engine.runTestFrames(3)
 await engine.stop()
 ```
 

@@ -1,4 +1,5 @@
 import NumenCore
+import NumenSimulation
 import Testing
 @testable import NumenRuntime
 
@@ -15,6 +16,18 @@ import Testing
     #expect(config.networking.authorityMode == .dedicatedServer)
     #expect(config.networking.dedicatedServer?.regionHint == "iad")
     #expect(config.networking.endpoint(for: .discovery)?.usesTLS == true)
+}
+
+@Test func singlePlayerPresetDisablesNetworkingAndPrediction() async throws {
+    let config = NumenEngine.Config.singlePlayer
+    #expect(config.networking.authorityMode == .singlePlayer)
+    #expect(config.networking.autoConnect == false)
+    #expect(config.networking.supportsPeerToPeerFallback == false)
+    #expect(config.networking.endpoint(for: .commands) == nil)
+    #expect(config.prediction.isPredictionEnabled == false)
+    #expect(config.prediction.maxPredictionTicks == 0)
+    #expect(config.renderer.isRendererEnabled)
+    #expect(config.simulation.jitterBufferTicks == 0)
 }
 
 @Test func engineDescriptorReflectsConfiguration() async throws {
@@ -54,6 +67,45 @@ import Testing
     #expect(recorded == [.running, .stopped])
 }
 
+@Test func requestSnapshotNowEmitsRendererEvent() async throws {
+    let recorder = RendererEventRecorder()
+    let hooks = NumenEngine.Hooks(onRendererEvent: { event in Task { await recorder.append(event) } })
+    let engine = NumenEngine(config: .singlePlayer, hooks: hooks)
+
+    await engine.requestRendererSnapshot(label: "debug-manual")
+    _ = await engine.runTestFrames(1, delta: engine.config.simulation.fixedTimeStep)
+
+    let emissions = await recorder.waitForSnapshotEmissions()
+    guard let first = emissions.first else {
+        Issue.record("Expected renderer snapshot emission")
+        return
+    }
+
+    #expect(first.reason == .manual("debug-manual"))
+    #expect(first.snapshot.tick == Tick(rawValue: 1))
+}
+
+@Test func manualSnapshotRequestSurvivesRunningLoop() async throws {
+    let recorder = RendererEventRecorder()
+    var config = NumenEngine.Config.singlePlayer
+    config.simulation.interpolationDelayTicks = 100 // disable interval-driven emissions for this window
+    let hooks = NumenEngine.Hooks(onRendererEvent: { event in Task { await recorder.append(event) } })
+    let engine = NumenEngine(config: config, hooks: hooks)
+
+    await engine.start()
+    try await Task.sleep(for: .milliseconds(10)) // allow loop to enter steady state
+
+    await engine.requestRendererSnapshot(label: "mid-frame")
+    let emissions = await recorder.waitForSnapshotEmissions(minimum: 2, timeout: .milliseconds(200))
+
+    await engine.stop()
+
+    let hasManual = emissions.contains { emission in
+        emission.reason == .manual("mid-frame")
+    }
+    #expect(hasManual)
+}
+
 @Test func subsystemStatusReflectsConfiguration() async throws {
     let engine = NumenEngine(config: .defaultDedicatedServer)
     let status = await engine.subsystemStatus()
@@ -76,6 +128,36 @@ actor LifecycleRecorder {
 
     var states: [NumenEngine.State] {
         storage
+    }
+}
+
+actor RendererEventRecorder {
+    private var events: [NumenEngine.RendererEvent] = []
+
+    func append(_ event: NumenEngine.RendererEvent) {
+        events.append(event)
+    }
+
+    var snapshotEmissions: [SnapshotDeltaGenerator.SnapshotEmission] {
+        events.compactMap { event in
+            if case let .snapshotEmitted(emission) = event {
+                return emission
+            }
+            return nil
+        }
+    }
+
+    func waitForSnapshotEmissions(minimum: Int = 1, timeout: Duration = .milliseconds(50)) async -> [SnapshotDeltaGenerator.SnapshotEmission] {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
+            let emissions = snapshotEmissions
+            if emissions.count >= minimum {
+                return emissions
+            }
+            try? await Task.sleep(nanoseconds: 500_000)
+        }
+        return snapshotEmissions
     }
 }
 
