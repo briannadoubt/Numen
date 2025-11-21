@@ -170,7 +170,10 @@ import RealityKit
     )
 
     merged.renderer.onFrame?(frame)
-    try await Task.sleep(for: .milliseconds(20))
+    let deadline = ContinuousClock.now.advanced(by: .milliseconds(200))
+    while counter.value < 1, ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
 
     #expect(counter.value == 1)
     #expect(manager.appliedSnapshots.count == 1)
