@@ -2,6 +2,10 @@
 
 import PackageDescription
 
+let warningsAsErrors: [SwiftSetting] = [
+    .treatAllWarnings(as: .error, .when(configuration: .debug))
+]
+
 let package = Package(
     name: "Numen",
     platforms: [
@@ -37,14 +41,16 @@ let package = Package(
                 "NumenRuntime",
                 "NumenSimulation",
             ],
-            exclude: ["README.md"]
+            exclude: ["README.md"],
+            swiftSettings: warningsAsErrors
         ),
         .target(
             name: "NumenCore",
             dependencies: [
                 .product(name: "AxisCore", package: "Axis")
             ],
-            exclude: ["README.md"]
+            exclude: ["README.md"],
+            swiftSettings: warningsAsErrors
         ),
         .target(
             name: "NumenSimulation",
@@ -52,14 +58,16 @@ let package = Package(
                 "NumenCore",
                 .product(name: "AxisCore", package: "Axis")
             ],
-            exclude: ["README.md"]
+            exclude: ["README.md"],
+            swiftSettings: warningsAsErrors
         ),
         .target(
             name: "NumenNetwork",
             dependencies: [
                 "NumenCore"
             ],
-            exclude: ["README.md"]
+            exclude: ["README.md"],
+            swiftSettings: warningsAsErrors
         ),
         .target(
             name: "NumenRuntime",
@@ -69,7 +77,8 @@ let package = Package(
                 "NumenNetwork",
                 .product(name: "Logging", package: "swift-log")
             ],
-            exclude: ["README.md"]
+            exclude: ["README.md"],
+            swiftSettings: warningsAsErrors
         ),
         .target(
             name: "NumenRealityKit",
@@ -78,37 +87,45 @@ let package = Package(
                 "NumenSimulation",
                 "NumenRuntime"
             ],
-            exclude: ["README.md"]
+            exclude: ["README.md"],
+            swiftSettings: warningsAsErrors
         ),
         .testTarget(
             name: "NumenCoreTests",
-            dependencies: ["NumenCore"]
+            dependencies: ["NumenCore"],
+            swiftSettings: warningsAsErrors
         ),
         .testTarget(
             name: "NumenNetworkTests",
             dependencies: ["NumenNetwork", "NumenCore", "NumenSimulation"],
             resources: [
                 .process("Resources")
-            ]
+            ],
+            swiftSettings: warningsAsErrors
         ),
         .testTarget(
             name: "NumenRealityKitTests",
-            dependencies: ["NumenRealityKit", "NumenSimulation"]
+            dependencies: ["NumenRealityKit", "NumenSimulation"],
+            swiftSettings: warningsAsErrors
         ),
         .testTarget(
             name: "NumenRuntimeTests",
-            dependencies: ["NumenRuntime"]
+            dependencies: ["NumenRuntime"],
+            swiftSettings: warningsAsErrors
         ),
         .testTarget(
             name: "NumenSimulationTests",
             dependencies: ["NumenSimulation"],
             resources: [
                 .process("Resources")
-            ]
+            ],
+            swiftSettings: warningsAsErrors
         ),
         .testTarget(
             name: "NumenIntegrationTests",
-            dependencies: ["Numen"]
+            dependencies: ["Numen"],
+            swiftSettings: warningsAsErrors
         ),
-    ]
+    ],
+    swiftLanguageModes: [.v6]
 )

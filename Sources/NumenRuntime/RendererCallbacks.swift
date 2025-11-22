@@ -20,6 +20,10 @@ public struct RendererFrame: Sendable, Equatable {
     public var deltaMetrics: SnapshotDeltaGenerator.DeltaMetrics?
     public var predictionWindow: PredictionWindow?
     public var provenance: Provenance
+    /// Interpolated snapshot ready for rendering; falls back to `snapshot` when smoothing is disabled.
+    public var interpolatedSnapshot: WorldSnapshot?
+    /// Diagnostics describing how the interpolation buffer produced the snapshot.
+    public var interpolation: TransformInterpolationDiagnostics?
 
     public init(
         snapshot: WorldSnapshot,
@@ -28,7 +32,9 @@ public struct RendererFrame: Sendable, Equatable {
         metrics: SnapshotDeltaGenerator.SnapshotMetrics,
         deltaMetrics: SnapshotDeltaGenerator.DeltaMetrics?,
         predictionWindow: PredictionWindow?,
-        provenance: Provenance
+        provenance: Provenance,
+        interpolatedSnapshot: WorldSnapshot? = nil,
+        interpolation: TransformInterpolationDiagnostics? = nil
     ) {
         self.snapshot = snapshot
         self.delta = delta
@@ -37,6 +43,8 @@ public struct RendererFrame: Sendable, Equatable {
         self.deltaMetrics = deltaMetrics
         self.predictionWindow = predictionWindow
         self.provenance = provenance
+        self.interpolatedSnapshot = interpolatedSnapshot
+        self.interpolation = interpolation
     }
 
     public var tick: Tick {
@@ -49,6 +57,49 @@ public struct RendererFrame: Sendable, Equatable {
 
     public var isAuthoritative: Bool {
         provenance.isAuthoritative
+    }
+}
+
+public extension RendererFrame {
+    /// Backward-compatible initializer for callers that don't consume interpolation metadata.
+    init(
+        snapshot: WorldSnapshot,
+        delta: DeltaUpdate?,
+        reason: SnapshotDeltaGenerator.TriggerReason,
+        metrics: SnapshotDeltaGenerator.SnapshotMetrics,
+        deltaMetrics: SnapshotDeltaGenerator.DeltaMetrics?,
+        predictionWindow: PredictionWindow?,
+        provenance: Provenance
+    ) {
+        self.init(
+            snapshot: snapshot,
+            delta: delta,
+            reason: reason,
+            metrics: metrics,
+            deltaMetrics: deltaMetrics,
+            predictionWindow: predictionWindow,
+            provenance: provenance,
+            interpolatedSnapshot: nil,
+            interpolation: nil
+        )
+    }
+}
+
+/// Lightweight diagnostics attached to renderer frames so visualization tooling can expose the
+/// interpolation window and whether corrections rewound the buffer.
+public struct TransformInterpolationDiagnostics: Sendable, Equatable {
+    public var appliedDelayTicks: UInt16
+    public var sourceRange: ClosedRange<Tick>?
+    public var rewoundAfterTick: Tick?
+
+    public init(
+        appliedDelayTicks: UInt16,
+        sourceRange: ClosedRange<Tick>? = nil,
+        rewoundAfterTick: Tick? = nil
+    ) {
+        self.appliedDelayTicks = appliedDelayTicks
+        self.sourceRange = sourceRange
+        self.rewoundAfterTick = rewoundAfterTick
     }
 }
 

@@ -153,6 +153,7 @@ public actor NumenEngine {
     private let clock = ContinuousClock()
     private var playerRegistry: PlayerRegistry = PlayerRegistry()
     private var logger: RuntimeLogger
+    private var interpolationBuffer = TransformInterpolationBuffer()
 
     public init(config: Config = .defaultDesktop, hooks: Hooks = Hooks()) {
         self.config = config
@@ -171,6 +172,7 @@ public actor NumenEngine {
             return
         }
         simulation.prepareForRun()
+        interpolationBuffer.reset()
         networking.refreshHandles()
         Task { await connectTransportsIfNeeded() }
         loopState = RuntimeLoopState()
@@ -208,6 +210,7 @@ public actor NumenEngine {
             simulation.resetState()
             networking.refreshHandles()
             renderer.markStopped()
+            interpolationBuffer.reset()
             loopState.lastFrameInstant = nil
             transition(to: .stopped)
             emitRendererEndpointUpdate()
@@ -458,6 +461,11 @@ public actor NumenEngine {
         let predictionWindow = config.prediction.isPredictionEnabled
             ? predictionWindow(for: emission.snapshot.tick)
             : nil
+        let interpolationResult = interpolationBuffer.ingest(
+            emission.snapshot,
+            fixedTimeStep: simulation.configuration.fixedTimeStep,
+            delayTicks: config.renderer.interpolationDelayTicks
+        )
         return RendererFrame(
             snapshot: emission.snapshot,
             delta: emission.delta,
@@ -465,7 +473,9 @@ public actor NumenEngine {
             metrics: emission.metrics,
             deltaMetrics: emission.deltaMetrics,
             predictionWindow: predictionWindow,
-            provenance: .authoritative
+            provenance: .authoritative,
+            interpolatedSnapshot: interpolationResult.interpolatedSnapshot,
+            interpolation: interpolationResult.diagnostics
         )
     }
 
