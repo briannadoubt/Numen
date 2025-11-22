@@ -181,11 +181,17 @@ public final class CameraRigHelper: Sendable {
                 orientation = lookRotation(from: position, to: focus)
             }
         case .manual:
-            let base = lookRotation(from: position, to: focus)
-            orientation = applyPitch(configuration.controls.manual.pitch, to: base)
+            orientation = manualOrientation(for: transform)
         }
 
         camera.transform = Transform(scale: transform.scale.simdVector, rotation: orientation, translation: position)
+    }
+
+    private func manualOrientation(for transform: SimTransform) -> simd_quatf {
+        // Favor the rig's yaw (potentially smoothed) and layer in manual pitch so look input
+        // drives the camera orientation rather than re-locking to the target each frame.
+        let yawOrientation = transform.rotation.quaternion
+        return applyPitch(configuration.controls.manual.pitch, to: yawOrientation)
     }
 
     private func orbitTransform(target: SimTransform, distance: Float, elevation: Float) -> SimTransform {

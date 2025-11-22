@@ -97,6 +97,32 @@ import Testing
 }
 
 @MainActor
+@Test func manualYawInfluencesOrientationInFreeFly() async throws {
+    let controls = CameraRigControls(
+        scheme: .manual,
+        manual: CameraManualControl(yaw: SimAngle(radians: .pi / 3), pitch: 0.0, distance: 1.0)
+    )
+    let rig = CameraRigHelper(configuration: .freeFly(controls: controls))
+    let arView = ARView(frame: .zero)
+    rig.install(in: arView.scene)
+
+    let entity = EntityState(id: 11, transform: .identity)
+    let snapshot = WorldSnapshot(
+        tick: Tick(rawValue: 7),
+        timestamp: .seconds(0.064),
+        entities: [WorldSnapshot.EntityState(entity: entity.id, components: entity.makeSnapshotComponents())]
+    )
+
+    rig.update(with: snapshot)
+
+    let forward = simd_act(rig.currentTransform.rotation, SIMD3<Float>(0, 0, -1))
+    let expectedForward = controls.manual.yaw.applying(to: SimVec3(x: 0, y: 0, z: -1)).simdVector
+    #expect(abs(forward.x - expectedForward.x) < 0.01)
+    #expect(abs(forward.z - expectedForward.z) < 0.01)
+    #expect(abs(forward.y) < 0.01)
+}
+
+@MainActor
 @Test func cameraRigSmoothsTowardTarget() async throws {
     let rig = CameraRigHelper(configuration: CameraRigConfiguration(preset: .orbit(distance: 2, elevation: 0.6), smoothingFactor: 0.5))
     let arView = ARView(frame: .zero)
