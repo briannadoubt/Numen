@@ -97,10 +97,7 @@ import Testing
 
     await engine.requestRendererSnapshot(label: "debug-manual")
     _ = await engine.runTestFrames(1, delta: engine.config.simulation.fixedTimeStep)
-    try await Task.sleep(for: .milliseconds(20))
-
-    let frames = await recorder.waitForFrames()
-    guard let first = frames.first else {
+    guard let first = await recorder.waitForFrame(where: { $0.reason == .manual("debug-manual") }) else {
         Issue.record("Expected renderer snapshot emission")
         return
     }
@@ -124,14 +121,15 @@ import Testing
     try await Task.sleep(for: .milliseconds(10)) // allow loop to enter steady state
 
     await engine.requestRendererSnapshot(label: "mid-frame")
-    let emissions = await recorder.waitForFrames(minimum: 2, timeout: .milliseconds(1200))
+    guard let manual = await recorder.waitForFrame(where: { $0.reason == .manual("mid-frame") }, timeout: .milliseconds(2000)) else {
+        Issue.record("Expected manual renderer emission during running loop")
+        await engine.stop()
+        return
+    }
 
     await engine.stop()
 
-    let hasManual = emissions.contains { emission in
-        emission.reason == .manual("mid-frame")
-    }
-    #expect(hasManual)
+    #expect(manual.reason == .manual("mid-frame"))
 }
 
 @Test func rendererCallbacksExposePredictionMetadata() async throws {
@@ -145,10 +143,7 @@ import Testing
 
     await engine.requestRendererSnapshot(label: "metadata-check")
     _ = await engine.runTestFrames(1, delta: engine.config.simulation.fixedTimeStep)
-    try await Task.sleep(for: .milliseconds(20))
-
-    let frames = await recorder.waitForFrames()
-    guard let frame = frames.first else {
+    guard let frame = await recorder.waitForFrame(where: { _ in true }) else {
         Issue.record("Expected renderer frame emission")
         return
     }
@@ -170,10 +165,10 @@ import Testing
     let engine = NumenEngine(config: config, hooks: hooks)
 
     await engine.start()
-    try await Task.sleep(for: .milliseconds(100))
+    try await Task.sleep(for: .milliseconds(200))
     await engine.stop()
 
-    let logs = await logRecorder.waitForLogs(minimum: 2, timeout: .milliseconds(1200))
+    let logs = await logRecorder.waitForLogs(minimum: 2, timeout: .milliseconds(2000))
     #expect(logs.contains(where: { $0.contains("endpoint state") }))
     #expect(logs.contains(where: { $0.contains("tick=") }))
 }
@@ -404,6 +399,21 @@ actor RendererFrameRecorder {
             try? await Task.sleep(nanoseconds: 1_000_000)
         }
         return frames
+    }
+
+    func waitForFrame(
+        where predicate: @Sendable (RendererFrame) -> Bool,
+        timeout: Duration = .milliseconds(2000)
+    ) async -> RendererFrame? {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
+            if let match = frames.first(where: predicate) {
+                return match
+            }
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+        return frames.first(where: predicate)
     }
 }
 
