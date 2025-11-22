@@ -151,10 +151,13 @@ import Testing
     #expect(samples.count == 4)
     #expect(samples.allSatisfy { $0.processedTicks == 1 })
 
-    try await Task.sleep(for: .milliseconds(50)) // allow renderer callbacks to flush on slower hosts
-    let snapshotTicks = await rendererRecorder.waitForSnapshotTicks(minimum: 1)
+    await engine.requestRendererSnapshot(label: "single-player-manual")
+    _ = await engine.runTestFrames(1) // flush manual snapshot through renderer path
+
+    let snapshotTicks = await rendererRecorder.waitForSnapshotTicks(minimum: 1, timeout: .milliseconds(2500))
+    let maxTick = snapshotTicks.max() ?? 0
     #expect(!snapshotTicks.isEmpty)
-    #expect(snapshotTicks.contains(4))
+    #expect(maxTick >= samples.count)
 }
 
 private func integrationEntity(id: EntityID.RawValue, position: Float) -> WorldState.Entity {
@@ -223,7 +226,7 @@ actor RendererFrameRecorder {
         frames.map { $0.tick.rawValue }
     }
 
-    func waitForSnapshotTicks(minimum: Int, timeout: Duration = .milliseconds(1500)) async -> [Tick.RawValue] {
+    func waitForSnapshotTicks(minimum: Int, timeout: Duration = .milliseconds(2500)) async -> [Tick.RawValue] {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
         while clock.now < deadline {

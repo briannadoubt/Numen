@@ -16,6 +16,7 @@ RealityKit-based rendering layer that visualizes simulation snapshots without be
 - Renderer delegates/adapters exposed to runtime callbacks
 - Utility factories for prototype entities and visual-only components
 - Prototype palette helpers for quick unlit capsule/cube placeholders
+- Camera rig helpers (`CameraRigHelper`) for orbit/chase/free-fly rigs backed by `WorldSnapshot` targets
 
 **Sample RealityKit App**
 A minimal local preview looks like this:
@@ -88,6 +89,40 @@ Swap in custom art later by implementing `RealityKitEntityProviding` and passing
 so you can retint or relabel entities as gameplay flags change.
 
 On visionOS, call `renderer.attach(to: realityView.scene)` inside your `RealityView` content builder instead of using `ARView`.
+
+**Camera Rigs + Runtime Swapping**
+Attach a camera rig to the RealityKit scene and toggle presets at runtime. Manual controls can be driven by keyboard/controller input, while ARView-backed device motion can be passed via `deviceMotionTransform`.
+
+```swift
+let orbitRig = CameraRigHelper(configuration: .orbit())
+
+struct RigDemoView: View {
+    @State private var rigConfig = CameraRigConfiguration.orbit()
+    private let renderer = NumenRKRenderer()
+    private let engine = NumenEngine(config: .singlePlayer)
+    private let rig = orbitRig
+
+    var body: some View {
+        ARViewContainer { arView in
+            renderer.attach(to: arView)
+            rig.install(in: arView.scene)
+            Task { await engine.start(hooks: renderer.mergedHooks()) }
+        }
+        .toolbar {
+            Button("Orbit") { rig.updateConfiguration(.orbit()) }
+            Button("Chase") { rig.updateConfiguration(.chase()) }
+            Button("Free Fly") { rig.updateConfiguration(.freeFly()) }
+        }
+    }
+}
+
+// Feed snapshots from renderer callbacks
+renderer.callbacks.onFrame = { frame in
+    Task { @MainActor in
+        rig.update(with: frame.snapshot)
+    }
+}
+```
 
 **Testing Notes**
 `Tests/NumenRealityKitTests` should cover renderer bindings and ID registry behavior; visual inspection lives in sample apps
