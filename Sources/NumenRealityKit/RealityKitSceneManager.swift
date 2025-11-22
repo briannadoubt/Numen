@@ -7,6 +7,14 @@ import NumenRuntime
 @MainActor
 public protocol RealityKitEntityProviding: Sendable {
     func makeEntity(for state: WorldSnapshot.EntityState, reusing candidate: Entity?) -> Entity
+
+    /// Allows providers to refresh materials, labels, or other visual state
+    /// whenever a snapshot upsert occurs.
+    func updateEntity(_ entity: Entity, for state: WorldSnapshot.EntityState)
+}
+
+public extension RealityKitEntityProviding {
+    func updateEntity(_ entity: Entity, for state: WorldSnapshot.EntityState) {}
 }
 
 @MainActor
@@ -146,6 +154,7 @@ final class RealityKitSceneManager: SceneManaging {
             if existing.parent == nil {
                 anchor.addChild(existing)
             }
+            entityProvider.updateEntity(existing, for: state)
             return existing
         }
 
@@ -161,6 +170,7 @@ final class RealityKitSceneManager: SceneManaging {
         entity.name = "entity-\(state.entity.rawValue)"
         anchor.addChild(entity)
         entities[state.entity] = entity
+        entityProvider.updateEntity(entity, for: state)
         return entity
     }
 
