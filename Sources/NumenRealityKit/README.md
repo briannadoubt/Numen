@@ -15,6 +15,7 @@ RealityKit-based rendering layer that visualizes simulation snapshots without be
 **Key APIs & Types**
 - Renderer delegates/adapters exposed to runtime callbacks
 - Utility factories for prototype entities and visual-only components
+- Prototype palette helpers for quick unlit capsule/cube placeholders
 
 **Sample RealityKit App**
 A minimal local preview looks like this:
@@ -67,6 +68,25 @@ struct ARViewContainer: UIViewRepresentable {
 ```
 
 Drop `LocalSimulationView` into a demo app target to see RealityKit entities follow authoritative snapshots emitted by `NumenEngine`.
+
+To preview placeholder meshes without spinning up the runtime, attach the prototype palette and replay
+the built-in sample frame:
+
+```swift
+let palette = PrototypePalette(
+    player: .player,
+    npc: PrototypeStyle(mesh: .cube(edge: 0.12), color: PrototypeColor(red: 0.98, green: 0.58, blue: 0.25)),
+    neutral: .neutral
+)
+
+renderer.attachPrototypes(to: arView, palette: palette)
+renderer.receive(frame: PrototypeSceneDemo.sampleFrame())
+```
+
+Swap in custom art later by implementing `RealityKitEntityProviding` and passing your provider into
+`renderer.attach(to:entityProvider:)`. The scene manager calls `updateEntity(_:for:)` on every upsert,
+so you can retint or relabel entities as gameplay flags change.
+
 On visionOS, call `renderer.attach(to: realityView.scene)` inside your `RealityView` content builder instead of using `ARView`.
 
 **Testing Notes**

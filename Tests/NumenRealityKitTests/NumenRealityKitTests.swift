@@ -329,4 +329,118 @@ final class Counter {
 
     #expect(anchor.children.count == 1)
 }
+
+@MainActor
+@Test func prototypeProviderBuildsLabeledEntities() async throws {
+    let palette = PrototypePalette(
+        player: PrototypeStyle(
+            mesh: .capsule(height: 0.22, radius: 0.06),
+            color: PrototypeColor(red: 0.9, green: 0.2, blue: 0.3)
+        ),
+        npc: .npc,
+        neutral: .neutral,
+        labelStrategy: { context in
+            guard let player = context.simulation.controllingPlayer else { return nil }
+            return "P\(player.rawValue)"
+        }
+    )
+
+    let provider = PrototypeEntityProvider(palette: palette)
+    let simState = EntityState(id: 3, transform: .identity, flags: [.isPlayerControlled], controllingPlayer: 11)
+    let snapshotState = WorldSnapshot.EntityState(entity: simState.id, components: simState.makeSnapshotComponents())
+
+    let entity = provider.makeEntity(for: snapshotState, reusing: nil)
+
+    #expect(entity.name == "entity-3")
+
+    let body = entity.findEntity(named: "Numen.Prototype.body") as? ModelEntity
+    #expect(body != nil)
+    #expect(body?.model?.materials.isEmpty == false)
+
+    let label = entity.findEntity(named: "Numen.Prototype.label") as? ModelEntity
+    #expect(label != nil)
+    #expect(label?.components[BillboardComponent.self] != nil)
+}
+
+@MainActor
+@Test func sceneManagerRefreshesEntityProviderOnUpserts() async throws {
+    let provider = UpdatingEntityProvider()
+    let arView = ARView(frame: .zero)
+    let manager = RealityKitSceneManager(sceneProvider: { arView.scene }, entityProvider: provider)
+    let renderer = NumenRKRenderer()
+    renderer.attachSceneManager(manager)
+
+    let descriptor = NumenEngine.RendererEndpointDescriptor(
+        configuration: RealityKitHookConfiguration(isRendererEnabled: true),
+        state: .ready
+    )
+    renderer.receive(endpoint: descriptor)
+
+    let player = EntityState(id: 99, transform: SimTransform(position: SimVec3(x: 0.1, y: 0, z: 0.2)))
+    let snapshot = WorldSnapshot(
+        tick: Tick(rawValue: 1),
+        timestamp: .seconds(0.1),
+        entities: [
+            WorldSnapshot.EntityState(entity: player.id, components: player.makeSnapshotComponents())
+        ]
+    )
+    let metrics = SnapshotDeltaGenerator.SnapshotMetrics(snapshot: snapshot)
+    let frame = RendererFrame(
+        snapshot: snapshot,
+        delta: nil,
+        reason: .manual("first"),
+        metrics: metrics,
+        deltaMetrics: nil,
+        predictionWindow: nil,
+        provenance: .authoritative
+    )
+
+    renderer.receive(frame: frame)
+
+    #expect(provider.makeCalls == 1)
+    #expect(provider.updateCalls == 1)
+
+    let updatedPlayer = EntityState(
+        id: 99,
+        transform: SimTransform(position: SimVec3(x: 0.2, y: 0, z: 0.25)),
+        flags: [.isDynamic]
+    )
+    let updatedSnapshot = WorldSnapshot(
+        tick: Tick(rawValue: 2),
+        timestamp: .seconds(0.2),
+        entities: [
+            WorldSnapshot.EntityState(entity: updatedPlayer.id, components: updatedPlayer.makeSnapshotComponents())
+        ]
+    )
+    let updatedMetrics = SnapshotDeltaGenerator.SnapshotMetrics(snapshot: updatedSnapshot)
+    let updatedFrame = RendererFrame(
+        snapshot: updatedSnapshot,
+        delta: nil,
+        reason: .manual("update"),
+        metrics: updatedMetrics,
+        deltaMetrics: nil,
+        predictionWindow: nil,
+        provenance: .authoritative
+    )
+
+    renderer.receive(frame: updatedFrame)
+
+    #expect(provider.makeCalls == 1)
+    #expect(provider.updateCalls == 2)
+}
+
+@MainActor
+final class UpdatingEntityProvider: RealityKitEntityProviding {
+    private(set) var makeCalls: Int = 0
+    private(set) var updateCalls: Int = 0
+
+    func makeEntity(for state: WorldSnapshot.EntityState, reusing candidate: Entity?) -> Entity {
+        makeCalls += 1
+        return candidate ?? Entity()
+    }
+
+    func updateEntity(_ entity: Entity, for state: WorldSnapshot.EntityState) {
+        updateCalls += 1
+    }
+}
 #endif
