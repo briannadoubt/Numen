@@ -4,10 +4,12 @@ import RealityKit
 import NumenCore
 import NumenRuntime
 
+@MainActor
 public protocol RealityKitEntityProviding: Sendable {
     func makeEntity(for state: WorldSnapshot.EntityState, reusing candidate: Entity?) -> Entity
 }
 
+@MainActor
 public struct DefaultRealityKitEntityProvider: RealityKitEntityProviding {
     public init() {}
 
@@ -58,7 +60,7 @@ final class RealityKitSceneManager: SceneManaging {
     }
 
     func apply(frame: RendererFrame) {
-        let snapshot = frame.snapshot
+        let snapshot = frame.interpolatedSnapshot ?? frame.snapshot
         let shouldCreate = allowsAutomaticRootCreation && (autoCreatedRoot || snapshot.entities.isEmpty == false)
         guard let anchor = resolveRootAnchor(allowCreate: shouldCreate || rootAnchor != nil) else { return }
 
