@@ -57,3 +57,21 @@ import Testing
     #expect(config.renderer.isRendererEnabled)
     #expect(config.debug.logVerbosity == .info)
 }
+
+@Test func networkConfigurationDecodesOlderPayloadsWithoutSnapshotBroadcast() async throws {
+    let legacyJSON = """
+    {
+        "authorityMode": "hostAuthority",
+        "commandEndpoint": {"host":"127.0.0.1","port":9000,"transport":"udp","usesTLS":false},
+        "snapshotEndpoint": {"host":"127.0.0.1","port":9001,"transport":"udp","usesTLS":false},
+        "timeSyncEndpoint": null,
+        "discoveryEndpoint": null,
+        "autoConnect": true,
+        "supportsPeerToPeerFallback": true,
+        "dedicatedServer": null
+    }
+    """.data(using: .utf8)!
+
+    let decoded = try JSONDecoder().decode(NetworkConfiguration.self, from: legacyJSON)
+    #expect(decoded.snapshotBroadcast.maxBytesPerTick == .max)
+}
