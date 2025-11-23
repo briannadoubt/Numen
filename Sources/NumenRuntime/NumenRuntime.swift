@@ -1298,7 +1298,19 @@ private struct SimulationSubsystem {
         let mask = header.acknowledgementMask
 
         peerQueue = peerQueue.filter { entry in
-            !Self.sequenceIsAcknowledged(entry.key, by: acknowledgedSequence, mask: mask)
+            let sequence = entry.key
+            if Self.sequenceIsAcknowledged(sequence, by: acknowledgedSequence, mask: mask) {
+                return false
+            }
+
+            // Drop stale entries that are now outside the acknowledgement window; they can no longer be
+            // observed by the peer once the acknowledgement sequence has advanced beyond the tracked mask.
+            let backward = acknowledgedSequence &- sequence
+            if backward >= 32 && backward < 0x8000_0000 {
+                return false
+            }
+
+            return true
         }
 
         pendingCommandResends[peer.id] = peerQueue
