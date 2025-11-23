@@ -25,17 +25,25 @@ jobs:
         run: |
           git config --global url."https://${{ secrets.AXIS_PAT }}:@github.com/".insteadOf "https://github.com/"
 
-      - name: Cache Swift build artifacts
-        uses: actions/cache@v4
-        with:
-          path: |
-            .build
-            .swiftpm
-          key: ${{ runner.os }}-swift-${{ hashFiles('Package.resolved') }}
-          restore-keys: ${{ runner.os }}-swift-
+      - name: Ensure dependency resolution file
+        shell: bash
+        run: |
+          if [ ! -f Package.resolved ]; then
+            swift package resolve || true
+            [ -f Package.resolved ] || touch Package.resolved
+          fi
+
+      # - name: Cache Swift build artifacts
+      #   uses: actions/cache@v4
+      #   with:
+      #     path: |
+      #       .build
+      #       .swiftpm
+      #     key: ${{ runner.os }}-swift-${{ hashFiles('Package.swift') }}
+      #     restore-keys: ${{ runner.os }}-swift-
 
       - name: Configure Xcode toolchain
-        run: sudo xcode-select -s /Applications/Xcode_26.1.0.app
+        run: sudo xcode-select -s /Applications/Xcode.app
 
       - name: Resolve dependencies
         run: swift package resolve
@@ -49,3 +57,47 @@ jobs:
         env:
           PLATFORM: mac
         run: make ACTION=test
+
+  linux-build-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      image: swiftlang/swift:nightly-6.2-noble
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure access for private dependencies
+        env:
+          AXIS_PAT: ${{ secrets.AXIS_PAT }}
+        run: |
+          git config --global url."https://${AXIS_PAT}:@github.com/".insteadOf "https://github.com/"
+
+      - name: Ensure dependency resolution file
+        shell: bash
+        run: |
+          if [ ! -f Package.resolved ]; then
+            swift package resolve || true
+            [ -f Package.resolved ] || touch Package.resolved
+          fi
+
+      - name: Cache Swift build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            .build
+            .swiftpm
+          key: ${{ runner.os }}-swift-${{ hashFiles('Package.swift') }}
+          restore-keys: ${{ runner.os }}-swift-
+
+      - name: Show Swift version (Linux)
+        run: swift --version
+
+      - name: Resolve dependencies
+        run: swift package resolve
+
+      - name: Build (Linux)
+        run: swift build
+
+      - name: Test (Linux)
+        run: swift test

@@ -40,7 +40,7 @@ public struct DefaultRealityKitEntityProvider: RealityKitEntityProviding {
 final class RealityKitSceneManager: SceneManaging {
     private let sceneProvider: () -> Scene?
     private var rootAnchor: AnchorEntity?
-    private var entities: [EntityID: Entity] = [:]
+    private var registry = RealityKitIDRegistry()
     private var reusableEntities: [Entity] = []
     private var lifecycle = EntityLifecycleTracker()
     private var autoCreatedRoot: Bool = false
@@ -91,11 +91,10 @@ final class RealityKitSceneManager: SceneManaging {
     }
 
     func reset() {
-        for (_, entity) in entities {
+        for (_, entity) in registry.activeMappings() {
             entity.removeFromParent()
             reusableEntities.append(entity)
         }
-        entities.removeAll()
         lifecycle.reset()
 
         if autoCreatedRoot, let anchor = rootAnchor {
@@ -105,6 +104,7 @@ final class RealityKitSceneManager: SceneManaging {
         rootAnchor = nil
         autoCreatedRoot = false
         allowsAutomaticRootCreation = false
+        registry = RealityKitIDRegistry()
     }
 
     private func resolveRootAnchor(allowCreate: Bool) -> AnchorEntity? {
@@ -142,15 +142,14 @@ final class RealityKitSceneManager: SceneManaging {
 
     private func despawnEntities(withIDs ids: [EntityID]) {
         for id in ids {
-            guard let entity = entities[id] else { continue }
+            guard let entity = registry.remove(id: id) else { continue }
             entity.removeFromParent()
-            entities.removeValue(forKey: id)
             reusableEntities.append(entity)
         }
     }
 
     private func upsertEntity(for state: WorldSnapshot.EntityState, under anchor: AnchorEntity) -> Entity {
-        if let existing = entities[state.entity] {
+        if let existing = registry.entity(for: state.entity) {
             if existing.parent == nil {
                 anchor.addChild(existing)
             }
@@ -169,7 +168,7 @@ final class RealityKitSceneManager: SceneManaging {
         }
         entity.name = "entity-\(state.entity.rawValue)"
         anchor.addChild(entity)
-        entities[state.entity] = entity
+        registry.register(entity, for: state.entity)
         entityProvider.updateEntity(entity, for: state)
         return entity
     }
