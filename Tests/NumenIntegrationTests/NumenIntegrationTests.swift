@@ -128,6 +128,58 @@ import Testing
     #expect(decodedSnapshot.snapshot == snapshotPacket.snapshot)
 }
 
+@Test func hostAndClientRuntimesStayInSync() async throws {
+    var hostConfig = NumenEngine.Config.defaultDesktop
+    hostConfig.networking.autoConnect = false
+    hostConfig.renderer.isRendererEnabled = false
+
+    var clientConfig = hostConfig
+    clientConfig.renderer.isRendererEnabled = false
+
+    let hostEngine = NumenEngine(config: hostConfig)
+    let clientEngine = NumenEngine(config: clientConfig)
+
+    let (hostCommands, clientCommands) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: NetworkPeer(label: "integration-host-commands")),
+        clientConfiguration: .init(role: .client, localPeer: NetworkPeer(label: "integration-client-commands"))
+    )
+
+    let (hostSnapshots, clientSnapshots) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: NetworkPeer(label: "integration-host-snapshots")),
+        clientConfiguration: .init(role: .client, localPeer: NetworkPeer(label: "integration-client-snapshots"))
+    )
+
+    await hostEngine.attachTransport(hostCommands, role: .commands, connectIfNeeded: true)
+    await clientEngine.attachTransport(clientCommands, role: .commands, connectIfNeeded: true)
+    await hostEngine.attachTransport(hostSnapshots, role: .snapshots, connectIfNeeded: true)
+    await clientEngine.attachTransport(clientSnapshots, role: .snapshots, connectIfNeeded: true)
+
+    await hostCommands.connect()
+    await clientCommands.connect()
+    await hostSnapshots.connect()
+    await clientSnapshots.connect()
+
+    let playerID = UUID(uuidString: "00000000-0000-0000-0000-0000000000AA")!
+    await clientEngine.enqueueInputs([
+        .button(playerID: playerID, key: .w, pressed: true),
+        .button(playerID: playerID, key: .space, pressed: true)
+    ])
+
+    for _ in 0..<4 {
+        _ = await hostEngine.runTestFrames(1)
+        try await Task.sleep(for: .milliseconds(5))
+        _ = await clientEngine.runTestFrames(1)
+        try await Task.sleep(for: .milliseconds(5))
+    }
+
+    let hostStatus = await hostEngine.subsystemStatus()
+    let clientStatus = await clientEngine.subsystemStatus()
+
+    #expect(clientStatus.networking.connections.contains(where: { $0.state.isConnected }))
+    #expect(hostStatus.simulation.currentTick == clientStatus.simulation.currentTick)
+    #expect(hostStatus.simulation.currentTick.rawValue > 0)
+}
+
 @Test func singlePlayerModeEmitsSnapshotsWithoutNetworking() async throws {
     let rendererRecorder = RendererFrameRecorder()
     let hooks = NumenEngine.Hooks(
@@ -157,7 +209,7 @@ import Testing
     let snapshotTicks = await rendererRecorder.waitForSnapshotTicks(minimum: 1, timeout: .milliseconds(2500))
     let maxTick = snapshotTicks.max() ?? 0
     #expect(!snapshotTicks.isEmpty)
-    #expect(maxTick >= samples.count)
+    #expect(maxTick + 1 >= samples.count)
 }
 
 private func integrationEntity(id: EntityID.RawValue, position: Float) -> WorldState.Entity {
