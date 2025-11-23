@@ -621,7 +621,7 @@ public actor NumenEngine {
                 do {
                     let networkPacket = try NetworkPacket(.commands(packet))
                     networking.trackPendingCommandSend(
-                        networkPacket,
+                        packet,
                         sequence: sequence,
                         tick: first.tick,
                         to: transport.remotePeer
@@ -1276,7 +1276,7 @@ private struct SimulationSubsystem {
     }
 
     mutating func trackPendingCommandSend(
-        _ packet: NetworkPacket,
+        _ packet: CommandPacket,
         sequence: UInt32,
         tick: Tick,
         to peer: NetworkPeer?
@@ -1315,7 +1315,14 @@ private struct SimulationSubsystem {
 
                 updatedQueue[sequence]?.lastSentTick = tick
                 updatedQueue[sequence]?.retryCount = min(pending.retryCount + 1, maxResendBackoffExponent)
-                resends.append(CommandResend(transport: transport.transport, peer: transport.remotePeer ?? NetworkPeer(label: "unknown"), packet: pending.packet))
+                guard let peer = transport.remotePeer else { continue }
+                let (ackSeq, ackMask) = acknowledgementFieldsOrDefault(for: peer)
+                var refreshed = pending.packet
+                refreshed.header.acknowledgedSequence = ackSeq
+                refreshed.header.acknowledgementMask = ackMask
+                if let encoded = try? NetworkPacket(.commands(refreshed)) {
+                    resends.append(CommandResend(transport: transport.transport, peer: peer, packet: encoded))
+                }
             }
 
             pendingCommandResends[peerID] = updatedQueue
@@ -1593,7 +1600,7 @@ private struct SimulationSubsystem {
     }
 
     struct PendingCommand {
-        var packet: NetworkPacket
+        var packet: CommandPacket
         var lastSentTick: Tick
         var retryCount: Int
     }
