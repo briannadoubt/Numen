@@ -601,12 +601,17 @@ public actor NumenEngine {
             for (playerID, batch) in grouped {
                 guard let first = batch.first else { continue }
                 let sequence = networking.nextSequence(for: transport.id, channel: .commands)
+                let ackFields = transport.remotePeer.map { networking.acknowledgementFieldsOrDefault(for: $0) }
+                let ackSequence = ackFields?.0 ?? networking.noAcknowledgementSequence
+                let ackMask = ackFields?.1 ?? 0
                 let packet = CommandPacket(
                     tick: first.tick,
                     sequenceNumber: sequence,
                     sender: playerID,
                     commands: batch,
-                    predictionWindow: predictionWindow(for: tick)
+                    predictionWindow: predictionWindow(for: tick),
+                    acknowledgedSequence: ackSequence,
+                    acknowledgementMask: ackMask
                 )
 
                 networking.updateTransport(transport.id) { tracked in
@@ -1110,7 +1115,7 @@ private struct SimulationSubsystem {
         var localAuthorityPlayerID: PlayerID?
         private let resendBaseIntervalTicks: UInt16 = 2
         private let maxResendBackoffExponent: Int = 5
-        private let noAcknowledgementSequence: UInt32 = .max
+        let noAcknowledgementSequence: UInt32 = .max
 
     init(configuration: NetworkConfiguration) {
         self.configuration = configuration

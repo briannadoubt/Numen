@@ -274,6 +274,8 @@ import Testing
 
     #expect(!packet.commands.isEmpty)
     #expect(packet.commands.first?.tick == Tick(rawValue: 0))
+    #expect(packet.header.acknowledgedSequence == UInt32.max)
+    #expect(packet.header.acknowledgementMask == 0)
 
     let status = await engine.subsystemStatus()
     #expect(status.networking.connections.first?.state.isConnected == true)
