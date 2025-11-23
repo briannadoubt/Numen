@@ -1170,8 +1170,13 @@ private struct SimulationSubsystem {
             tracked.remotePlayerID = playerID
             peerDirectory[playerID] = peer
         case .disconnecting, .disconnected:
+            let previousPeer = tracked.remotePeer
             tracked.remotePeer = nil
             tracked.remotePlayerID = nil
+            if let peer = previousPeer {
+                inboundCommandAcks[peer.id] = nil
+                pendingCommandResends[peer.id] = nil
+            }
         default:
             break
         }
