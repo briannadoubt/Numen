@@ -1343,11 +1343,15 @@ private struct SimulationSubsystem {
 
     private static func sequenceIsAcknowledged(_ sequence: UInt32, by acknowledged: UInt32, mask: UInt32) -> Bool {
         if sequence == acknowledged { return true }
-        if sequence < acknowledged {
-            let delta = acknowledged &- sequence
-            guard delta > 0, delta <= 32 else { return false }
-            return (mask & (UInt32(1) << (delta &- 1))) != 0
+
+        // distance from sequence back to acknowledged (mod 2^32)
+        let backward = acknowledged &- sequence
+        if backward > 0 && backward < 0x8000_0000 {
+            // sequence is within previous window
+            guard backward <= 32 else { return false }
+            return (mask & (UInt32(1) << (backward &- 1))) != 0
         }
+
         return false
     }
 
@@ -1571,23 +1575,23 @@ private struct SimulationSubsystem {
                 acknowledgementMask = 0
                 return true
             }
+            let forward = sequence &- last // wraps naturally
 
-            if sequence > last {
-                let delta = sequence &- last
-                if delta >= 32 {
+            if forward > 0 && forward < 0x8000_0000 {
+                // Sequence advanced (possibly after wrap).
+                if forward >= 32 {
                     acknowledgementMask = 0
                 } else {
-                    let anchorBit = UInt32(1) << (delta &- 1)
-                    acknowledgementMask = (acknowledgementMask << delta) | anchorBit
+                    let anchorBit = UInt32(1) << (forward &- 1)
+                    acknowledgementMask = (acknowledgementMask << forward) | anchorBit
                 }
                 lastSequence = sequence
                 return true
             }
 
-            let delta = last &- sequence
-            guard delta > 0 else { return false }
-            guard delta <= 32 else { return false }
-            let bit: UInt32 = UInt32(1) << (delta &- 1)
+            let backward = last &- sequence // how far behind within window
+            guard backward > 0 && backward <= 32 else { return false }
+            let bit: UInt32 = UInt32(1) << (backward &- 1)
             let isNew = (acknowledgementMask & bit) == 0
             acknowledgementMask |= bit
             return isNew
