@@ -1,15 +1,15 @@
-// swift-tools-version: 6.2
+// swift-tools-version: 5.10
 
 import PackageDescription
 
 let package = Package(
     name: "Numen",
     platforms: [
-        .iOS(.v26),
-        .macOS(.v26),
-        .tvOS(.v26),
-        .visionOS(.v26),
-        .macCatalyst(.v26),
+        .iOS(.v17),
+        .macOS(.v14),
+        .tvOS(.v17),
+        .visionOS(.v1),
+        .macCatalyst(.v17),
     ],
     products: [
         .library(
