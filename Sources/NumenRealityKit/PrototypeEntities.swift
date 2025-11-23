@@ -7,10 +7,8 @@ import NumenSimulation
 
 #if canImport(UIKit)
 import UIKit
-typealias PlatformColor = UIColor
 #elseif canImport(AppKit)
 import AppKit
-typealias PlatformColor = NSColor
 #endif
 
 /// Simple color wrapper that avoids leaking platform UI types into call sites.

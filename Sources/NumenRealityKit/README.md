@@ -16,6 +16,9 @@ RealityKit-based rendering layer that visualizes simulation snapshots without be
 - Renderer delegates/adapters exposed to runtime callbacks
 - Utility factories for prototype entities and visual-only components
 - Prototype palette helpers for quick unlit capsule/cube placeholders
+- Visual overlay system (selection outlines, hit flashes, trajectory lines, debug billboards) that
+  reads snapshot metadata without mutating authoritative state. Toggle via
+  `RealityKitHookConfiguration.visuals`.
 - Camera rig helpers (`CameraRigHelper`) for orbit/chase/free-fly rigs backed by `WorldSnapshot` targets
 
 **Sample RealityKit App**

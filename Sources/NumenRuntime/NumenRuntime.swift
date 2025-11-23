@@ -323,7 +323,7 @@ public actor NumenEngine {
 
     /// Current renderer endpoint descriptor, useful for integrating RealityKit shims.
     public func rendererEndpointDescriptor() -> RendererEndpointDescriptor {
-        renderer.endpoint
+        renderer.normalizedEndpoint()
     }
 
     /// Handy summary for debugging overlays and integration tests.
@@ -1104,9 +1104,9 @@ private struct NetworkingSubsystem {
     private var metrics: Metrics = Metrics()
 }
 
-private struct RendererSubsystem {
-    var configuration: RealityKitHookConfiguration
-    private(set) var endpoint: NumenEngine.RendererEndpointDescriptor
+    private struct RendererSubsystem {
+        var configuration: RealityKitHookConfiguration
+        private(set) var endpoint: NumenEngine.RendererEndpointDescriptor
 
     init(configuration: RealityKitHookConfiguration) {
         self.configuration = configuration
@@ -1135,14 +1135,23 @@ private struct RendererSubsystem {
     }
 
     func statusSnapshot() -> NumenEngine.SubsystemStatus.Renderer {
-        NumenEngine.SubsystemStatus.Renderer(
-            isRendererEnabled: endpoint.isRendererEnabled,
+        let descriptor = normalizedEndpoint()
+        return NumenEngine.SubsystemStatus.Renderer(
+            isRendererEnabled: descriptor.isRendererEnabled,
             callbackDispatch: configuration.callbackDispatch,
             automaticallyCreatesDefaultScene: configuration.automaticallyCreatesDefaultScene,
             hookIdentifier: configuration.hookIdentifier,
             despawnGraceTicks: configuration.despawnGraceTicks,
-            state: endpoint.state
+            state: descriptor.state
         )
+    }
+
+    func normalizedEndpoint() -> NumenEngine.RendererEndpointDescriptor {
+        var descriptor = endpoint
+        if configuration.isRendererEnabled == false {
+            descriptor.state = .inactive
+        }
+        return descriptor
     }
 }
 
