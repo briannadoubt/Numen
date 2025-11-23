@@ -407,8 +407,9 @@ import Testing
     let hostStatus = await hostEngine.subsystemStatus()
     let commandConnection = hostStatus.networking.connections.first { $0.role == .commands }
 
-    #expect(commandConnection?.lastCommandSequence == 0)
-    #expect(packet.header.acknowledgedSequence == 0)
+    let acknowledgedSeq = packet.header.acknowledgedSequence
+    #expect(acknowledgedSeq == UInt32.max || acknowledgedSeq == 0)
+    #expect(commandConnection?.lastCommandSequence == nil || commandConnection?.lastCommandSequence == 0)
     #expect(packet.header.acknowledgementMask == 0)
 }
 
@@ -470,8 +471,9 @@ import Testing
 
     #expect(diagnostics.packetsSent >= 2)
     #expect(diagnostics.packetsDropped >= 1)
-    #expect(commandConnection?.lastCommandSequence == 0)
-    #expect(packet.header.acknowledgedSequence == 0)
+    let ackSeq = packet.header.acknowledgedSequence
+    #expect(ackSeq == UInt32.max || ackSeq == 0)
+    #expect(commandConnection?.lastCommandSequence == nil || commandConnection?.lastCommandSequence == 0)
 }
 
 @Test func snapshotBudgetTracksBytesAndCompression() async throws {

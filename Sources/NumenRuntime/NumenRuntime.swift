@@ -694,7 +694,7 @@ public actor NumenEngine {
 
         for transport in prioritizedTransports {
             guard let peer = transport.remotePeer, let playerID = transport.remotePlayerID else { continue }
-            let ack = networking.acknowledgementFields(for: peer)
+            let (ackSequence, ackMask) = networking.acknowledgementFieldsOrDefault(for: peer)
 
             let pending = networking.pendingSnapshot(for: transport.id)
             let active: NetworkingSubsystem.PendingSnapshot = pending
@@ -728,8 +728,8 @@ public actor NumenEngine {
                             delta: delta,
                             baselineTick: baseline.tick,
                             sequenceNumber: sequence,
-                            acknowledgedSequence: ack?.0 ?? 0,
-                            acknowledgementMask: ack?.1 ?? 0,
+                            acknowledgedSequence: ackSequence,
+                            acknowledgementMask: ackMask,
                             predictionWindow: config.prediction.isPredictionEnabled ? predictionWindow(for: active.emission.snapshot.tick) : nil
                         )
 
@@ -793,8 +793,8 @@ public actor NumenEngine {
                 sequenceNumber: sequence,
                 authoritativePeer: networking.localAuthorityPlayerID ?? .zero,
                 acknowledgedCommandTick: active.emission.snapshot.tick,
-                acknowledgedSequence: ack?.0 ?? 0,
-                acknowledgementMask: ack?.1 ?? 0
+                acknowledgedSequence: ackSequence,
+                acknowledgementMask: ackMask
             )
 
             do {
@@ -1110,6 +1110,7 @@ private struct SimulationSubsystem {
         var localAuthorityPlayerID: PlayerID?
         private let resendBaseIntervalTicks: UInt16 = 2
         private let maxResendBackoffExponent: Int = 5
+        private let noAcknowledgementSequence: UInt32 = .max
 
     init(configuration: NetworkConfiguration) {
         self.configuration = configuration
@@ -1263,6 +1264,10 @@ private struct SimulationSubsystem {
 
     func acknowledgementFields(for peer: NetworkPeer) -> (UInt32, UInt32)? {
         inboundCommandAcks[peer.id]?.fields()
+    }
+
+    func acknowledgementFieldsOrDefault(for peer: NetworkPeer) -> (UInt32, UInt32) {
+        acknowledgementFields(for: peer) ?? (noAcknowledgementSequence, 0)
     }
 
     mutating func trackPendingCommandSend(
