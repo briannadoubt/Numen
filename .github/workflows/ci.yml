@@ -53,10 +53,10 @@ jobs:
           PLATFORM: mac
         run: make ACTION=build
 
-      - name: Test (macOS defaults)
+      - name: Test (macOS via xcodebuild)
         env:
           PLATFORM: mac
-        run: make ACTION=test
+        run: make ACTION=test-xcode PLAN=Numen
 
   linux-build-and-test:
     runs-on: ubuntu-24.04
