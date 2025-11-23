@@ -795,8 +795,8 @@ public actor NumenEngine {
 
         // 1) Poll input
         let payloads = simulation.inputBuffer.drain()
-        var commands: [PlayerCommand] = []
-        commands.reserveCapacity(payloads.count)
+        var localCommands: [PlayerCommand] = []
+        localCommands.reserveCapacity(payloads.count)
         for payload in payloads {
             let playerID = playerRegistry.resolvePlayerID(for: payload.playerID)
             let command = payload.canonicalCommand(
@@ -804,22 +804,19 @@ public actor NumenEngine {
                 tick: localWorld.tick,
                 issuedAt: localWorld.timestamp
             )
-            commands.append(command)
+            localCommands.append(command)
         }
 
         let remoteCommands = networking.drainInboundCommands(upTo: localWorld.tick)
-        if !remoteCommands.isEmpty {
-            commands.append(contentsOf: remoteCommands)
-        }
 
-        if !commands.isEmpty {
-            await broadcastCommands(commands, tick: localWorld.tick)
+        if !localCommands.isEmpty {
+            await broadcastCommands(localCommands, tick: localWorld.tick)
         }
 
         // 2) Apply input to the current world tick before stepping.
         phases.append(.applyInput)
-        if !commands.isEmpty {
-            InputApplication.apply(commands, to: &localWorld)
+        if !localCommands.isEmpty || !remoteCommands.isEmpty {
+            InputApplication.apply(localCommands + remoteCommands, to: &localWorld)
         }
 
         // 3) Advance simulation using fixed-step controller.
