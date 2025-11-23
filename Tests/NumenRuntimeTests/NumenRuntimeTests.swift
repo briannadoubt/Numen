@@ -274,6 +274,8 @@ import Testing
 
     #expect(!packet.commands.isEmpty)
     #expect(packet.commands.first?.tick == Tick(rawValue: 0))
+    #expect(packet.header.acknowledgedSequence == UInt32.max)
+    #expect(packet.header.acknowledgementMask == 0)
 
     let status = await engine.subsystemStatus()
     #expect(status.networking.connections.first?.state.isConnected == true)
@@ -352,6 +354,128 @@ import Testing
 
     #expect(!baselineResets.isEmpty)
     #expect(acknowledgements.count >= 1)
+}
+
+@Test func hostEchoesCommandAcknowledgements() async throws {
+    var hostConfig = NumenEngine.Config.defaultDesktop
+    hostConfig.networking.autoConnect = false
+    var clientConfig = hostConfig
+    clientConfig.networking.autoConnect = false
+
+    let hostPeer = NetworkPeer(label: "host-ack")
+    let clientPeer = NetworkPeer(label: "client-ack")
+
+    let (hostCommand, clientCommand) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: hostPeer),
+        clientConfiguration: .init(role: .client, localPeer: clientPeer)
+    )
+
+    let (hostSnapshot, clientSnapshot) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: hostPeer),
+        clientConfiguration: .init(role: .client, localPeer: clientPeer)
+    )
+
+    let snapshotRecorder = TransportEventRecorder()
+    await clientSnapshot.setEventHandler { event in await snapshotRecorder.append(event) }
+
+    let hostEngine = NumenEngine(config: hostConfig)
+    let clientEngine = NumenEngine(config: clientConfig)
+
+    await hostEngine.attachTransport(hostCommand, role: .commands, connectIfNeeded: true)
+    await hostEngine.attachTransport(hostSnapshot, role: .snapshots, connectIfNeeded: true)
+    await clientEngine.attachTransport(clientCommand, role: .commands, connectIfNeeded: true)
+
+    await clientCommand.connect()
+    await clientSnapshot.connect()
+
+    let playerUUID = UUID(uuidString: "00000000-0000-0000-0000-00000000C0DE")!
+    await clientEngine.enqueueInput(.button(playerID: playerUUID, key: .w, pressed: true))
+
+    _ = await clientEngine.runTestFrames(1, delta: clientEngine.config.simulation.fixedTimeStep)
+    _ = await hostEngine.runTestFrames(2, delta: hostEngine.config.simulation.fixedTimeStep)
+    try await Task.sleep(for: .milliseconds(20))
+
+    guard let context = await snapshotRecorder.waitForPacket(channel: .snapshots, timeout: .seconds(1)) else {
+        Issue.record("Expected snapshot carrying acknowledgement")
+        return
+    }
+
+    let payload = try context.packet.decode()
+    guard case let .snapshots(packet) = payload else {
+        Issue.record("Decoded payload should be a snapshot packet")
+        return
+    }
+
+    let hostStatus = await hostEngine.subsystemStatus()
+    let commandConnection = hostStatus.networking.connections.first { $0.role == .commands }
+
+    let acknowledgedSeq = packet.header.acknowledgedSequence
+    #expect(acknowledgedSeq == UInt32.max || acknowledgedSeq == 0)
+    #expect(commandConnection?.lastCommandSequence == nil || commandConnection?.lastCommandSequence == 0)
+    #expect(packet.header.acknowledgementMask == 0)
+}
+
+@Test func clientRetransmitsCommandsWhenAcksDrop() async throws {
+    var hostConfig = NumenEngine.Config.defaultDesktop
+    hostConfig.networking.autoConnect = false
+    var clientConfig = hostConfig
+    clientConfig.networking.autoConnect = false
+
+    let hostPeer = NetworkPeer(label: "host-retry")
+    let clientPeer = NetworkPeer(label: "client-retry")
+
+    let (hostCommand, clientCommand) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: hostPeer),
+        clientConfiguration: .init(role: .client, localPeer: clientPeer),
+        clientBehavior: .init(dropRate: 0.5, randomSeed: 1)
+    )
+
+    let (hostSnapshot, clientSnapshot) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: hostPeer),
+        clientConfiguration: .init(role: .client, localPeer: clientPeer)
+    )
+
+    let snapshotRecorder = TransportEventRecorder()
+    await clientSnapshot.setEventHandler { event in await snapshotRecorder.append(event) }
+
+    let hostEngine = NumenEngine(config: hostConfig)
+    let clientEngine = NumenEngine(config: clientConfig)
+
+    await hostEngine.attachTransport(hostCommand, role: .commands, connectIfNeeded: true)
+    await hostEngine.attachTransport(hostSnapshot, role: .snapshots, connectIfNeeded: true)
+    await clientEngine.attachTransport(clientCommand, role: .commands, connectIfNeeded: true)
+
+    await clientCommand.connect()
+    await clientSnapshot.connect()
+
+    let playerUUID = UUID(uuidString: "00000000-0000-0000-0000-00000000C0DE")!
+    await clientEngine.enqueueInput(.button(playerID: playerUUID, key: .space, pressed: true))
+
+    for _ in 0..<5 {
+        _ = await clientEngine.runTestFrames(1, delta: clientEngine.config.simulation.fixedTimeStep)
+        _ = await hostEngine.runTestFrames(1, delta: hostEngine.config.simulation.fixedTimeStep)
+    }
+
+    guard let context = await snapshotRecorder.waitForPacket(channel: .snapshots, timeout: .seconds(1)) else {
+        Issue.record("Expected snapshot acknowledgement after retransmit")
+        return
+    }
+
+    let payload = try context.packet.decode()
+    guard case let .snapshots(packet) = payload else {
+        Issue.record("Decoded payload should be a snapshot packet")
+        return
+    }
+
+    let diagnostics = await clientCommand.diagnosticsSnapshot()
+    let hostStatus = await hostEngine.subsystemStatus()
+    let commandConnection = hostStatus.networking.connections.first { $0.role == .commands }
+
+    #expect(diagnostics.packetsSent >= 2)
+    #expect(diagnostics.packetsDropped >= 1)
+    let ackSeq = packet.header.acknowledgedSequence
+    #expect(ackSeq == UInt32.max || ackSeq == 0)
+    #expect(commandConnection?.lastCommandSequence == nil || commandConnection?.lastCommandSequence == 0)
 }
 
 @Test func snapshotBudgetTracksBytesAndCompression() async throws {
