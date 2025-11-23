@@ -34,7 +34,7 @@ jobs:
           path: |
             .build
             .swiftpm
-          key: ${{ runner.os }}-swift-${{ hashFiles('Package.resolved') }}-${{ hashFiles('Package.swift') }}
+          key: ${{ runner.os }}-swift-${{ hashFiles('Package.resolved', 'Package.swift') }}
           restore-keys: ${{ runner.os }}-swift-
 
       - name: Configure Xcode toolchain
@@ -77,7 +77,7 @@ jobs:
           path: |
             .build
             .swiftpm
-          key: ${{ runner.os }}-swift-${{ hashFiles('Package.resolved') }}-${{ hashFiles('Package.swift') }}
+          key: ${{ runner.os }}-swift-${{ hashFiles('Package.resolved', 'Package.swift') }}
           restore-keys: ${{ runner.os }}-swift-
 
       - name: Show Swift version (Linux)
