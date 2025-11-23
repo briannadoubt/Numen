@@ -102,6 +102,7 @@ public actor NumenEngine {
                 public var queuedCommands: Int
                 public var lastAckedTick: Tick
                 public var lastSnapshotTick: Tick?
+                public var lastCommandSequence: UInt32?
                 public var bytesSentThisTick: Int
                 public var snapshotBudgetBytes: Int?
                 public var lastCompressionRatio: Double?
@@ -523,10 +524,13 @@ public actor NumenEngine {
     private func handleInboundPacket(_ context: NetworkPacketContext, transportID: ObjectIdentifier) async {
         do {
             let payload = try context.packet.decode()
+            networking.applyAcknowledgement(payload.header, from: context.remotePeer)
             switch payload {
             case .commands(let packet):
-                let translated = translateCommands(packet, from: context.remotePeer)
-                networking.enqueueInbound(translated, from: context.remotePeer)
+                if networking.recordCommandReceipt(sequence: packet.header.sequenceNumber, from: context.remotePeer) {
+                    let translated = translateCommands(packet, from: context.remotePeer)
+                    networking.enqueueInbound(translated, from: context.remotePeer)
+                }
             case .snapshots(let packet):
                 networking.enqueueInbound(packet, from: context.remotePeer)
             case .deltas(let packet):
@@ -610,7 +614,14 @@ public actor NumenEngine {
                 }
 
                 do {
-                    try await transport.transport.send(NetworkPacket(.commands(packet)))
+                    let networkPacket = try NetworkPacket(.commands(packet))
+                    networking.trackPendingCommandSend(
+                        networkPacket,
+                        sequence: sequence,
+                        tick: first.tick,
+                        to: transport.remotePeer
+                    )
+                    try await transport.transport.send(networkPacket)
                     networking.recordCommandSend(for: transport.id, tick: first.tick, sentCount: batch.count)
                 } catch {
                     networking.recordCommandBacklog(batch.count)
@@ -683,6 +694,7 @@ public actor NumenEngine {
 
         for transport in prioritizedTransports {
             guard let peer = transport.remotePeer, let playerID = transport.remotePlayerID else { continue }
+            let ack = networking.acknowledgementFields(for: peer)
 
             let pending = networking.pendingSnapshot(for: transport.id)
             let active: NetworkingSubsystem.PendingSnapshot = pending
@@ -716,6 +728,8 @@ public actor NumenEngine {
                             delta: delta,
                             baselineTick: baseline.tick,
                             sequenceNumber: sequence,
+                            acknowledgedSequence: ack?.0 ?? 0,
+                            acknowledgementMask: ack?.1 ?? 0,
                             predictionWindow: config.prediction.isPredictionEnabled ? predictionWindow(for: active.emission.snapshot.tick) : nil
                         )
 
@@ -778,7 +792,9 @@ public actor NumenEngine {
                 snapshot: active.emission.snapshot,
                 sequenceNumber: sequence,
                 authoritativePeer: networking.localAuthorityPlayerID ?? .zero,
-                acknowledgedCommandTick: active.emission.snapshot.tick
+                acknowledgedCommandTick: active.emission.snapshot.tick,
+                acknowledgedSequence: ack?.0 ?? 0,
+                acknowledgementMask: ack?.1 ?? 0
             )
 
             do {
@@ -813,6 +829,28 @@ public actor NumenEngine {
                     tick: active.emission.snapshot.tick,
                     metadata: [
                         "peer": .string(peer.label),
+                        "reason": .string("\(error)")
+                    ]
+                )
+            }
+        }
+    }
+
+    private func resendPendingCommands(at tick: Tick) async {
+        let resends = networking.dequeueCommandResends(at: tick)
+        guard !resends.isEmpty else { return }
+
+        for resend in resends {
+            do {
+                try await resend.transport.send(resend.packet)
+            } catch {
+                logger.log(
+                    .network,
+                    level: .debug,
+                    "failed to resend command packet",
+                    tick: tick,
+                    metadata: [
+                        "peer": .string(resend.peer.label),
                         "reason": .string("\(error)")
                     ]
                 )
@@ -923,6 +961,7 @@ public actor NumenEngine {
         for event in stepResult.tickEvents {
             phases.append(.stepSimulation(tick: event.tick))
             networking.recordPump(for: event.tick)
+            await resendPendingCommands(at: event.tick)
             phases.append(.pumpNetwork(tick: event.tick))
             lastTick = event.tick
         }
@@ -1061,12 +1100,16 @@ private struct SimulationSubsystem {
         private var peerDirectory: [PlayerID: NetworkPeer]
         private var baselineTracker: DeltaBaselineTracker
         private var inboundCommands: [PlayerCommand]
+        private var inboundCommandAcks: [NetworkPeerID: AcknowledgementTracker]
+        private var pendingCommandResends: [NetworkPeerID: [UInt32: PendingCommand]]
         private var inboundSnapshots: [InboundSnapshot]
         private var authoritativeSnapshots: [NetworkPeerID: WorldSnapshot]
         private var latestLatencySample: NetworkLatencyEvent?
         private var pendingCommandBacklog: Int
         private var pendingSnapshots: [ObjectIdentifier: PendingSnapshot]
         var localAuthorityPlayerID: PlayerID?
+        private let resendBaseIntervalTicks: UInt16 = 2
+        private let maxResendBackoffExponent: Int = 5
 
     init(configuration: NetworkConfiguration) {
         self.configuration = configuration
@@ -1075,6 +1118,8 @@ private struct SimulationSubsystem {
         self.peerDirectory = [:]
         self.baselineTracker = DeltaBaselineTracker()
         self.inboundCommands = []
+        self.inboundCommandAcks = [:]
+        self.pendingCommandResends = [:]
         self.inboundSnapshots = []
         self.authoritativeSnapshots = [:]
         self.latestLatencySample = nil
@@ -1207,6 +1252,86 @@ private struct SimulationSubsystem {
 
     mutating func decision(for playerID: PlayerID, baselineTick: Tick) -> DeltaBaselineTracker.Decision {
         baselineTracker.decision(for: playerID, expectingBaselineTick: baselineTick)
+    }
+
+    mutating func recordCommandReceipt(sequence: UInt32, from peer: NetworkPeer) -> Bool {
+        var tracker = inboundCommandAcks[peer.id] ?? AcknowledgementTracker()
+        let isNew = tracker.record(sequence)
+        inboundCommandAcks[peer.id] = tracker
+        return isNew
+    }
+
+    func acknowledgementFields(for peer: NetworkPeer) -> (UInt32, UInt32)? {
+        inboundCommandAcks[peer.id]?.fields()
+    }
+
+    mutating func trackPendingCommandSend(
+        _ packet: NetworkPacket,
+        sequence: UInt32,
+        tick: Tick,
+        to peer: NetworkPeer?
+    ) {
+        guard let peer else { return }
+        var peerQueue = pendingCommandResends[peer.id] ?? [:]
+        peerQueue[sequence] = PendingCommand(packet: packet, lastSentTick: tick, retryCount: 0)
+        pendingCommandResends[peer.id] = peerQueue
+    }
+
+    mutating func applyAcknowledgement(_ header: PacketHeader, from peer: NetworkPeer) {
+        guard var peerQueue = pendingCommandResends[peer.id], !peerQueue.isEmpty else { return }
+        let acknowledgedSequence = header.acknowledgedSequence
+        let mask = header.acknowledgementMask
+
+        peerQueue = peerQueue.filter { entry in
+            !Self.sequenceIsAcknowledged(entry.key, by: acknowledgedSequence, mask: mask)
+        }
+
+        pendingCommandResends[peer.id] = peerQueue
+    }
+
+    mutating func dequeueCommandResends(at tick: Tick) -> [CommandResend] {
+        guard !pendingCommandResends.isEmpty else { return [] }
+        var resends: [CommandResend] = []
+
+        for (peerID, queue) in pendingCommandResends {
+            guard let transport = commandTransport(for: peerID) else { continue }
+            var updatedQueue = queue
+
+            for (sequence, pending) in queue {
+                let exponent = min(pending.retryCount, maxResendBackoffExponent)
+                let interval = UInt64(resendBaseIntervalTicks) << exponent
+                let nextAllowed = pending.lastSentTick.rawValue &+ interval
+                guard tick.rawValue >= nextAllowed else { continue }
+
+                updatedQueue[sequence]?.lastSentTick = tick
+                updatedQueue[sequence]?.retryCount = min(pending.retryCount + 1, maxResendBackoffExponent)
+                resends.append(CommandResend(transport: transport.transport, peer: transport.remotePeer ?? NetworkPeer(label: "unknown"), packet: pending.packet))
+            }
+
+            pendingCommandResends[peerID] = updatedQueue
+        }
+
+        return resends
+    }
+
+    private func commandTransport(for peerID: NetworkPeerID) -> TrackedTransport? {
+        transports.values.first { tracked in
+            tracked.role == .commands && tracked.remotePeer?.id == peerID && tracked.state.isConnected
+        }
+    }
+
+    private func commandTransport(for peer: NetworkPeer) -> TrackedTransport? {
+        commandTransport(for: peer.id)
+    }
+
+    private static func sequenceIsAcknowledged(_ sequence: UInt32, by acknowledged: UInt32, mask: UInt32) -> Bool {
+        if sequence == acknowledged { return true }
+        if sequence < acknowledged {
+            let delta = acknowledged &- sequence
+            guard delta > 0, delta <= 32 else { return false }
+            return (mask & (UInt32(1) << (delta &- 1))) != 0
+        }
+        return false
     }
 
     mutating func enqueueInbound(_ packet: CommandPacket, from peer: NetworkPeer) {
@@ -1366,7 +1491,8 @@ private struct SimulationSubsystem {
             : configuration.snapshotBroadcast.maxBytesPerTick
 
         var connections = transports.values.map { tracked in
-            NumenEngine.SubsystemStatus.Networking.Connection(
+            let lastSequence = tracked.remotePeer.flatMap { inboundCommandAcks[$0.id]?.lastSequence }
+            return NumenEngine.SubsystemStatus.Networking.Connection(
                 role: tracked.role,
                 remotePeer: tracked.remotePeer,
                 playerID: tracked.remotePlayerID,
@@ -1374,6 +1500,7 @@ private struct SimulationSubsystem {
                 queuedCommands: tracked.queuedCommands,
                 lastAckedTick: tracked.lastAckedTick,
                 lastSnapshotTick: tracked.lastSnapshotTick,
+                lastCommandSequence: lastSequence,
                 bytesSentThisTick: tracked.bytesSentThisTick,
                 snapshotBudgetBytes: budget,
                 lastCompressionRatio: tracked.lastCompressionRatio
@@ -1390,6 +1517,7 @@ private struct SimulationSubsystem {
                     queuedCommands: pendingCommandBacklog,
                     lastAckedTick: .zero,
                     lastSnapshotTick: nil,
+                    lastCommandSequence: nil,
                     bytesSentThisTick: 0,
                     snapshotBudgetBytes: budget,
                     lastCompressionRatio: nil
@@ -1414,6 +1542,56 @@ private struct SimulationSubsystem {
             snapshot[role] = configuration.endpoint(for: role)
         }
         return snapshot
+    }
+
+    struct AcknowledgementTracker {
+        var lastSequence: UInt32?
+        var acknowledgementMask: UInt32 = 0
+
+        mutating func record(_ sequence: UInt32) -> Bool {
+            guard let last = lastSequence else {
+                lastSequence = sequence
+                acknowledgementMask = 0
+                return true
+            }
+
+            if sequence > last {
+                let delta = sequence &- last
+                if delta >= 32 {
+                    acknowledgementMask = 0
+                } else {
+                    let anchorBit = UInt32(1) << (delta &- 1)
+                    acknowledgementMask = (acknowledgementMask << delta) | anchorBit
+                }
+                lastSequence = sequence
+                return true
+            }
+
+            let delta = last &- sequence
+            guard delta > 0 else { return false }
+            guard delta <= 32 else { return false }
+            let bit: UInt32 = UInt32(1) << (delta &- 1)
+            let isNew = (acknowledgementMask & bit) == 0
+            acknowledgementMask |= bit
+            return isNew
+        }
+
+        func fields() -> (UInt32, UInt32)? {
+            guard let lastSequence else { return nil }
+            return (lastSequence, acknowledgementMask)
+        }
+    }
+
+    struct PendingCommand {
+        var packet: NetworkPacket
+        var lastSentTick: Tick
+        var retryCount: Int
+    }
+
+    struct CommandResend {
+        var transport: NetworkTransport
+        var peer: NetworkPeer
+        var packet: NetworkPacket
     }
 
     struct TrackedTransport {
