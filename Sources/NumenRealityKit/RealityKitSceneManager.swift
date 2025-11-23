@@ -47,15 +47,18 @@ final class RealityKitSceneManager: SceneManaging {
     private var allowsAutomaticRootCreation: Bool = false
     private var configuration: RealityKitHookConfiguration = RealityKitHookConfiguration()
     private let entityProvider: RealityKitEntityProviding
+    private let visualSystem: VisualEffectSystem
 
     init(
         sceneProvider: @escaping () -> Scene?,
         initialAnchor: AnchorEntity? = nil,
-        entityProvider: RealityKitEntityProviding = DefaultRealityKitEntityProvider()
+        entityProvider: RealityKitEntityProviding = DefaultRealityKitEntityProvider(),
+        visualSystem: VisualEffectSystem = VisualEffectSystem()
     ) {
         self.sceneProvider = sceneProvider
         self.rootAnchor = initialAnchor
         self.entityProvider = entityProvider
+        self.visualSystem = visualSystem
     }
 
     func updateConfiguration(_ configuration: RealityKitHookConfiguration) {
@@ -87,6 +90,12 @@ final class RealityKitSceneManager: SceneManaging {
         for entityState in lifecycleChanges.upserts {
             let entity = upsertEntity(for: entityState, under: anchor)
             entity.transform = transform(for: entityState).realityKitTransform()
+            visualSystem.applyVisuals(
+                for: entityState,
+                on: entity,
+                frame: frame,
+                configuration: configuration.visuals
+            )
         }
     }
 

@@ -195,6 +195,7 @@ public struct RealityKitHookConfiguration: Sendable, Codable, Equatable {
     public var callbackDispatch: CallbackDispatch
     public var hookIdentifier: String?
     public var despawnGraceTicks: UInt16
+    public var visuals: VisualOverlayConfiguration
 
     public init(
         isRendererEnabled: Bool = true,
@@ -202,7 +203,8 @@ public struct RealityKitHookConfiguration: Sendable, Codable, Equatable {
         interpolationDelayTicks: UInt16 = 2,
         callbackDispatch: CallbackDispatch = .automatic,
         hookIdentifier: String? = nil,
-        despawnGraceTicks: UInt16 = 2
+        despawnGraceTicks: UInt16 = 2,
+        visuals: VisualOverlayConfiguration = VisualOverlayConfiguration()
     ) {
         self.isRendererEnabled = isRendererEnabled
         self.automaticallyCreatesDefaultScene = automaticallyCreatesDefaultScene
@@ -210,6 +212,30 @@ public struct RealityKitHookConfiguration: Sendable, Codable, Equatable {
         self.callbackDispatch = callbackDispatch
         self.hookIdentifier = hookIdentifier
         self.despawnGraceTicks = despawnGraceTicks
+        self.visuals = visuals
+    }
+}
+
+/// Toggles that gate visual-only RealityKit affordances. The renderer reads these values to decide
+/// which overlays to attach; they intentionally live in NumenCore so runtime/diagnostics layers can
+/// flip them without importing RealityKit.
+@frozen
+public struct VisualOverlayConfiguration: Sendable, Codable, Equatable {
+    public var showsSelectionOutlines: Bool
+    public var showsHitFlashes: Bool
+    public var showsTrajectoryLines: Bool
+    public var showsDebugOverlay: Bool
+
+    public init(
+        showsSelectionOutlines: Bool = true,
+        showsHitFlashes: Bool = true,
+        showsTrajectoryLines: Bool = false,
+        showsDebugOverlay: Bool = true
+    ) {
+        self.showsSelectionOutlines = showsSelectionOutlines
+        self.showsHitFlashes = showsHitFlashes
+        self.showsTrajectoryLines = showsTrajectoryLines
+        self.showsDebugOverlay = showsDebugOverlay
     }
 }
 

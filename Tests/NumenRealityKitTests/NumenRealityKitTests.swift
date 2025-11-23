@@ -363,6 +363,139 @@ final class Counter {
 }
 
 @MainActor
+@Test func selectionOverlayAttachesWhenMetadataPresent() async throws {
+    let config = RealityKitHookConfiguration(
+        isRendererEnabled: true,
+        visuals: VisualOverlayConfiguration(
+            showsSelectionOutlines: true,
+            showsHitFlashes: false,
+            showsTrajectoryLines: false,
+            showsDebugOverlay: false
+        )
+    )
+
+    let renderer = NumenRKRenderer(configuration: config)
+    let arView = ARView(frame: .zero)
+    renderer.attach(to: arView)
+
+    let selection = SelectionVisual(isSelected: true, color: VisualColor(red: 0.2, green: 0.9, blue: 0.6))
+    let selectionComponent = try makeVisualComponent(selection, id: VisualComponentIdentifier.selection)
+
+    let snapshot = WorldSnapshot(
+        tick: Tick(rawValue: 12),
+        timestamp: .seconds(0.4),
+        entities: [WorldSnapshot.EntityState(entity: 42, components: [selectionComponent])]
+    )
+    let metrics = SnapshotDeltaGenerator.SnapshotMetrics(snapshot: snapshot)
+    let frame = RendererFrame(
+        snapshot: snapshot,
+        delta: nil,
+        reason: .manual("selection-test"),
+        metrics: metrics,
+        deltaMetrics: nil,
+        predictionWindow: nil,
+        provenance: .authoritative
+    )
+
+    renderer.receive(frame: frame)
+
+    let entity = arView.scene.findEntity(named: "entity-42")
+    let overlay = entity?.findEntity(named: "Numen.Visual.selection")
+
+    #expect(entity != nil)
+    #expect(overlay != nil)
+}
+
+@MainActor
+@Test func debugOverlayIncludesIdentifiersAndReason() async throws {
+    let config = RealityKitHookConfiguration(
+        isRendererEnabled: true,
+        visuals: VisualOverlayConfiguration(
+            showsSelectionOutlines: false,
+            showsHitFlashes: false,
+            showsTrajectoryLines: false,
+            showsDebugOverlay: true
+        )
+    )
+
+    let renderer = NumenRKRenderer(configuration: config)
+    let arView = ARView(frame: .zero)
+    renderer.attach(to: arView)
+
+    let debug = DebugOverlayVisual(command: "dash", note: "queued")
+    let debugComponent = try makeVisualComponent(debug, id: VisualComponentIdentifier.debug)
+
+    let snapshot = WorldSnapshot(
+        tick: Tick(rawValue: 21),
+        timestamp: .seconds(0.9),
+        entities: [WorldSnapshot.EntityState(entity: 7, components: [debugComponent])]
+    )
+    let metrics = SnapshotDeltaGenerator.SnapshotMetrics(snapshot: snapshot)
+    let frame = RendererFrame(
+        snapshot: snapshot,
+        delta: nil,
+        reason: .manual("input"),
+        metrics: metrics,
+        deltaMetrics: nil,
+        predictionWindow: nil,
+        provenance: .authoritative
+    )
+
+    renderer.receive(frame: frame)
+
+    let entity = arView.scene.findEntity(named: "entity-7")
+    let overlay = entity?.findEntity(named: "Numen.Visual.debug")
+    let text = overlay?.components[DebugTextComponent.self]?.text
+
+    #expect(text?.contains("E#7") == true)
+    #expect(text?.contains("T#21") == true)
+    #expect(text?.contains("dash") == true)
+}
+
+@MainActor
+@Test func overlaysRespectConfigurationToggles() async throws {
+    let config = RealityKitHookConfiguration(
+        isRendererEnabled: true,
+        visuals: VisualOverlayConfiguration(
+            showsSelectionOutlines: false,
+            showsHitFlashes: false,
+            showsTrajectoryLines: false,
+            showsDebugOverlay: false
+        )
+    )
+
+    let renderer = NumenRKRenderer(configuration: config)
+    let arView = ARView(frame: .zero)
+    renderer.attach(to: arView)
+
+    let selection = SelectionVisual(isSelected: true)
+    let component = try makeVisualComponent(selection, id: VisualComponentIdentifier.selection)
+
+    let snapshot = WorldSnapshot(
+        tick: Tick(rawValue: 2),
+        timestamp: .seconds(0.1),
+        entities: [WorldSnapshot.EntityState(entity: 3, components: [component])]
+    )
+    let metrics = SnapshotDeltaGenerator.SnapshotMetrics(snapshot: snapshot)
+    let frame = RendererFrame(
+        snapshot: snapshot,
+        delta: nil,
+        reason: .manual("disabled"),
+        metrics: metrics,
+        deltaMetrics: nil,
+        predictionWindow: nil,
+        provenance: .authoritative
+    )
+
+    renderer.receive(frame: frame)
+
+    let entity = arView.scene.findEntity(named: "entity-3")
+    let overlay = entity?.findEntity(named: "Numen.Visual.selection")
+
+    #expect(overlay == nil)
+}
+
+@MainActor
 @Test func sceneManagerRefreshesEntityProviderOnUpserts() async throws {
     let provider = UpdatingEntityProvider()
     let arView = ARView(frame: .zero)
@@ -442,5 +575,10 @@ final class UpdatingEntityProvider: RealityKitEntityProviding {
     func updateEntity(_ entity: Entity, for state: WorldSnapshot.EntityState) {
         updateCalls += 1
     }
+}
+
+private func makeVisualComponent<T: Encodable>(_ value: T, id: ComponentIdentifier) throws -> WorldSnapshot.ComponentState {
+    let data = try NumenCodec.JSON.encoder().encode(value)
+    return WorldSnapshot.ComponentState(identifier: id, payload: WorldSnapshot.ComponentPayload(bytes: Array(data)))
 }
 #endif
