@@ -102,6 +102,9 @@ public actor NumenEngine {
                 public var queuedCommands: Int
                 public var lastAckedTick: Tick
                 public var lastSnapshotTick: Tick?
+                public var bytesSentThisTick: Int
+                public var snapshotBudgetBytes: Int?
+                public var lastCompressionRatio: Double?
             }
 
             public struct Endpoint: Sendable, Equatable {
@@ -158,7 +161,10 @@ public actor NumenEngine {
     public init(config: Config = .defaultDesktop, hooks: Hooks = Hooks()) {
         self.config = config
         self.hooks = hooks
-        self.simulation = SimulationSubsystem(configuration: config.simulation)
+        self.simulation = SimulationSubsystem(
+            configuration: config.simulation,
+            snapshotCadenceOverrideTicks: config.networking.snapshotBroadcast.cadenceOverrideTicks
+        )
         self.networking = NetworkingSubsystem(configuration: config.networking)
         self.renderer = RendererSubsystem(configuration: config.renderer)
         self.logger = RuntimeLogger(configuration: config.debug)
@@ -621,108 +627,196 @@ public actor NumenEngine {
         let transports = networking.connectedTransports(for: .snapshots)
         guard !transports.isEmpty else { return }
 
+        let policy = config.networking.snapshotBroadcast
+        let simEntities: [EntityID: NumenSimulation.EntityState] = Dictionary(uniqueKeysWithValues: emission.snapshot.entities.map { entity in
+            (entity.entity, NumenSimulation.EntityState(snapshotEntity: entity))
+        })
+
+        let changedEntities: [EntityID] = {
+            if let delta = emission.delta {
+                return delta.entityChanges.map { $0.entity }
+            }
+            return emission.snapshot.entities.map { $0.entity }
+        }()
+
+        var anchorPositions: [ObjectIdentifier: SimVec3] = [:]
         for transport in transports {
+            guard let playerID = transport.remotePlayerID else { continue }
+            if let anchor = simEntities.values.first(where: { $0.controllingPlayer == playerID }) {
+                anchorPositions[transport.id] = anchor.transform.position
+            }
+        }
+
+        let proximity: (NetworkingSubsystem.TrackedTransport) -> Float = { transport in
+            guard policy.prioritizeByProximity, let anchor = anchorPositions[transport.id] else {
+                return Float.greatestFiniteMagnitude
+            }
+
+            var nearest = Float.greatestFiniteMagnitude
+            for entityID in changedEntities {
+                guard let state = simEntities[entityID] else { continue }
+                let distance = (state.transform.position - anchor).length
+                if distance < nearest {
+                    nearest = distance
+                }
+            }
+            return nearest
+        }
+
+        let proximityDistances: [ObjectIdentifier: Float] = Dictionary(uniqueKeysWithValues: transports.map { transport in
+            (transport.id, proximity(transport))
+        })
+
+        let prioritizedTransports: [NetworkingSubsystem.TrackedTransport]
+        if policy.prioritizeByProximity {
+            prioritizedTransports = transports.sorted { lhs, rhs in
+                let lhsDistance = proximityDistances[lhs.id, default: Float.greatestFiniteMagnitude]
+                let rhsDistance = proximityDistances[rhs.id, default: Float.greatestFiniteMagnitude]
+                if lhsDistance == rhsDistance {
+                    return lhs.id.hashValue < rhs.id.hashValue
+                }
+                return lhsDistance < rhsDistance
+            }
+        } else {
+            prioritizedTransports = transports
+        }
+
+        for transport in prioritizedTransports {
             guard let peer = transport.remotePeer, let playerID = transport.remotePlayerID else { continue }
 
-            let channel: PacketHeader.Channel
-            if let delta = emission.delta, let baselineTick {
-                switch networking.decision(for: playerID, baselineTick: baselineTick) {
-                case .delta(let baseline):
-                    channel = .deltas
-                    let sequence = networking.nextSequence(for: transport.id, channel: .deltas)
-                    let packet = DeltaPacket(
-                        delta: delta,
-                        baselineTick: baseline.tick,
-                        sequenceNumber: sequence,
-                        predictionWindow: config.prediction.isPredictionEnabled ? predictionWindow(for: emission.snapshot.tick) : nil
-                    )
+            let pending = networking.pendingSnapshot(for: transport.id)
+            let active: NetworkingSubsystem.PendingSnapshot = pending
+                ?? NetworkingSubsystem.PendingSnapshot(emission: emission, baselineTick: baselineTick)
+            let isPending = pending != nil
 
-                    networking.updateTransport(transport.id) { tracked in
-                        tracked.queuedCommands &+= 1
-                    }
-
-                    do {
-                        try await transport.transport.send(NetworkPacket(.deltas(packet)))
-                        networking.recordSnapshotSend(for: transport.id, tick: delta.tick, divergence: nil)
-                        networking.acknowledgeDelta(delta, for: playerID)
-                        emitReconciliationEvent(.acknowledged(peer: peer, tick: delta.tick))
-                    } catch {
-                        networking.markDivergence(.tickMismatch(expected: baseline.tick, actual: delta.tick), for: playerID)
-                        logger.log(
-                            .network,
-                            level: .warning,
-                            "failed to send delta packet",
-                            tick: delta.tick,
-                            metadata: [
-                                "peer": .string(peer.label),
-                                "reason": .string("\(error)"),
-                                "baseline": .string("\(baseline.tick.rawValue)")
-                            ]
-                        )
-                    }
-                case .needsBootstrap(let reason):
-                    channel = .snapshots
-                    let sequence = networking.nextSequence(for: transport.id, channel: .snapshots)
-                    let packet = SnapshotPacket(
-                        snapshot: emission.snapshot,
-                        sequenceNumber: sequence,
-                        authoritativePeer: networking.localAuthorityPlayerID ?? .zero,
-                        acknowledgedCommandTick: emission.snapshot.tick
-                    )
-                    networking.updateTransport(transport.id) { tracked in
-                        tracked.queuedCommands &+= 1
-                    }
-                    do {
-                        try await transport.transport.send(NetworkPacket(.snapshots(packet)))
-                        networking.recordSnapshotSend(for: transport.id, tick: emission.snapshot.tick, divergence: reason)
-                        networking.acknowledgeSnapshot(emission.snapshot, for: playerID)
-                        emitReconciliationEvent(.baselineReset(peer: peer, reason: reason))
-                    } catch {
-                        logger.log(
-                            .network,
-                            level: .warning,
-                            "failed to send bootstrap snapshot",
-                            tick: emission.snapshot.tick,
-                            metadata: [
-                                "peer": .string(peer.label),
-                                "reason": .string("\(error)"),
-                                "divergence": .string("\(reason)")
-                            ]
-                        )
-                    }
-                }
-            } else {
-                channel = .snapshots
-                let sequence = networking.nextSequence(for: transport.id, channel: .snapshots)
-                let packet = SnapshotPacket(
-                    snapshot: emission.snapshot,
-                    sequenceNumber: sequence,
-                    authoritativePeer: networking.localAuthorityPlayerID ?? .zero,
-                    acknowledgedCommandTick: emission.snapshot.tick
-                )
-                networking.updateTransport(transport.id) { tracked in
-                    tracked.queuedCommands &+= 1
-                }
-                do {
-                    try await transport.transport.send(NetworkPacket(.snapshots(packet)))
-                    networking.recordSnapshotSend(for: transport.id, tick: emission.snapshot.tick, divergence: nil)
-                    networking.acknowledgeSnapshot(emission.snapshot, for: playerID)
-                    emitReconciliationEvent(.baselineReset(peer: peer, reason: .missingBaseline))
-                } catch {
-                    logger.log(
-                        .network,
-                        level: .warning,
-                        "failed to send snapshot",
-                        tick: emission.snapshot.tick,
-                        metadata: [
-                            "peer": .string(peer.label),
-                            "reason": .string("\(error)")
-                        ]
-                    )
+            let distance = proximityDistances[transport.id, default: Float.greatestFiniteMagnitude]
+            if !isPending,
+               policy.lodFalloffDistance > 0,
+               policy.farDistanceTickStride > 1,
+               distance.isFinite,
+               distance > policy.lodFalloffDistance {
+                let stride = UInt64(policy.farDistanceTickStride)
+                if stride > 1 && active.emission.snapshot.tick.rawValue % stride != 0 {
+                    networking.stageSnapshot(active.emission, baselineTick: active.baselineTick, for: transport.id)
+                    continue
                 }
             }
 
-            _ = channel // suppress unused in future extensions
+            var usedDelta = false
+            var fallbackDivergence: DeltaBaselineTracker.DivergenceReason? = nil
+
+            if let delta = active.emission.delta, let baselineTick = active.baselineTick {
+                switch networking.decision(for: playerID, baselineTick: baselineTick) {
+                case .delta(let baseline):
+                    let deltaMetrics = active.emission.deltaMetrics
+                    let savings = 1.0 - (deltaMetrics?.compressionRatio ?? 1.0)
+                    if savings >= policy.minimumCompressionSavingsRatio {
+                        let sequence = networking.nextSequence(for: transport.id, channel: .deltas)
+                        let packet = DeltaPacket(
+                            delta: delta,
+                            baselineTick: baseline.tick,
+                            sequenceNumber: sequence,
+                            predictionWindow: config.prediction.isPredictionEnabled ? predictionWindow(for: active.emission.snapshot.tick) : nil
+                        )
+
+                        do {
+                            let networkPacket = try NetworkPacket(.deltas(packet))
+                            guard networking.consumeSnapshotBudget(for: transport.id, packetBytes: networkPacket.byteCount) else {
+                                networking.stageSnapshot(active.emission, baselineTick: baselineTick, for: transport.id)
+                                continue
+                            }
+
+                            networking.updateTransport(transport.id) { tracked in
+                                tracked.queuedCommands &+= 1
+                            }
+
+                            try await transport.transport.send(networkPacket)
+                            networking.recordSnapshotSend(
+                                for: transport.id,
+                                tick: delta.tick,
+                                divergence: nil,
+                                byteCount: networkPacket.byteCount,
+                                compressionRatio: deltaMetrics?.compressionRatio
+                            )
+
+                            let compressionMetrics = DeltaCompressionMetrics(
+                                beforeBytes: deltaMetrics?.estimatedUncompressedBytes ?? deltaMetrics?.payloadBytes ?? networkPacket.byteCount,
+                                afterBytes: networkPacket.byteCount
+                            )
+                            networking.recordCompression(compressionMetrics, for: playerID)
+                            networking.acknowledgeDelta(delta, for: playerID)
+                            emitReconciliationEvent(.acknowledged(peer: peer, tick: delta.tick))
+                            usedDelta = true
+                        } catch {
+                            networking.markDivergence(.tickMismatch(expected: baseline.tick, actual: delta.tick), for: playerID)
+                            logger.log(
+                                .network,
+                                level: .warning,
+                                "failed to send delta packet",
+                                tick: delta.tick,
+                                metadata: [
+                                    "peer": .string(peer.label),
+                                    "reason": .string("\(error)"),
+                                    "baseline": .string("\(baseline.tick.rawValue)")
+                                ]
+                            )
+                        }
+                    } else {
+                        fallbackDivergence = nil
+                    }
+                case .needsBootstrap(let reason):
+                    fallbackDivergence = reason
+                }
+            }
+
+            if usedDelta {
+                continue
+            }
+
+            let sequence = networking.nextSequence(for: transport.id, channel: .snapshots)
+            let packet = SnapshotPacket(
+                snapshot: active.emission.snapshot,
+                sequenceNumber: sequence,
+                authoritativePeer: networking.localAuthorityPlayerID ?? .zero,
+                acknowledgedCommandTick: active.emission.snapshot.tick
+            )
+
+            do {
+                let networkPacket = try NetworkPacket(.snapshots(packet))
+                guard networking.consumeSnapshotBudget(for: transport.id, packetBytes: networkPacket.byteCount) else {
+                    networking.stageSnapshot(active.emission, baselineTick: active.baselineTick, for: transport.id)
+                    continue
+                }
+
+                networking.updateTransport(transport.id) { tracked in
+                    tracked.queuedCommands &+= 1
+                }
+
+                try await transport.transport.send(networkPacket)
+                networking.recordSnapshotSend(
+                    for: transport.id,
+                    tick: active.emission.snapshot.tick,
+                    divergence: fallbackDivergence,
+                    byteCount: networkPacket.byteCount,
+                    compressionRatio: nil
+                )
+                networking.acknowledgeSnapshot(active.emission.snapshot, for: playerID)
+
+                if let reason = fallbackDivergence ?? (active.baselineTick == nil ? .missingBaseline : nil) {
+                    emitReconciliationEvent(.baselineReset(peer: peer, reason: reason))
+                }
+            } catch {
+                logger.log(
+                    .network,
+                    level: .warning,
+                    "failed to send snapshot",
+                    tick: active.emission.snapshot.tick,
+                    metadata: [
+                        "peer": .string(peer.label),
+                        "reason": .string("\(error)")
+                    ]
+                )
+            }
         }
     }
 
@@ -895,17 +989,22 @@ public actor NumenEngine {
 
 private struct SimulationSubsystem {
     var configuration: SimulationConfiguration
+    var snapshotCadenceOverrideTicks: UInt32?
     var world: WorldState
     var inputBuffer: SimulationInputBuffer
     var stepper: FixedTimeStepStepper
     var snapshotGenerator: SnapshotDeltaGenerator
 
-    init(configuration: SimulationConfiguration) {
+    init(configuration: SimulationConfiguration, snapshotCadenceOverrideTicks: UInt32?) {
         self.configuration = configuration
+        self.snapshotCadenceOverrideTicks = snapshotCadenceOverrideTicks
         self.world = WorldState(parameters: WorldState.Parameters(simulation: configuration))
         self.inputBuffer = SimulationInputBuffer()
         self.stepper = FixedTimeStepStepper(configuration: configuration)
-        self.snapshotGenerator = Self.makeSnapshotGenerator(for: configuration)
+        self.snapshotGenerator = Self.makeSnapshotGenerator(
+            for: configuration,
+            cadenceOverrideTicks: snapshotCadenceOverrideTicks
+        )
     }
 
     mutating func prepareForRun() {
@@ -916,7 +1015,10 @@ private struct SimulationSubsystem {
         world = WorldState(parameters: WorldState.Parameters(simulation: configuration))
         inputBuffer = SimulationInputBuffer()
         stepper = FixedTimeStepStepper(configuration: configuration)
-        snapshotGenerator = Self.makeSnapshotGenerator(for: configuration)
+        snapshotGenerator = Self.makeSnapshotGenerator(
+            for: configuration,
+            cadenceOverrideTicks: snapshotCadenceOverrideTicks
+        )
     }
 
     func statusSnapshot() -> NumenEngine.SubsystemStatus.Simulation {
@@ -928,29 +1030,43 @@ private struct SimulationSubsystem {
         )
     }
 
-    private static func makeSnapshotGenerator(for configuration: SimulationConfiguration) -> SnapshotDeltaGenerator {
-        let intervalTicks = SnapshotDeltaGenerator.Tick.RawValue(
-            max(1, UInt64(max(configuration.interpolationDelayTicks, 1)))
-        )
+    private static func makeSnapshotGenerator(
+        for configuration: SimulationConfiguration,
+        cadenceOverrideTicks: UInt32?
+    ) -> SnapshotDeltaGenerator {
+        let interval: SnapshotDeltaGenerator.Configuration.Interval
+        if let cadenceOverrideTicks {
+            if cadenceOverrideTicks == 0 {
+                interval = .disabled
+            } else {
+                interval = .everyTicks(SnapshotDeltaGenerator.Tick.RawValue(cadenceOverrideTicks))
+            }
+        } else {
+            let intervalTicks = SnapshotDeltaGenerator.Tick.RawValue(
+                max(1, UInt64(max(configuration.interpolationDelayTicks, 1)))
+            )
+            interval = .everyTicks(intervalTicks)
+        }
         return SnapshotDeltaGenerator(
-            configuration: .init(interval: .everyTicks(intervalTicks), emitsInitialSnapshot: true),
+            configuration: .init(interval: interval, emitsInitialSnapshot: true),
             hooks: .init()
         )
     }
 }
 
-private struct NetworkingSubsystem {
-    var configuration: NetworkConfiguration
-    private var handles: [NetworkConfiguration.EndpointRole: NetworkEndpoint?]
-    private var transports: [ObjectIdentifier: TrackedTransport]
-    private var peerDirectory: [PlayerID: NetworkPeer]
-    private var baselineTracker: DeltaBaselineTracker
-    private var inboundCommands: [PlayerCommand]
-    private var inboundSnapshots: [InboundSnapshot]
-    private var authoritativeSnapshots: [NetworkPeerID: WorldSnapshot]
-    private var latestLatencySample: NetworkLatencyEvent?
-    private var pendingCommandBacklog: Int
-    var localAuthorityPlayerID: PlayerID?
+    private struct NetworkingSubsystem {
+        var configuration: NetworkConfiguration
+        private var handles: [NetworkConfiguration.EndpointRole: NetworkEndpoint?]
+        private var transports: [ObjectIdentifier: TrackedTransport]
+        private var peerDirectory: [PlayerID: NetworkPeer]
+        private var baselineTracker: DeltaBaselineTracker
+        private var inboundCommands: [PlayerCommand]
+        private var inboundSnapshots: [InboundSnapshot]
+        private var authoritativeSnapshots: [NetworkPeerID: WorldSnapshot]
+        private var latestLatencySample: NetworkLatencyEvent?
+        private var pendingCommandBacklog: Int
+        private var pendingSnapshots: [ObjectIdentifier: PendingSnapshot]
+        var localAuthorityPlayerID: PlayerID?
 
     init(configuration: NetworkConfiguration) {
         self.configuration = configuration
@@ -963,6 +1079,7 @@ private struct NetworkingSubsystem {
         self.authoritativeSnapshots = [:]
         self.latestLatencySample = nil
         self.pendingCommandBacklog = 0
+        self.pendingSnapshots = [:]
         self.localAuthorityPlayerID = nil
     }
 
@@ -1031,11 +1148,17 @@ private struct NetworkingSubsystem {
     mutating func recordSnapshotSend(
         for transportID: ObjectIdentifier,
         tick: Tick,
-        divergence: DeltaBaselineTracker.DivergenceReason?
+        divergence: DeltaBaselineTracker.DivergenceReason?,
+        byteCount: Int,
+        compressionRatio: Double?
     ) {
         updateTransport(transportID) { transport in
             transport.queuedCommands = max(0, transport.queuedCommands - 1)
             transport.lastSnapshotTick = tick
+            transport.lastSnapshotBytes = byteCount
+            if let ratio = compressionRatio {
+                transport.lastCompressionRatio = ratio
+            }
             if let divergence { transport.lastDivergence = divergence }
         }
     }
@@ -1049,7 +1172,10 @@ private struct NetworkingSubsystem {
     }
 
     mutating func recordPump(for tick: Tick) {
-        metrics.recordPump(tick: tick)
+        let isNewTick = metrics.recordPump(tick: tick)
+        if isNewTick {
+            resetTickBudgets()
+        }
     }
 
     mutating func markDivergence(_ reason: DeltaBaselineTracker.DivergenceReason, for playerID: PlayerID) {
@@ -1057,6 +1183,26 @@ private struct NetworkingSubsystem {
         updateTransport(for: playerID) { transport in
             transport.lastDivergence = reason
         }
+    }
+
+    mutating func recordCompression(_ metrics: DeltaCompressionMetrics, for playerID: PlayerID) {
+        baselineTracker.recordCompressionMetrics(metrics, for: playerID)
+        updateTransport(for: playerID) { transport in
+            transport.lastCompressionRatio = metrics.reductionRatio
+            transport.lastSnapshotBytes = metrics.afterBytes
+        }
+    }
+
+    mutating func stageSnapshot(
+        _ emission: SnapshotDeltaGenerator.SnapshotEmission,
+        baselineTick: Tick?,
+        for transportID: ObjectIdentifier
+    ) {
+        pendingSnapshots[transportID] = PendingSnapshot(emission: emission, baselineTick: baselineTick)
+    }
+
+    mutating func pendingSnapshot(for transportID: ObjectIdentifier) -> PendingSnapshot? {
+        pendingSnapshots.removeValue(forKey: transportID)
     }
 
     mutating func decision(for playerID: PlayerID, baselineTick: Tick) -> DeltaBaselineTracker.Decision {
@@ -1121,6 +1267,33 @@ private struct NetworkingSubsystem {
         latestLatencySample = event
     }
 
+    var snapshotPolicy: NetworkConfiguration.SnapshotBroadcastConfiguration {
+        configuration.snapshotBroadcast
+    }
+
+    mutating func consumeSnapshotBudget(for transportID: ObjectIdentifier, packetBytes: Int) -> Bool {
+        var allowed = true
+        let budget = configuration.snapshotBroadcast.maxBytesPerTick
+        updateTransport(transportID) { transport in
+            if budget == Int.max {
+                transport.bytesSentThisTick &+= packetBytes
+                return
+            }
+
+            if transport.bytesSentThisTick == 0 {
+                transport.bytesSentThisTick &+= packetBytes
+                return
+            }
+
+            if transport.bytesSentThisTick + packetBytes <= budget {
+                transport.bytesSentThisTick &+= packetBytes
+            } else {
+                allowed = false
+            }
+        }
+        return allowed
+    }
+
     func peer(for playerID: PlayerID) -> NetworkPeer? {
         peerDirectory[playerID]
     }
@@ -1142,6 +1315,14 @@ private struct NetworkingSubsystem {
 
     func transport(for id: ObjectIdentifier) -> TrackedTransport? {
         transports[id]
+    }
+
+    private mutating func resetTickBudgets() {
+        for id in transports.keys {
+            updateTransport(id) { transport in
+                transport.bytesSentThisTick = 0
+            }
+        }
     }
 
     mutating func updateTransport(_ id: ObjectIdentifier, _ mutate: (inout TrackedTransport) -> Void) {
@@ -1180,6 +1361,10 @@ private struct NetworkingSubsystem {
             NumenEngine.SubsystemStatus.Networking.Endpoint(role: role, endpoint: handles[role] ?? nil)
         }
 
+        let budget = configuration.snapshotBroadcast.maxBytesPerTick == Int.max
+            ? nil
+            : configuration.snapshotBroadcast.maxBytesPerTick
+
         var connections = transports.values.map { tracked in
             NumenEngine.SubsystemStatus.Networking.Connection(
                 role: tracked.role,
@@ -1188,7 +1373,10 @@ private struct NetworkingSubsystem {
                 state: tracked.state,
                 queuedCommands: tracked.queuedCommands,
                 lastAckedTick: tracked.lastAckedTick,
-                lastSnapshotTick: tracked.lastSnapshotTick
+                lastSnapshotTick: tracked.lastSnapshotTick,
+                bytesSentThisTick: tracked.bytesSentThisTick,
+                snapshotBudgetBytes: budget,
+                lastCompressionRatio: tracked.lastCompressionRatio
             )
         }
 
@@ -1201,7 +1389,10 @@ private struct NetworkingSubsystem {
                     state: .idle,
                     queuedCommands: pendingCommandBacklog,
                     lastAckedTick: .zero,
-                    lastSnapshotTick: nil
+                    lastSnapshotTick: nil,
+                    bytesSentThisTick: 0,
+                    snapshotBudgetBytes: budget,
+                    lastCompressionRatio: nil
                 )
             )
         }
@@ -1239,6 +1430,9 @@ private struct NetworkingSubsystem {
         var lastAckedTick: Tick = .zero
         var lastSnapshotTick: Tick?
         var lastDivergence: DeltaBaselineTracker.DivergenceReason?
+        var bytesSentThisTick: Int = 0
+        var lastSnapshotBytes: Int?
+        var lastCompressionRatio: Double?
     }
 
     struct InboundSnapshot {
@@ -1246,13 +1440,20 @@ private struct NetworkingSubsystem {
         var peer: NetworkPeer
     }
 
+    struct PendingSnapshot {
+        var emission: SnapshotDeltaGenerator.SnapshotEmission
+        var baselineTick: Tick?
+    }
+
     struct Metrics {
         private(set) var totalPumps: UInt64 = 0
         private(set) var lastPumpTick: Tick?
 
-        mutating func recordPump(tick: Tick) {
+        mutating func recordPump(tick: Tick) -> Bool {
             totalPumps &+= 1
+            let isNewTick = lastPumpTick != tick
             lastPumpTick = tick
+            return isNewTick
         }
     }
 

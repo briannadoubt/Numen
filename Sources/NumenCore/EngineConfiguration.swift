@@ -131,6 +131,56 @@ public struct NetworkConfiguration: Sendable, Codable, Equatable {
         case discovery
     }
 
+    /// Controls how snapshot + delta packets are scheduled and capped per client.
+    @frozen
+    public struct SnapshotBroadcastConfiguration: Sendable, Codable, Equatable {
+        /// Maximum bytes the runtime will attempt to send to a single client per tick.
+        /// `Int.max` disables the cap. The first packet each tick is always allowed
+        /// to avoid stalling when payloads exceed the configured ceiling.
+        public var maxBytesPerTick: Int
+
+        /// Optional override for the snapshot emission cadence expressed in ticks.
+        /// When `nil`, the simulation configuration chooses the interval.
+        /// A value of `0` disables snapshot emissions.
+        public var cadenceOverrideTicks: UInt32?
+
+        /// Distance (in world units) after which a client is considered “far” and
+        /// snapshot sends may be decimated using `farDistanceTickStride`.
+        public var lodFalloffDistance: Float
+
+        /// How many ticks to skip for far clients based on `lodFalloffDistance`.
+        /// A value of `1` disables the decimation behavior.
+        public var farDistanceTickStride: UInt16
+
+        /// Whether to prioritize snapshot sends for clients whose controlled entity
+        /// is closest to the entities touched by the current delta.
+        public var prioritizeByProximity: Bool
+
+        /// Minimum reduction ratio (0-1) required to keep a delta; otherwise the
+        /// runtime falls back to a full snapshot for that client.
+        public var minimumCompressionSavingsRatio: Double
+
+        public init(
+            maxBytesPerTick: Int = .max,
+            cadenceOverrideTicks: UInt32? = nil,
+            lodFalloffDistance: Float = 0,
+            farDistanceTickStride: UInt16 = 1,
+            prioritizeByProximity: Bool = true,
+            minimumCompressionSavingsRatio: Double = 0
+        ) {
+            self.maxBytesPerTick = max(0, maxBytesPerTick)
+            if let cadenceOverrideTicks {
+                self.cadenceOverrideTicks = cadenceOverrideTicks == 0 ? 0 : cadenceOverrideTicks
+            } else {
+                self.cadenceOverrideTicks = nil
+            }
+            self.lodFalloffDistance = max(0, lodFalloffDistance)
+            self.farDistanceTickStride = max(1, farDistanceTickStride)
+            self.prioritizeByProximity = prioritizeByProximity
+            self.minimumCompressionSavingsRatio = min(max(minimumCompressionSavingsRatio, 0), 1)
+        }
+    }
+
     public var authorityMode: EngineAuthorityMode
     public var commandEndpoint: NetworkEndpoint?
     public var snapshotEndpoint: NetworkEndpoint?
@@ -139,6 +189,7 @@ public struct NetworkConfiguration: Sendable, Codable, Equatable {
     public var autoConnect: Bool
     public var supportsPeerToPeerFallback: Bool
     public var dedicatedServer: DedicatedServerOptions?
+    public var snapshotBroadcast: SnapshotBroadcastConfiguration
 
     public init(
         authorityMode: EngineAuthorityMode = .singlePlayer,
@@ -148,7 +199,8 @@ public struct NetworkConfiguration: Sendable, Codable, Equatable {
         discoveryEndpoint: NetworkEndpoint? = nil,
         autoConnect: Bool = true,
         supportsPeerToPeerFallback: Bool = true,
-        dedicatedServer: DedicatedServerOptions? = nil
+        dedicatedServer: DedicatedServerOptions? = nil,
+        snapshotBroadcast: SnapshotBroadcastConfiguration = SnapshotBroadcastConfiguration()
     ) {
         self.authorityMode = authorityMode
         self.commandEndpoint = commandEndpoint
@@ -158,6 +210,7 @@ public struct NetworkConfiguration: Sendable, Codable, Equatable {
         self.autoConnect = autoConnect
         self.supportsPeerToPeerFallback = supportsPeerToPeerFallback
         self.dedicatedServer = dedicatedServer
+        self.snapshotBroadcast = snapshotBroadcast
     }
 
     public func endpoint(for role: EndpointRole) -> NetworkEndpoint? {
@@ -167,6 +220,44 @@ public struct NetworkConfiguration: Sendable, Codable, Equatable {
         case .timeSync: return timeSyncEndpoint
         case .discovery: return discoveryEndpoint
         }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case authorityMode
+        case commandEndpoint
+        case snapshotEndpoint
+        case timeSyncEndpoint
+        case discoveryEndpoint
+        case autoConnect
+        case supportsPeerToPeerFallback
+        case dedicatedServer
+        case snapshotBroadcast
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        authorityMode = try container.decode(EngineAuthorityMode.self, forKey: .authorityMode)
+        commandEndpoint = try container.decodeIfPresent(NetworkEndpoint.self, forKey: .commandEndpoint)
+        snapshotEndpoint = try container.decodeIfPresent(NetworkEndpoint.self, forKey: .snapshotEndpoint)
+        timeSyncEndpoint = try container.decodeIfPresent(NetworkEndpoint.self, forKey: .timeSyncEndpoint)
+        discoveryEndpoint = try container.decodeIfPresent(NetworkEndpoint.self, forKey: .discoveryEndpoint)
+        autoConnect = try container.decode(Bool.self, forKey: .autoConnect)
+        supportsPeerToPeerFallback = try container.decode(Bool.self, forKey: .supportsPeerToPeerFallback)
+        dedicatedServer = try container.decodeIfPresent(DedicatedServerOptions.self, forKey: .dedicatedServer)
+        snapshotBroadcast = try container.decodeIfPresent(SnapshotBroadcastConfiguration.self, forKey: .snapshotBroadcast) ?? SnapshotBroadcastConfiguration()
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(authorityMode, forKey: .authorityMode)
+        try container.encodeIfPresent(commandEndpoint, forKey: .commandEndpoint)
+        try container.encodeIfPresent(snapshotEndpoint, forKey: .snapshotEndpoint)
+        try container.encodeIfPresent(timeSyncEndpoint, forKey: .timeSyncEndpoint)
+        try container.encodeIfPresent(discoveryEndpoint, forKey: .discoveryEndpoint)
+        try container.encode(autoConnect, forKey: .autoConnect)
+        try container.encode(supportsPeerToPeerFallback, forKey: .supportsPeerToPeerFallback)
+        try container.encodeIfPresent(dedicatedServer, forKey: .dedicatedServer)
+        try container.encode(snapshotBroadcast, forKey: .snapshotBroadcast)
     }
 
     public mutating func setEndpoint(_ endpoint: NetworkEndpoint?, for role: EndpointRole) {

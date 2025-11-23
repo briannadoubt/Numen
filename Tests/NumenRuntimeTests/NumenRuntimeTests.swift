@@ -354,6 +354,109 @@ import Testing
     #expect(acknowledgements.count >= 1)
 }
 
+@Test func snapshotBudgetTracksBytesAndCompression() async throws {
+    var config = NumenEngine.Config.defaultDesktop
+    config.simulation.interpolationDelayTicks = 1
+    config.networking.snapshotBroadcast.maxBytesPerTick = 512
+
+    let (hostTransport, clientTransport) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: NetworkPeer(label: "runtime-host-budget")),
+        clientConfiguration: .init(role: .client, localPeer: NetworkPeer(label: "runtime-client-budget"))
+    )
+
+    let clientRecorder = TransportEventRecorder()
+    await clientTransport.setEventHandler { event in await clientRecorder.append(event) }
+
+    let engine = NumenEngine(config: config)
+    await engine.attachTransport(hostTransport, role: .snapshots, connectIfNeeded: true)
+    await clientTransport.connect()
+
+    _ = await engine.runTestFrames(3, delta: engine.config.simulation.fixedTimeStep)
+    try await Task.sleep(for: .milliseconds(50))
+
+    let status = await engine.subsystemStatus()
+    guard let connection = status.networking.connections.first else {
+        Issue.record("Expected a networking connection for snapshot budget test")
+        return
+    }
+
+    #expect(connection.snapshotBudgetBytes == 512)
+    #expect(connection.bytesSentThisTick <= 512)
+    #expect(connection.lastCompressionRatio != nil)
+}
+
+@Test func snapshotSchedulerFairAcrossLatencies() async throws {
+    var config = NumenEngine.Config.defaultDesktop
+    config.simulation.interpolationDelayTicks = 1
+    config.networking.snapshotBroadcast.maxBytesPerTick = 512
+
+    let fastPair = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: NetworkPeer(label: "runtime-host-fast")),
+        clientConfiguration: .init(role: .client, localPeer: NetworkPeer(label: "runtime-client-fast")),
+        hostBehavior: .init(baseLatency: .milliseconds(5))
+    )
+
+    let slowPair = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: NetworkPeer(label: "runtime-host-slow")),
+        clientConfiguration: .init(role: .client, localPeer: NetworkPeer(label: "runtime-client-slow")),
+        hostBehavior: .init(baseLatency: .milliseconds(40))
+    )
+
+    let fastRecorder = TransportEventRecorder()
+    let slowRecorder = TransportEventRecorder()
+
+    await fastPair.client.setEventHandler { event in await fastRecorder.append(event) }
+    await slowPair.client.setEventHandler { event in await slowRecorder.append(event) }
+
+    let engine = NumenEngine(config: config)
+    await engine.attachTransport(fastPair.host, role: .snapshots, connectIfNeeded: true)
+    await engine.attachTransport(slowPair.host, role: .snapshots, connectIfNeeded: true)
+    await fastPair.client.connect()
+    await slowPair.client.connect()
+
+    _ = await engine.runTestFrames(5, delta: engine.config.simulation.fixedTimeStep)
+    try await Task.sleep(for: .milliseconds(150))
+
+    let fastCount = await fastRecorder.packetCount(channels: [.snapshots, .deltas])
+    let slowCount = await slowRecorder.packetCount(channels: [.snapshots, .deltas])
+
+    #expect(fastCount >= 2)
+    #expect(slowCount >= 2)
+    #expect(abs(fastCount - slowCount) <= 1)
+}
+
+@Test func deferredSnapshotsAreResentBeforeNewEmissions() async throws {
+    var config = NumenEngine.Config.defaultDesktop
+    config.simulation.interpolationDelayTicks = 1
+    config.networking.snapshotBroadcast.lodFalloffDistance = 1 // enable LOD gating
+    config.networking.snapshotBroadcast.farDistanceTickStride = 2 // skip odd ticks
+
+    let (hostTransport, clientTransport) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: NetworkPeer(label: "runtime-host-defer")),
+        clientConfiguration: .init(role: .client, localPeer: NetworkPeer(label: "runtime-client-defer"))
+    )
+
+    let clientRecorder = TransportEventRecorder()
+    await clientTransport.setEventHandler { event in await clientRecorder.append(event) }
+
+    let engine = NumenEngine(config: config)
+    await engine.attachTransport(hostTransport, role: .snapshots, connectIfNeeded: true)
+    await clientTransport.connect()
+
+    // Tick 1: snapshot should be staged (stride=2, tick 1 -> deferred)
+    _ = await engine.runTestFrames(1, delta: engine.config.simulation.fixedTimeStep)
+    try await Task.sleep(for: .milliseconds(10))
+    let firstCount = await clientRecorder.packetCount(channels: [.snapshots, .deltas])
+    #expect(firstCount == 0)
+
+    // Tick 2: pending snapshot must be sent before newer emissions
+    _ = await engine.runTestFrames(1, delta: engine.config.simulation.fixedTimeStep)
+    try await Task.sleep(for: .milliseconds(50))
+
+    let delivered = await clientRecorder.packetCount(channels: [.snapshots, .deltas])
+    #expect(delivered >= 1)
+}
+
 @Test func commandBacklogSurfacesWithoutTransports() async throws {
     let engine = NumenEngine(config: .defaultDesktop)
     let playerUUID = UUID(uuidString: "00000000-0000-0000-0000-00000000BEEF")!
@@ -526,6 +629,22 @@ actor TransportEventRecorder {
             try? await Task.sleep(nanoseconds: 1_000_000)
         }
         return packet(for: channel)
+    }
+
+    func packetCount(channel: PacketHeader.Channel) async -> Int {
+        events.reduce(into: 0) { count, event in
+            if case let .packetReceived(context) = event, context.packet.channel == channel {
+                count &+= 1
+            }
+        }
+    }
+
+    func packetCount(channels: [PacketHeader.Channel]) async -> Int {
+        events.reduce(into: 0) { count, event in
+            if case let .packetReceived(context) = event, channels.contains(context.packet.channel) {
+                count &+= 1
+            }
+        }
     }
 
     private func packet(for channel: PacketHeader.Channel) -> NetworkPacketContext? {
