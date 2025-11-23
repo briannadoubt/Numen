@@ -158,6 +158,7 @@ public actor NumenEngine {
     private var playerRegistry: PlayerRegistry = PlayerRegistry()
     private var logger: RuntimeLogger
     private var interpolationBuffer = TransformInterpolationBuffer()
+    private var predictionReconciler: PredictionReconciler
 
     public init(config: Config = .defaultDesktop, hooks: Hooks = Hooks()) {
         self.config = config
@@ -169,6 +170,7 @@ public actor NumenEngine {
         self.networking = NetworkingSubsystem(configuration: config.networking)
         self.renderer = RendererSubsystem(configuration: config.renderer)
         self.logger = RuntimeLogger(configuration: config.debug)
+        self.predictionReconciler = PredictionReconciler(configuration: config.prediction)
     }
 
     /// Starts (or restarts) the runtime, rebuilding subsystem handles so subsequent cards can wire
@@ -180,6 +182,7 @@ public actor NumenEngine {
         }
         simulation.prepareForRun()
         interpolationBuffer.reset()
+        predictionReconciler.reset()
         networking.refreshHandles()
         Task { await connectTransportsIfNeeded() }
         loopState = RuntimeLoopState()
@@ -249,6 +252,16 @@ public actor NumenEngine {
         for payload in payloads {
             simulation.inputBuffer.enqueue(payload)
         }
+    }
+
+    /// Test-only helper for mutating the simulation world directly.
+    public func updateWorldForTesting(_ mutate: (inout WorldState) -> Void) {
+        mutate(&simulation.world)
+    }
+
+    /// Test-only helper that queues an authoritative snapshot as if it were received from the network.
+    public func injectAuthoritativeSnapshotForTesting(_ snapshot: WorldSnapshot, peerLabel: String = "test-peer") {
+        networking.injectInboundSnapshot(snapshot, from: NetworkPeer(label: peerLabel))
     }
 
     /// Registers a `NetworkTransport` that the runtime can use to exchange
@@ -486,19 +499,24 @@ public actor NumenEngine {
         let predictionWindow = config.prediction.isPredictionEnabled
             ? predictionWindow(for: emission.snapshot.tick)
             : nil
+        let presentedSnapshot = predictionReconciler.blendedSnapshot(ifNeededFor: emission.snapshot) ?? emission.snapshot
+        let provenance = predictionReconciler.provenance(
+            for: emission.snapshot.tick,
+            authorityMode: config.networking.authorityMode
+        )
         let interpolationResult = interpolationBuffer.ingest(
-            emission.snapshot,
+            presentedSnapshot,
             fixedTimeStep: simulation.configuration.fixedTimeStep,
             delayTicks: config.renderer.interpolationDelayTicks
         )
         return RendererFrame(
-            snapshot: emission.snapshot,
+            snapshot: presentedSnapshot,
             delta: emission.delta,
             reason: emission.reason,
             metrics: emission.metrics,
             deltaMetrics: emission.deltaMetrics,
             predictionWindow: predictionWindow,
-            provenance: .authoritative,
+            provenance: provenance,
             interpolatedSnapshot: interpolationResult.interpolatedSnapshot,
             interpolation: interpolationResult.diagnostics
         )
@@ -925,7 +943,12 @@ public actor NumenEngine {
         var localStepper = simulation.stepper
 
         if let inbound = networking.dequeueLatestSnapshot() {
-            localWorld.overwrite(with: inbound.snapshot)
+            let reconciliation = predictionReconciler.reconcile(
+                with: inbound.snapshot,
+                targetTick: localWorld.tick,
+                parameters: localWorld.parameters
+            )
+            localWorld = reconciliation.world
             localStepper.resetLag()
             interpolationBuffer.reset()
         }
@@ -945,6 +968,16 @@ public actor NumenEngine {
         }
 
         let remoteCommands = networking.drainInboundCommands(upTo: localWorld.tick)
+
+        // Group commands by their intended tick so late-arriving inputs are replayed correctly
+        var commandsByTick: [Tick: [PlayerCommand]] = [:]
+        for command in localCommands + remoteCommands {
+            commandsByTick[command.tick, default: []].append(command)
+        }
+
+        for (tick, commands) in commandsByTick.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+            predictionReconciler.recordCommands(commands, for: tick)
+        }
 
         if !localCommands.isEmpty {
             await broadcastCommands(localCommands, tick: localWorld.tick)
@@ -1000,6 +1033,10 @@ public actor NumenEngine {
 
         simulation.world = localWorld
         simulation.stepper = localStepper
+        predictionReconciler.recordPredictedSnapshot(localWorld.makeSnapshot())
+        if config.networking.authorityMode == .singlePlayer || config.networking.authorityMode == .dedicatedServer {
+            predictionReconciler.markAuthoritativeProgress(upTo: localWorld.tick)
+        }
 
         let sample = RuntimeLoopSample(
             frameIndex: frameIndex,
@@ -1405,6 +1442,11 @@ private struct SimulationSubsystem {
         baseline.apply(packet.delta)
         authoritativeSnapshots[peer.id] = baseline
         inboundSnapshots.append(InboundSnapshot(snapshot: baseline, peer: peer))
+    }
+
+    mutating func injectInboundSnapshot(_ snapshot: WorldSnapshot, from peer: NetworkPeer) {
+        inboundSnapshots.append(InboundSnapshot(snapshot: snapshot, peer: peer))
+        authoritativeSnapshots[peer.id] = snapshot
     }
 
     mutating func drainInboundCommands(upTo tick: Tick) -> [PlayerCommand] {
