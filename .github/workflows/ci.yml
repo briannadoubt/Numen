@@ -54,10 +54,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     container:
-      image: swiftlang/swift:6.0.1-jammy
+      image: swiftlang/swift:nightly-6.2-jammy
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Configure access for private dependencies
+        run: |
+          git config --global url."https://${{ secrets.AXIS_PAT }}:@github.com/".insteadOf "https://github.com/"
 
       - name: Cache Swift build artifacts
         uses: actions/cache@v4
