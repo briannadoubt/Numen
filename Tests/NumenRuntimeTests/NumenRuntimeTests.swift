@@ -226,6 +226,23 @@ import Testing
     #expect(descriptor.state == .inactive)
 }
 
+@Test func rendererEndpointCallbacksUseNormalizedState() async throws {
+    let recorder = RendererEndpointRecorder()
+    var hooks = NumenEngine.Hooks()
+    hooks.renderer.onEndpointChanged = { descriptor in
+        Task { await recorder.append(descriptor) }
+    }
+
+    let engine = NumenEngine(config: .defaultDedicatedServer, hooks: hooks)
+    await engine.start()
+
+    let descriptor = await recorder.waitForFirstEndpoint()
+    await engine.stop()
+
+    #expect(descriptor?.state == .inactive)
+    #expect(descriptor?.isRendererEnabled == false)
+}
+
 @Test func hostAuthorityBroadcastsCommands() async throws {
     let (hostTransport, clientTransport) = await InProcessNetworkTransport.makePair(
         hostConfiguration: .init(role: .host, localPeer: NetworkPeer(label: "runtime-host")),
@@ -370,6 +387,41 @@ import Testing
     #expect(connection.remotePeer != nil)
 }
 
+@Test func clientAppliesInboundSnapshotsAndAdvancesTick() async throws {
+    var config = NumenEngine.Config.defaultDesktop
+    config.networking.autoConnect = false
+
+    let (hostTransport, clientTransport) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: NetworkPeer(label: "runtime-host-inbound")),
+        clientConfiguration: .init(role: .client, localPeer: NetworkPeer(label: "runtime-client-inbound"))
+    )
+
+    let engine = NumenEngine(config: config)
+    await engine.attachTransport(clientTransport, role: .snapshots, connectIfNeeded: true)
+    await hostTransport.connect()
+
+    let snapshot = WorldSnapshot(
+        tick: Tick(rawValue: 3),
+        timestamp: SimTime.seconds(0.05),
+        version: WorldSnapshot.initialVersion,
+        entities: []
+    )
+
+    let packet = SnapshotPacket(
+        snapshot: snapshot,
+        sequenceNumber: 1,
+        authoritativePeer: PlayerID(rawValue: 9),
+        acknowledgedCommandTick: Tick(rawValue: 2)
+    )
+
+    try await hostTransport.send(NetworkPacket(.snapshots(packet)))
+    try await Task.sleep(for: .milliseconds(5))
+    _ = await engine.runTestFrames(1)
+
+    let status = await engine.subsystemStatus()
+    #expect(status.simulation.currentTick.rawValue >= snapshot.tick.rawValue)
+}
+
 actor LifecycleRecorder {
     private var storage: [NumenEngine.State] = []
 
@@ -434,6 +486,26 @@ actor ReconciliationRecorder {
 
     var events: [NumenEngine.ReconciliationEvent] {
         storage
+    }
+}
+
+actor RendererEndpointRecorder {
+    private var descriptors: [NumenEngine.RendererEndpointDescriptor] = []
+
+    func append(_ descriptor: NumenEngine.RendererEndpointDescriptor) {
+        descriptors.append(descriptor)
+    }
+
+    func waitForFirstEndpoint(timeout: Duration = .milliseconds(200)) async -> NumenEngine.RendererEndpointDescriptor? {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
+            if let descriptor = descriptors.first {
+                return descriptor
+            }
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+        return descriptors.first
     }
 }
 

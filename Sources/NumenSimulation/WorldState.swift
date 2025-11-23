@@ -317,6 +317,27 @@ public extension WorldState.Parameters {
     }
 }
 
+// MARK: - Snapshot Hydration
+
+public extension WorldState {
+    /// Builds a world from an authoritative `WorldSnapshot`, preserving the
+    /// supplied simulation parameters so tick cadence and limits stay stable.
+    static func hydrate(from snapshot: WorldSnapshot, parameters: Parameters = .standard) -> WorldState {
+        var world = WorldState(parameters: parameters)
+        world.synchronizeClock(tick: snapshot.tick, timestamp: snapshot.timestamp)
+        for entity in snapshot.entities {
+            world.upsert(entity: Entity(id: entity.entity, components: entity.components))
+        }
+        return world
+    }
+
+    /// Replaces the current world contents with the given authoritative snapshot
+    /// while keeping the existing simulation parameters intact.
+    mutating func overwrite(with snapshot: WorldSnapshot) {
+        self = WorldState.hydrate(from: snapshot, parameters: parameters)
+    }
+}
+
 // MARK: - Private Storage Helpers
 
 private extension WorldState {
