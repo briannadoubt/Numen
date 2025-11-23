@@ -519,7 +519,8 @@ public actor NumenEngine {
             let payload = try context.packet.decode()
             switch payload {
             case .commands(let packet):
-                networking.enqueueInbound(packet, from: context.remotePeer)
+                let translated = translateCommands(packet, from: context.remotePeer)
+                networking.enqueueInbound(translated, from: context.remotePeer)
             case .snapshots(let packet):
                 networking.enqueueInbound(packet, from: context.remotePeer)
             case .deltas(let packet):
@@ -547,6 +548,26 @@ public actor NumenEngine {
                 ]
             )
         }
+    }
+
+    private func translateCommands(_ packet: CommandPacket, from peer: NetworkPeer) -> CommandPacket {
+        var translated = packet
+        var translatedCommands: [PlayerCommand] = []
+        translatedCommands.reserveCapacity(packet.commands.count)
+
+        for command in packet.commands {
+            let playerUUID = command.metadata.playerUUID ?? peer.id.rawValue
+            let localPlayerID = playerRegistry.resolvePlayerID(for: playerUUID)
+            var rewritten = command
+            rewritten.playerID = localPlayerID
+            translatedCommands.append(rewritten)
+        }
+
+        translated.commands = translatedCommands
+        if let first = translatedCommands.first {
+            translated.sender = first.playerID
+        }
+        return translated
     }
 
     private func connectTransportsIfNeeded() async {
