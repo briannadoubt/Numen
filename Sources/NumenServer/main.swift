@@ -6,6 +6,13 @@ import NumenNetwork
 import NumenRuntime
 import NumenSimulation
 
+private struct StandardError: TextOutputStream {
+    static var stream = StandardError()
+    func write(_ string: String) {
+        fputs(string, stderr)
+    }
+}
+
 private func runServer(arguments: [String]) async -> Int32 {
     do {
         let cliOptions = try ServerCLI.parse(arguments: arguments)
@@ -22,8 +29,8 @@ private func runServer(arguments: [String]) async -> Int32 {
         await lifecycle.run()
         return 0
     } catch {
-        fputs("numen-server error: \(error.localizedDescription)\n", stderr)
-        fputs(ServerCLI.usage() + "\n", stderr)
+        print("numen-server error: \(error.localizedDescription)", to: &StandardError.stream)
+        print(ServerCLI.usage(), to: &StandardError.stream)
         return 1
     }
 }
