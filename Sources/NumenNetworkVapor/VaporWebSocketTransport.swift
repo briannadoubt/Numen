@@ -111,10 +111,8 @@ public actor VaporWebSocketTransport: NetworkTransport {
     // MARK: - Private helpers
 
     private func connectClient(to url: URL) async {
+        let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
         do {
-            let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
-            eventLoopGroup = group
-
             try await io.connectClient(
                 url,
                 group.next(),
@@ -122,7 +120,9 @@ public actor VaporWebSocketTransport: NetworkTransport {
                     Task { [weak self] in await self?.installWebSocket(ws, remoteLabel: url.host ?? "remote") }
                 }
             )
+            eventLoopGroup = group
         } catch {
+            try? await shutdown(group)
             await transition(to: .disconnected(reason: .peerUnavailable))
         }
     }
@@ -158,7 +158,7 @@ public actor VaporWebSocketTransport: NetworkTransport {
         }
 
         ws.setCloseHandler { [weak self] in
-            Task { [weak self] in await self?.transition(to: .disconnected(reason: nil)) }
+            Task { [weak self] in await self?.disconnect(reason: .peerUnavailable) }
         }
     }
 
