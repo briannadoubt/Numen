@@ -138,6 +138,11 @@ let package = Package(
             swiftSettings: warningsAsErrors
         ),
         .testTarget(
+            name: "NumenServerTests",
+            dependencies: ["NumenServer"],
+            swiftSettings: warningsAsErrors
+        ),
+        .testTarget(
             name: "NumenIntegrationTests",
             dependencies: ["Numen"],
             swiftSettings: warningsAsErrors
