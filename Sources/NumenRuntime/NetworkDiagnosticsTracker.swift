@@ -121,6 +121,8 @@ struct NetworkDiagnosticsTracker {
 
         for (key, metric) in metrics {
             guard let peer = metric.peer else { continue }
+            // Skip synthetic nil-role buckets when emitting connection snapshots/alerts to avoid duplicates.
+            guard let role = metric.role else { continue }
             let latencies = metric.latencies
             let p50 = percentile(latencies, 0.5)
             let p95 = percentile(latencies, 0.95)
@@ -145,7 +147,7 @@ struct NetworkDiagnosticsTracker {
 
             connections[key] = NetworkConnectionDiagnostics(
                 peer: peer,
-                role: metric.role,
+                role: role,
                 latencyP50Millis: p50,
                 latencyP95Millis: p95,
                 jitterMillis: jitter,
