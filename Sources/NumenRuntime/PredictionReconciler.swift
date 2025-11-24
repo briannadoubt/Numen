@@ -266,10 +266,29 @@ private struct CorrectionSmoother {
             }
 
             guard let blendedCorrection else { return nil }
+            if var frameState = frame, let from {
+                let correctionDelta = blendedCorrection.transform.position - from.transform.position
+                let rotationDelta = blendedCorrection.transform.rotation - from.transform.rotation
+                let scaleDelta = blendedCorrection.transform.scale - from.transform.scale
 
-            if frame != nil {
-                // Use the blended correction as the updated frame state to avoid overshooting past authority.
-                return WorldSnapshot.EntityState(entity: blendedCorrection.id, components: blendedCorrection.makeSnapshotComponents())
+                frameState.transform.position = frameState.transform.position + correctionDelta
+                frameState.transform.rotation = frameState.transform.rotation.adding(rotationDelta)
+                frameState.transform.scale = frameState.transform.scale + scaleDelta
+
+                // Clamp to avoid overshoot while preserving forward frame progress.
+                let minPos = SimVec3(
+                    x: min(frameState.transform.position.x, blendedCorrection.transform.position.x),
+                    y: min(frameState.transform.position.y, blendedCorrection.transform.position.y),
+                    z: min(frameState.transform.position.z, blendedCorrection.transform.position.z)
+                )
+                let maxPos = SimVec3(
+                    x: max(frameState.transform.position.x, blendedCorrection.transform.position.x),
+                    y: max(frameState.transform.position.y, blendedCorrection.transform.position.y),
+                    z: max(frameState.transform.position.z, blendedCorrection.transform.position.z)
+                )
+                frameState.transform.position = frameState.transform.position.clamped(min: minPos, max: maxPos)
+
+                return WorldSnapshot.EntityState(entity: frameState.id, components: frameState.makeSnapshotComponents())
             }
 
             return WorldSnapshot.EntityState(entity: blendedCorrection.id, components: blendedCorrection.makeSnapshotComponents())
