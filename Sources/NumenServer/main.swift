@@ -7,11 +7,13 @@ import NumenRuntime
 import NumenSimulation
 
 private struct StandardError: TextOutputStream {
-    static var stream = StandardError()
     func write(_ string: String) {
-        fputs(string, stderr)
+        if let data = string.data(using: .utf8) {
+            try? FileHandle.standardError.write(contentsOf: data)
+        }
     }
 }
+private let stderrStream = StandardError()
 
 private func runServer(arguments: [String]) async -> Int32 {
     do {
@@ -29,8 +31,8 @@ private func runServer(arguments: [String]) async -> Int32 {
         await lifecycle.run()
         return 0
     } catch {
-        print("numen-server error: \(error.localizedDescription)", to: &StandardError.stream)
-        print(ServerCLI.usage(), to: &StandardError.stream)
+        print("numen-server error: \(error.localizedDescription)", to: &stderrStream)
+        print(ServerCLI.usage(), to: &stderrStream)
         return 1
     }
 }
