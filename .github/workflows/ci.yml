@@ -88,7 +88,6 @@ jobs:
             .build
             .swiftpm
           key: ${{ runner.os }}-swift-${{ hashFiles('Package.swift', 'Sources/NumenNetwork/**') }}
-          restore-keys: ${{ runner.os }}-swift-
 
       - name: Show Swift version (Linux)
         run: swift --version
