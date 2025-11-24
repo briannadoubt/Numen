@@ -221,7 +221,11 @@ private struct CorrectionSmoother {
             let clamped = SimMath.clamp01(t)
             let fromLookup = lookup(from)
             let toLookup = lookup(to)
-            let ids = Set(fromLookup.keys).union(toLookup.keys).sorted(by: { $0.rawValue < $1.rawValue })
+            let frameLookup = lookup(frameSnapshot)
+            let ids = Set(fromLookup.keys)
+                .union(toLookup.keys)
+                .union(frameLookup.keys)
+                .sorted(by: { $0.rawValue < $1.rawValue })
 
             var blendedEntities: [WorldSnapshot.EntityState] = []
             blendedEntities.reserveCapacity(ids.count)
@@ -229,7 +233,7 @@ private struct CorrectionSmoother {
             for id in ids {
                 let fromState = fromLookup[id]
                 let toState = toLookup[id]
-                let blended = blendEntity(from: fromState, to: toState, t: clamped)
+                let blended = blendEntity(frame: frameLookup[id], from: fromState, to: toState, t: clamped)
                 if let blended { blendedEntities.append(blended) }
             }
 
@@ -248,18 +252,32 @@ private struct CorrectionSmoother {
             })
         }
 
-        private func blendEntity(from: EntityState?, to: EntityState?, t: Float) -> WorldSnapshot.EntityState? {
+        private func blendEntity(frame: EntityState?, from: EntityState?, to: EntityState?, t: Float) -> WorldSnapshot.EntityState? {
+            let blendedCorrection: EntityState?
             switch (from, to) {
             case let (.some(lhs), .some(rhs)):
-                let blended = lhs.interpolated(to: rhs, t: t)
-                return WorldSnapshot.EntityState(entity: blended.id, components: blended.makeSnapshotComponents())
+                blendedCorrection = lhs.interpolated(to: rhs, t: t)
             case let (.some(state), .none):
-                return WorldSnapshot.EntityState(entity: state.id, components: state.makeSnapshotComponents())
+                blendedCorrection = state
             case let (.none, .some(state)):
-                return WorldSnapshot.EntityState(entity: state.id, components: state.makeSnapshotComponents())
+                blendedCorrection = state
             case (.none, .none):
-                return nil
+                blendedCorrection = nil
             }
+
+            guard let blendedCorrection else { return nil }
+
+            if var frameState = frame, let from {
+                let correctionDelta = blendedCorrection.transform.position - from.transform.position
+                let rotationDelta = blendedCorrection.transform.rotation - from.transform.rotation
+                let scaleDelta = blendedCorrection.transform.scale - from.transform.scale
+                frameState.transform.position = frameState.transform.position + correctionDelta
+                frameState.transform.rotation = frameState.transform.rotation.adding(rotationDelta)
+                frameState.transform.scale = frameState.transform.scale + scaleDelta
+                return WorldSnapshot.EntityState(entity: frameState.id, components: frameState.makeSnapshotComponents())
+            }
+
+            return WorldSnapshot.EntityState(entity: blendedCorrection.id, components: blendedCorrection.makeSnapshotComponents())
         }
     }
 }
