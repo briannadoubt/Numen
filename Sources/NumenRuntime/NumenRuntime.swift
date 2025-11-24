@@ -665,7 +665,7 @@ public actor NumenEngine {
 
     private func applyTimeSyncAdjustment(_ delta: SimTime, adjustmentMicros: Int64) -> SimTime {
         let baseline = Int64(delta.rawValue)
-        let adjusted = max(Int64(1), baseline + adjustmentMicros)
+        let adjusted = max(Int64(1), baseline - adjustmentMicros)
         return SimTime(rawValue: UInt64(adjusted))
     }
 
