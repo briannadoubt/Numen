@@ -51,7 +51,8 @@ actor TransportDiagnosticsRecorder {
     )
 
     let snapshot = tracker.snapshot()
-    guard let connection = snapshot.connections[peer.id] else {
+    let key = NetworkDiagnosticsSnapshot.ConnectionKey(peerID: peer.id, role: .commands)
+    guard let connection = snapshot.connections[key] else {
         Issue.record("Expected diagnostics for peer")
         return
     }
@@ -110,7 +111,8 @@ actor TransportDiagnosticsRecorder {
     events.forEach { tracker.record($0, role: .commands) }
 
     let snapshot = tracker.snapshot()
-    guard let connection = snapshot.connections[clientPeer.id] ?? snapshot.connections.values.first else {
+    let key = NetworkDiagnosticsSnapshot.ConnectionKey(peerID: clientPeer.id, role: .commands)
+    guard let connection = snapshot.connections[key] ?? snapshot.connections.values.first else {
         Issue.record("Expected connection diagnostics from in-process transport")
         return
     }
@@ -130,10 +132,11 @@ actor TransportDiagnosticsRecorder {
     var tracker = NetworkDiagnosticsTracker(configuration: .init(historyDepth: 4, latencyWarningMillis: 10))
 
     tracker.record(.delivered(peer: peer, channel: .commands, latency: .milliseconds(12), byteCount: 1), role: .commands)
-    #expect(tracker.snapshot().connections[peer.id] != nil)
+    let key = NetworkDiagnosticsSnapshot.ConnectionKey(peerID: peer.id, role: .commands)
+    #expect(tracker.snapshot().connections[key] != nil)
 
     tracker.remove(peer.id)
     let cleared = tracker.snapshot()
-    #expect(cleared.connections[peer.id] == nil)
+    #expect(cleared.connections[key] == nil)
     #expect(cleared.alerts.isEmpty)
 }

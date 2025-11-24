@@ -1918,8 +1918,9 @@ private struct SimulationSubsystem {
         let diagnostics = diagnosticsSnapshot()
         connections = connections.map { connection in
             guard let peer = connection.remotePeer else { return connection }
+            let key = NetworkDiagnosticsSnapshot.ConnectionKey(peerID: peer.id, role: connection.role)
             var updated = connection
-            updated.diagnostics = diagnostics.connections[peer.id]
+            updated.diagnostics = diagnostics.connections[key]
             return updated
         }
 
