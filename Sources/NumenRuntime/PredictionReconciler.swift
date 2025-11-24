@@ -233,7 +233,8 @@ private struct CorrectionSmoother {
             for id in ids {
                 let fromState = fromLookup[id]
                 let toState = toLookup[id]
-                let blended = blendEntity(frame: frameLookup[id], from: fromState, to: toState, t: clamped)
+                let frameState = frameLookup[id]
+                let blended = blendEntity(frame: frameState, from: fromState, to: toState, t: clamped)
                 if let blended { blendedEntities.append(blended) }
             }
 
@@ -265,18 +266,23 @@ private struct CorrectionSmoother {
                 blendedCorrection = nil
             }
 
-            guard let blendedCorrection else { return nil }
-
             if var frameState = frame, let from {
-                let correctionDelta = blendedCorrection.transform.position - from.transform.position
-                let rotationDelta = blendedCorrection.transform.rotation - from.transform.rotation
-                let scaleDelta = blendedCorrection.transform.scale - from.transform.scale
-                frameState.transform.position = frameState.transform.position + correctionDelta
-                frameState.transform.rotation = frameState.transform.rotation.adding(rotationDelta)
-                frameState.transform.scale = frameState.transform.scale + scaleDelta
+                if let blendedCorrection {
+                    let correctionDelta = blendedCorrection.transform.position - from.transform.position
+                    let rotationDelta = blendedCorrection.transform.rotation - from.transform.rotation
+                    let scaleDelta = blendedCorrection.transform.scale - from.transform.scale
+                    frameState.transform.position = frameState.transform.position + correctionDelta
+                    frameState.transform.rotation = frameState.transform.rotation.adding(rotationDelta)
+                    frameState.transform.scale = frameState.transform.scale + scaleDelta
+                }
                 return WorldSnapshot.EntityState(entity: frameState.id, components: frameState.makeSnapshotComponents())
             }
 
+            if let frame {
+                return WorldSnapshot.EntityState(entity: frame.id, components: frame.makeSnapshotComponents())
+            }
+
+            guard let blendedCorrection else { return nil }
             return WorldSnapshot.EntityState(entity: blendedCorrection.id, components: blendedCorrection.makeSnapshotComponents())
         }
     }

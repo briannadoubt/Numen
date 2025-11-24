@@ -95,3 +95,52 @@ import Testing
     #expect(blendedState.transform.position.x < predictedEntity.transform.position.x)
     #expect(blendedState.transform.position.x > authoritative.entity(withID: predictedEntity.id)?.entityState.transform.position.x ?? 0)
 }
+
+@Test func correctionSmootherCarriesForwardFrameProgress() async throws {
+    let parameters = WorldState.Parameters(simulation: SimulationConfiguration())
+    var predicted = WorldState(parameters: parameters)
+    var predictedEntity = EntityState(id: EntityID(11))
+    predictedEntity.transform.position = SimVec3(x: 0, y: 0, z: 0)
+    predicted.upsert(entity: WorldState.Entity(state: predictedEntity))
+    predicted.synchronizeClock(tick: .zero, timestamp: .zero)
+
+    var authoritative = predicted
+    _ = authoritative.modifyEntity(withID: predictedEntity.id) { entity in
+        entity.entityState.transform.position = SimVec3(x: 1, y: 0, z: 0)
+    }
+
+    var reconciler = PredictionReconciler(configuration: PredictionConfiguration(
+        isPredictionEnabled: true,
+        allowsStateReconciliation: true,
+        maxPredictionTicks: 3,
+        reconciliationLookbackTicks: 3,
+        correctionSmoothingTicks: 3,
+        correctionPositionThreshold: 0.001
+    ))
+
+    reconciler.recordPredictedSnapshot(predicted.makeSnapshot())
+    _ = reconciler.reconcile(
+        with: authoritative.makeSnapshot(),
+        targetTick: .zero,
+        parameters: parameters
+    )
+
+    var liveWorld = predicted
+    liveWorld.advanceTick()
+    _ = liveWorld.modifyEntity(withID: predictedEntity.id) { entity in
+        entity.entityState.transform.position = SimVec3(x: 2, y: 0, z: 0)
+    }
+
+    guard let blended = reconciler.blendedSnapshot(ifNeededFor: liveWorld.makeSnapshot()) else {
+        Issue.record("Expected smoothing blend for frame after correction")
+        return
+    }
+
+    let framePosition = liveWorld.entity(withID: predictedEntity.id)?.entityState.transform.position.x ?? 0
+    let authoritativePosition = authoritative.entity(withID: predictedEntity.id)?.entityState.transform.position.x ?? 0
+    let expectedBlend = framePosition + (authoritativePosition - predictedEntity.transform.position.x) / 3
+    let blendedState = EntityState(snapshotEntity: blended.entities.first!)
+
+    #expect(abs(blendedState.transform.position.x - expectedBlend) < 0.0001)
+    #expect(blendedState.transform.position.x > framePosition)
+}
