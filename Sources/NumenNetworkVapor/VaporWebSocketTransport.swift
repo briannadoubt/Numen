@@ -77,9 +77,6 @@ public actor VaporWebSocketTransport: NetworkTransport {
         }
         running = nil
 
-        if let app = application {
-            app.shutdown()
-        }
         application = nil
 
         if let group = eventLoopGroup {
@@ -144,6 +141,8 @@ public actor VaporWebSocketTransport: NetworkTransport {
             self.application = app
             self.running = running
         } catch {
+            app.shutdown()
+            application = nil
             await transition(to: .disconnected(reason: .fatal(description: "server start failed: \(error)")))
         }
     }
