@@ -197,7 +197,12 @@ public actor VaporWebSocketTransport: NetworkTransport {
         }
 
         ws.setCloseHandler { [weak self] in
-            Task { [weak self] in await self?.dropConnection(reason: .peerUnavailable) }
+            Task { [weak self] in
+                guard let self else { return }
+                if await self.state.isConnected {
+                    await self.dropConnection(reason: .peerUnavailable)
+                }
+            }
         }
     }
 
