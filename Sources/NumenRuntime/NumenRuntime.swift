@@ -632,7 +632,7 @@ public actor NumenEngine {
         case .packetReceived(let context):
             await handleInboundPacket(context, transportID: transportID)
         case .latencySample(let sample):
-            networking.recordLatencySample(sample)
+            networking.recordLatencySample(sample, transportID: transportID)
         }
     }
 
@@ -794,7 +794,7 @@ public actor NumenEngine {
             timeSynchronizer.setElapsed(timeSyncElapsed)
             var enrichedSample = packet.latencySample
             enrichedSample.localReceivedAt = receiveTime
-            networking.recordLatencySample(.init(peer: peer, sample: enrichedSample))
+            networking.recordLatencySample(.init(peer: peer, sample: enrichedSample), transportID: transportID)
 
             let status = TimeSyncStatus(
                 peer: peer,
@@ -1752,10 +1752,10 @@ private struct SimulationSubsystem {
         return latest
     }
 
-    mutating func recordLatencySample(_ event: NetworkLatencyEvent) {
+    mutating func recordLatencySample(_ event: NetworkLatencyEvent, transportID: ObjectIdentifier) {
         latestLatencySample = event
-        let role = transports.values.first(where: { $0.remotePeer == event.peer })?.role ?? .commands
-        diagnosticsTracker.recordLatencySample(event, role: role)
+        guard let tracked = transports[transportID] else { return }
+        diagnosticsTracker.recordLatencySample(event, role: tracked.role)
     }
 
     mutating func recordDiagnosticsEvent(_ event: TransportDiagnosticsEvent, role: NetworkConfiguration.EndpointRole) {
