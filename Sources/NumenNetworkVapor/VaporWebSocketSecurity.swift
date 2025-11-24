@@ -55,7 +55,8 @@ public struct VaporWebSocketTLSConfiguration: Sendable {
             privateKey: .privateKey(privateKey)
         )
         config.trustRoots = trustRoots
-        config.certificateVerification = verifyHost ? .fullVerification : .none
+        // Server-side TLS should not require client certificates unless explicitly provided by the caller.
+        config.certificateVerification = .none
         return config
     }
 

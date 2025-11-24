@@ -267,7 +267,15 @@ public struct IO: Sendable {
         connectClient: { url, loop, security, onConnect in
             var headers = HTTPHeaders()
             for (key, value) in security.outgoingHeaders { headers.add(name: key, value: value) }
-            _ = try await WebSocket.connect(to: url.absoluteString, headers: headers, on: loop) { ws in
+            let tlsConfig = try security.tls.makeClientTLSConfiguration()
+            let clientConfig = WebSocketClient.Configuration(tlsConfiguration: tlsConfig)
+
+            _ = try await WebSocket.connect(
+                to: url.absoluteString,
+                headers: headers,
+                configuration: clientConfig,
+                on: loop
+            ) { ws in
                 onConnect(VaporWebSocketConnection(ws))
             }
         },
