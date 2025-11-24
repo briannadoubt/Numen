@@ -124,3 +124,16 @@ actor TransportDiagnosticsRecorder {
         }
     })
 }
+
+@Test func removingPeerClearsDiagnostics() async throws {
+    let peer = NetworkPeer(label: "to-drop")
+    var tracker = NetworkDiagnosticsTracker(configuration: .init(historyDepth: 4, latencyWarningMillis: 10))
+
+    tracker.record(.delivered(peer: peer, channel: .commands, latency: .milliseconds(12), byteCount: 1), role: .commands)
+    #expect(tracker.snapshot().connections[peer.id] != nil)
+
+    tracker.remove(peer.id)
+    let cleared = tracker.snapshot()
+    #expect(cleared.connections[peer.id] == nil)
+    #expect(cleared.alerts.isEmpty)
+}

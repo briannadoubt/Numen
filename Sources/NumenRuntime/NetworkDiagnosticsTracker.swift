@@ -54,6 +54,11 @@ struct NetworkDiagnosticsTracker {
         timeSyncByPeer.removeAll()
     }
 
+    mutating func remove(_ peerID: NetworkPeerID) {
+        metrics.removeValue(forKey: peerID)
+        timeSyncByPeer.removeValue(forKey: peerID)
+    }
+
     mutating func record(_ event: TransportDiagnosticsEvent, role: NetworkConfiguration.EndpointRole) {
         switch event {
         case .scheduled(let peer, _, _, _):

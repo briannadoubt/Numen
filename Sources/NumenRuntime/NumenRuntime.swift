@@ -1496,6 +1496,7 @@ private struct SimulationSubsystem {
             if let peer = previousPeer {
                 inboundCommandAcks[peer.id] = nil
                 pendingCommandResends[peer.id] = nil
+                diagnosticsTracker.remove(peer.id)
             }
         default:
             break
