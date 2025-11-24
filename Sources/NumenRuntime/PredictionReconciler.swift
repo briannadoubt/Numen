@@ -277,17 +277,18 @@ private struct CorrectionSmoother {
                 frameState.transform.scale = frameState.transform.scale + scaleDelta
 
                 // Clamp to avoid overshoot while preserving forward frame progress (don't move behind the frame's pre-correction position).
+                let candidatePos = frameState.transform.position
                 let minPos = SimVec3(
-                    x: min(originalFramePos.x, blendedCorrection.transform.position.x),
-                    y: min(originalFramePos.y, blendedCorrection.transform.position.y),
-                    z: min(originalFramePos.z, blendedCorrection.transform.position.z)
+                    x: min(originalFramePos.x, candidatePos.x),
+                    y: min(originalFramePos.y, candidatePos.y),
+                    z: min(originalFramePos.z, candidatePos.z)
                 )
                 let maxPos = SimVec3(
-                    x: max(originalFramePos.x, blendedCorrection.transform.position.x),
-                    y: max(originalFramePos.y, blendedCorrection.transform.position.y),
-                    z: max(originalFramePos.z, blendedCorrection.transform.position.z)
+                    x: max(originalFramePos.x, candidatePos.x),
+                    y: max(originalFramePos.y, candidatePos.y),
+                    z: max(originalFramePos.z, candidatePos.z)
                 )
-                frameState.transform.position = frameState.transform.position.clamped(min: minPos, max: maxPos)
+                frameState.transform.position = candidatePos.clamped(min: minPos, max: maxPos)
 
                 return WorldSnapshot.EntityState(entity: frameState.id, components: frameState.makeSnapshotComponents())
             }

@@ -84,7 +84,7 @@ import Testing
         parameters: parameters
     )
 
-    var blendedWorld = authoritative
+    var blendedWorld = predicted
     blendedWorld.advanceTick()
     guard let blended = reconciler.blendedSnapshot(ifNeededFor: blendedWorld.makeSnapshot()) else {
         Issue.record("Expected smoothing blend after correction")
