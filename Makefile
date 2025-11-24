@@ -3,7 +3,7 @@
 MODULE_CACHE_DIR ?= $(CURDIR)/.cache/clang/ModuleCache
 SWIFT_SANDBOX_FLAG ?= --disable-sandbox
 
-ACTIONS := build test run
+ACTIONS := build test run test-xcode
 TARGETS := Numen NumenCore NumenNetwork NumenRealityKit NumenRuntime NumenSimulation
 PLATFORMS := mac pad phone tv vision linux
 
@@ -149,7 +149,26 @@ dispatch_xcode () { \
 }; \
 case "$$PLATFORM" in \
   mac) \
-    if [ "$$ACTION" = "test" ] && [ "$$TARGET" = "Numen" ] && [ -n "$$PLAN" ]; then \
+    if [ "$$ACTION" = "test-xcode" ]; then \
+      workspace=".swiftpm/xcode/package.xcworkspace"; \
+      scheme="$(SCHEME)"; \
+      if [ -z "$$scheme" ]; then scheme="Numen"; fi; \
+      plan_opt=""; \
+      if [ -n "$$PLAN" ]; then \
+        plan_name="$$PLAN"; \
+        case "$$PLAN" in \
+          *.xctestplan) plan_name="$${PLAN%.xctestplan}";; \
+        esac; \
+        plan_opt="-testPlan \"$$plan_name\""; \
+      fi; \
+      if [ -d "$$workspace" ]; then \
+        cmd="xcodebuild -workspace \"$$workspace\" -scheme \"$$scheme\" -destination platform=macOS -skipPackagePluginValidation $$plan_opt test"; \
+      else \
+        cmd="xcodebuild -scheme \"$$scheme\" -destination platform=macOS -skipPackagePluginValidation -package-path . $$plan_opt test"; \
+      fi; \
+      echo "▶ $$cmd"; \
+      eval "$$cmd"; \
+    elif [ "$$ACTION" = "test" ] && [ "$$TARGET" = "Numen" ] && [ -n "$$PLAN" ]; then \
       run_test_plan "$$PLAN" "$$SCHEME"; \
     else \
       dispatch_swift "$$ACTION" "$$TARGET"; \

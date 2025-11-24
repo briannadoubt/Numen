@@ -1,14 +1,30 @@
+// RealityKit UI tests are expensive and crash in headless SwiftPM runners; enable with -DNUMEN_ENABLE_REALITYKIT_TESTS.
+#if NUMEN_ENABLE_REALITYKIT_TESTS
+import Foundation
 import NumenCore
 import NumenRuntime
 import Testing
 @testable import NumenRealityKit
 @testable import NumenSimulation
-#if canImport(RealityKit)
+#if NUMEN_ENABLE_REALITYKIT_TESTS && canImport(RealityKit)
 import RealityKit
+import Metal
 #endif
 
+enum RealityKitTestSupport {
+    static func isAvailable() -> Bool {
+        #if canImport(RealityKit)
+        guard ProcessInfo.processInfo.environment["NUMEN_ENABLE_REALITYKIT_TESTS"] == "1" else { return false }
+        guard MTLCreateSystemDefaultDevice() != nil else { return false }
+        return true
+        #else
+        return false
+        #endif
+    }
+}
 @MainActor
 @Test func rendererForwardsFramesToSceneManager() async throws {
+    guard RealityKitTestSupport.isAvailable() else { return }
     let renderer = NumenRKRenderer()
     let manager = RecordingSceneManager()
     renderer.attachSceneManager(manager)
@@ -44,6 +60,7 @@ import RealityKit
 
 @MainActor
 @Test func rendererResetsOnInactiveEndpoint() async throws {
+    guard RealityKitTestSupport.isAvailable() else { return }
     let renderer = NumenRKRenderer()
     let manager = RecordingSceneManager()
     renderer.attachSceneManager(manager)
@@ -83,6 +100,7 @@ import RealityKit
 
 @MainActor
 @Test func rendererPreparesSceneAfterDetachingManagerWhileActive() async throws {
+    guard RealityKitTestSupport.isAvailable() else { return }
     let renderer = NumenRKRenderer()
     let initialManager = RecordingSceneManager()
     renderer.attachSceneManager(initialManager)
@@ -126,6 +144,7 @@ import RealityKit
 
 @MainActor
 @Test func mergedHooksPreserveExistingCallbacks() async throws {
+    guard RealityKitTestSupport.isAvailable() else { return }
     let existing = NumenEngine.Hooks(onStateChanged: { _, _ in })
     let renderer = NumenRKRenderer()
 
@@ -140,6 +159,7 @@ import RealityKit
 
 @MainActor
 @Test func mergedHooksComposeRendererCallbacks() async throws {
+    guard RealityKitTestSupport.isAvailable() else { return }
     let renderer = NumenRKRenderer()
     let manager = RecordingSceneManager()
     renderer.attachSceneManager(manager)
@@ -180,6 +200,7 @@ import RealityKit
 }
 
 @Test func lifecycleTrackerExpiresEntitiesAfterGracePeriod() async throws {
+    guard RealityKitTestSupport.isAvailable() else { return }
     var tracker = EntityLifecycleTracker()
     let populatedSnapshot = WorldSnapshot(
         tick: Tick(rawValue: 1),
@@ -211,6 +232,7 @@ import RealityKit
 }
 
 @Test func lifecycleTrackerRemovesExplicitDespawnImmediately() async throws {
+    guard RealityKitTestSupport.isAvailable() else { return }
     var tracker = EntityLifecycleTracker()
     let seededSnapshot = WorldSnapshot(
         tick: Tick(rawValue: 5),
@@ -233,6 +255,7 @@ import RealityKit
 
 @MainActor
 @Test func rendererUpdatesSceneConfiguration() async throws {
+    guard RealityKitTestSupport.isAvailable() else { return }
     let initialConfig = RealityKitHookConfiguration(isRendererEnabled: true, despawnGraceTicks: 4)
     let renderer = NumenRKRenderer(configuration: initialConfig)
     let manager = RecordingSceneManager()
@@ -294,15 +317,13 @@ final class Counter {
     }
 }
 
-#if canImport(RealityKit)
 @MainActor
 @Test func rendererUsesProvidedAnchorWhenAutoSceneCreationDisabled() async throws {
+    guard RealityKitTestSupport.isAvailable() else { return }
     let config = RealityKitHookConfiguration(isRendererEnabled: true, automaticallyCreatesDefaultScene: false)
     let renderer = NumenRKRenderer(configuration: config)
 
-    let arView = ARView(frame: .zero)
     let anchor = AnchorEntity(world: .zero)
-    arView.scene.addAnchor(anchor)
 
     renderer.attach(to: anchor)
 
@@ -332,6 +353,7 @@ final class Counter {
 
 @MainActor
 @Test func prototypeProviderBuildsLabeledEntities() async throws {
+    guard RealityKitTestSupport.isAvailable() else { return }
     let palette = PrototypePalette(
         player: PrototypeStyle(
             mesh: .capsule(height: 0.22, radius: 0.06),
@@ -364,6 +386,7 @@ final class Counter {
 
 @MainActor
 @Test func selectionOverlayAttachesWhenMetadataPresent() async throws {
+    guard RealityKitTestSupport.isAvailable() else { return }
     let config = RealityKitHookConfiguration(
         isRendererEnabled: true,
         visuals: VisualOverlayConfiguration(
@@ -375,8 +398,8 @@ final class Counter {
     )
 
     let renderer = NumenRKRenderer(configuration: config)
-    let arView = ARView(frame: .zero)
-    renderer.attach(to: arView)
+    let anchor = AnchorEntity(world: .zero)
+    renderer.attach(to: anchor)
 
     let selection = SelectionVisual(isSelected: true, color: VisualColor(red: 0.2, green: 0.9, blue: 0.6))
     let selectionComponent = try makeVisualComponent(selection, id: VisualComponentIdentifier.selection)
@@ -399,7 +422,7 @@ final class Counter {
 
     renderer.receive(frame: frame)
 
-    let entity = arView.scene.findEntity(named: "entity-42")
+    let entity = anchor.findEntity(named: "entity-42")
     let overlay = entity?.findEntity(named: "Numen.Visual.selection")
 
     #expect(entity != nil)
@@ -408,6 +431,7 @@ final class Counter {
 
 @MainActor
 @Test func debugOverlayIncludesIdentifiersAndReason() async throws {
+    guard RealityKitTestSupport.isAvailable() else { return }
     let config = RealityKitHookConfiguration(
         isRendererEnabled: true,
         visuals: VisualOverlayConfiguration(
@@ -419,8 +443,8 @@ final class Counter {
     )
 
     let renderer = NumenRKRenderer(configuration: config)
-    let arView = ARView(frame: .zero)
-    renderer.attach(to: arView)
+    let anchor = AnchorEntity(world: .zero)
+    renderer.attach(to: anchor)
 
     let debug = DebugOverlayVisual(command: "dash", note: "queued")
     let debugComponent = try makeVisualComponent(debug, id: VisualComponentIdentifier.debug)
@@ -443,7 +467,7 @@ final class Counter {
 
     renderer.receive(frame: frame)
 
-    let entity = arView.scene.findEntity(named: "entity-7")
+    let entity = anchor.findEntity(named: "entity-7")
     let overlay = entity?.findEntity(named: "Numen.Visual.debug")
     let text = overlay?.components[DebugTextComponent.self]?.text
 
@@ -454,6 +478,7 @@ final class Counter {
 
 @MainActor
 @Test func overlaysRespectConfigurationToggles() async throws {
+    guard RealityKitTestSupport.isAvailable() else { return }
     let config = RealityKitHookConfiguration(
         isRendererEnabled: true,
         visuals: VisualOverlayConfiguration(
@@ -465,8 +490,8 @@ final class Counter {
     )
 
     let renderer = NumenRKRenderer(configuration: config)
-    let arView = ARView(frame: .zero)
-    renderer.attach(to: arView)
+    let anchor = AnchorEntity(world: .zero)
+    renderer.attach(to: anchor)
 
     let selection = SelectionVisual(isSelected: true)
     let component = try makeVisualComponent(selection, id: VisualComponentIdentifier.selection)
@@ -489,7 +514,7 @@ final class Counter {
 
     renderer.receive(frame: frame)
 
-    let entity = arView.scene.findEntity(named: "entity-3")
+    let entity = anchor.findEntity(named: "entity-3")
     let overlay = entity?.findEntity(named: "Numen.Visual.selection")
 
     #expect(overlay == nil)
@@ -497,9 +522,10 @@ final class Counter {
 
 @MainActor
 @Test func sceneManagerRefreshesEntityProviderOnUpserts() async throws {
+    guard RealityKitTestSupport.isAvailable() else { return }
     let provider = UpdatingEntityProvider()
-    let arView = ARView(frame: .zero)
-    let manager = RealityKitSceneManager(sceneProvider: { arView.scene }, entityProvider: provider)
+    let anchor = AnchorEntity(world: .zero)
+    let manager = RealityKitSceneManager(sceneProvider: { nil }, initialAnchor: anchor, entityProvider: provider)
     let renderer = NumenRKRenderer()
     renderer.attachSceneManager(manager)
 

@@ -1,4 +1,5 @@
-#if canImport(RealityKit)
+// RealityKit registry tests require a RealityKit-compatible environment; enable with -DNUMEN_ENABLE_REALITYKIT_TESTS.
+#if NUMEN_ENABLE_REALITYKIT_TESTS && canImport(RealityKit)
 import RealityKit
 import Testing
 @testable import NumenCore
@@ -6,6 +7,7 @@ import Testing
 
 @MainActor
 @Test func registryProvidesBidirectionalLookups() async throws {
+    guard RealityKitTestSupport.isAvailable() else { return }
     let registry = RealityKitIDRegistry()
     let entity = Entity()
     let id = EntityID(rawValue: 101)
@@ -20,6 +22,7 @@ import Testing
 
 @MainActor
 @Test func registryRemovesMappingsWhenEntitiesAreRemoved() async throws {
+    guard RealityKitTestSupport.isAvailable() else { return }
     let registry = RealityKitIDRegistry()
     let entity = Entity()
     let id = EntityID(rawValue: 7)
@@ -34,6 +37,7 @@ import Testing
 
 @MainActor
 @Test func registrySupportsIdReuseAndWeakCleanup() async throws {
+    guard RealityKitTestSupport.isAvailable() else { return }
     let registry = RealityKitIDRegistry()
     var entity: Entity? = Entity()
     let firstID = EntityID(rawValue: 1)

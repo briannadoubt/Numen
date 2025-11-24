@@ -44,17 +44,25 @@ public struct PredictionConfiguration: Sendable, Codable, Equatable {
     public var allowsStateReconciliation: Bool
     public var maxPredictionTicks: UInt16
     public var reconciliationLookbackTicks: UInt16
+    /// Number of ticks to blend corrected snapshots against the previous prediction to mask pops.
+    public var correctionSmoothingTicks: UInt16
+    /// Threshold (world units) before a correction triggers smoothing; smaller deltas skip blending.
+    public var correctionPositionThreshold: Float
 
     public init(
         isPredictionEnabled: Bool = true,
         allowsStateReconciliation: Bool = true,
         maxPredictionTicks: UInt16 = 6,
-        reconciliationLookbackTicks: UInt16 = 12
+        reconciliationLookbackTicks: UInt16 = 12,
+        correctionSmoothingTicks: UInt16 = 2,
+        correctionPositionThreshold: Float = 0.05
     ) {
         self.isPredictionEnabled = isPredictionEnabled
         self.allowsStateReconciliation = allowsStateReconciliation
         self.maxPredictionTicks = maxPredictionTicks
         self.reconciliationLookbackTicks = reconciliationLookbackTicks
+        self.correctionSmoothingTicks = correctionSmoothingTicks
+        self.correctionPositionThreshold = correctionPositionThreshold
     }
 }
 

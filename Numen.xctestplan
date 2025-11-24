@@ -1,68 +1,105 @@
 {
-  "configurations" : [
+  "configurations": [
     {
-      "id" : "527DDBDC-595D-4A95-B61D-17CD3C9C0703",
-      "name" : "Test Scheme Action",
-      "options" : {
-
-      }
+      "id": "527DDBDC-595D-4A95-B61D-17CD3C9C0703",
+      "name": "Test Scheme Action",
+      "options": {}
     }
   ],
-  "defaultOptions" : {
-    "mainThreadCheckerDetectionPolicy" : {
-      "severity" : "failure"
+  "defaultOptions": {
+    "codeCoverage": true,
+    "environmentVariableEntries": [],
+    "mainThreadCheckerDetectionPolicy": {
+      "severity": "failure"
     },
-    "performanceAntipatternCheckerEnabled" : true,
-    "runtimeIssueDetection" : {
-      "severity" : "failure"
+    "performanceAntipatternCheckerEnabled": true,
+    "runtimeIssueDetection": {
+      "severity": "failure"
     },
-    "threadPerformanceCheckerRuntimeIssueDetection" : {
-      "severity" : "failure"
-    }
+    "targetForVariableExpansion": {
+      "containerPath": "container:",
+      "identifier": "Numen",
+      "name": "Numen"
+    },
+    "threadPerformanceCheckerRuntimeIssueDetection": {
+      "severity": "failure"
+    },
+    "coverageTargets": [
+      {
+        "containerPath": "container:",
+        "identifier": "Numen",
+        "name": "Numen"
+      },
+      {
+        "containerPath": "container:",
+        "identifier": "NumenCore",
+        "name": "NumenCore"
+      },
+      {
+        "containerPath": "container:",
+        "identifier": "NumenSimulation",
+        "name": "NumenSimulation"
+      },
+      {
+        "containerPath": "container:",
+        "identifier": "NumenNetwork",
+        "name": "NumenNetwork"
+      },
+      {
+        "containerPath": "container:",
+        "identifier": "NumenRuntime",
+        "name": "NumenRuntime"
+      },
+      {
+        "containerPath": "container:",
+        "identifier": "NumenRealityKit",
+        "name": "NumenRealityKit"
+      }
+    ]
   },
-  "testTargets" : [
+  "testTargets": [
     {
-      "target" : {
-        "containerPath" : "container:",
-        "identifier" : "NumenCoreTests",
-        "name" : "NumenCoreTests"
+      "target": {
+        "containerPath": "container:",
+        "identifier": "NumenCoreTests",
+        "name": "NumenCoreTests"
       }
     },
     {
-      "target" : {
-        "containerPath" : "container:",
-        "identifier" : "NumenIntegrationTests",
-        "name" : "NumenIntegrationTests"
+      "target": {
+        "containerPath": "container:",
+        "identifier": "NumenIntegrationTests",
+        "name": "NumenIntegrationTests"
       }
     },
     {
-      "target" : {
-        "containerPath" : "container:",
-        "identifier" : "NumenNetworkTests",
-        "name" : "NumenNetworkTests"
+      "target": {
+        "containerPath": "container:",
+        "identifier": "NumenNetworkTests",
+        "name": "NumenNetworkTests"
       }
     },
     {
-      "target" : {
-        "containerPath" : "container:",
-        "identifier" : "NumenRealityKitTests",
-        "name" : "NumenRealityKitTests"
+      "target": {
+        "containerPath": "container:",
+        "identifier": "NumenRealityKitTests",
+        "name": "NumenRealityKitTests"
       }
     },
     {
-      "target" : {
-        "containerPath" : "container:",
-        "identifier" : "NumenRuntimeTests",
-        "name" : "NumenRuntimeTests"
+      "target": {
+        "containerPath": "container:",
+        "identifier": "NumenRuntimeTests",
+        "name": "NumenRuntimeTests"
       }
     },
     {
-      "target" : {
-        "containerPath" : "container:",
-        "identifier" : "NumenSimulationTests",
-        "name" : "NumenSimulationTests"
+      "target": {
+        "containerPath": "container:",
+        "identifier": "NumenSimulationTests",
+        "name": "NumenSimulationTests"
       }
     }
   ],
-  "version" : 1
+  "version": 1
 }
