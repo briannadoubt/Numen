@@ -18,6 +18,7 @@ public struct RuntimeLoopSample: Sendable, Equatable {
     public enum Warning: Sendable, Equatable {
         case overrun(by: SimTime)
         case clampedTickBudget(processed: Int)
+        case clockDrift(by: SimTime)
     }
 
     public var frameIndex: UInt64

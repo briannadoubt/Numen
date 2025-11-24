@@ -106,6 +106,18 @@ public actor NumenEngine {
                 public var bytesSentThisTick: Int
                 public var snapshotBudgetBytes: Int?
                 public var lastCompressionRatio: Double?
+                public var timeSyncOffsetMicros: Int64?
+                public var timeSyncRTTMicros: UInt64?
+                public var timeSyncDriftWarning: Bool
+            }
+
+            public struct TimeSync: Sendable, Equatable {
+                public var peer: NetworkPeer?
+                public var offsetMicros: Int64?
+                public var estimatedRTTMicros: UInt64?
+                public var driftWarning: Bool
+                public var lastAppliedAdjustmentMicros: Int64
+                public var lastUpdatedAt: SimTime?
             }
 
             public struct Endpoint: Sendable, Equatable {
@@ -118,6 +130,7 @@ public actor NumenEngine {
             public var supportsPeerToPeerFallback: Bool
             public var endpoints: [Endpoint]
             public var connections: [Connection]
+            public var timeSync: TimeSync?
         }
 
         public struct Renderer: Sendable, Equatable {
@@ -155,6 +168,9 @@ public actor NumenEngine {
     private var loopState: RuntimeLoopState = RuntimeLoopState()
     private var loopTask: Task<Void, Never>?
     private let clock = ContinuousClock()
+    private let timeSyncOrigin: ContinuousClock.Instant
+    private var timeSyncElapsed: SimTime = .zero
+    private var timeSynchronizer = TimeSynchronizer()
     private var playerRegistry: PlayerRegistry = PlayerRegistry()
     private var logger: RuntimeLogger
     private var interpolationBuffer = TransformInterpolationBuffer()
@@ -171,6 +187,7 @@ public actor NumenEngine {
         self.renderer = RendererSubsystem(configuration: config.renderer)
         self.logger = RuntimeLogger(configuration: config.debug)
         self.predictionReconciler = PredictionReconciler(configuration: config.prediction)
+        self.timeSyncOrigin = clock.now
     }
 
     /// Starts (or restarts) the runtime, rebuilding subsystem handles so subsequent cards can wire
@@ -185,6 +202,9 @@ public actor NumenEngine {
         predictionReconciler.reset()
         networking.refreshHandles()
         Task { await connectTransportsIfNeeded() }
+        timeSyncElapsed = .zero
+        timeSynchronizer.reset()
+        timeSynchronizer.setElapsed(currentTimeSync())
         loopState = RuntimeLoopState()
         renderer.prepareForRun()
         transition(to: .running)
@@ -326,9 +346,30 @@ public actor NumenEngine {
 
     /// Returns lightweight summaries of subsystem state for diagnostics dashboards or overlays.
     public func subsystemStatus() -> SubsystemStatus {
-        SubsystemStatus(
+        var networkingStatus = networking.statusSnapshot()
+        if let syncStatus = timeSynchronizer.status(using: { id in networking.peer(for: id) }) {
+            networkingStatus.timeSync = SubsystemStatus.Networking.TimeSync(
+                peer: syncStatus.peer,
+                offsetMicros: syncStatus.offsetMicros,
+                estimatedRTTMicros: syncStatus.estimatedRTTMicros,
+                driftWarning: syncStatus.driftWarning,
+                lastAppliedAdjustmentMicros: syncStatus.lastAppliedAdjustmentMicros,
+                lastUpdatedAt: syncStatus.lastUpdatedAt
+            )
+
+            networkingStatus.connections = networkingStatus.connections.map { connection in
+                guard let peer = syncStatus.peer, connection.remotePeer == peer else { return connection }
+                var updated = connection
+                updated.timeSyncOffsetMicros = syncStatus.offsetMicros
+                updated.timeSyncRTTMicros = syncStatus.estimatedRTTMicros
+                updated.timeSyncDriftWarning = syncStatus.driftWarning
+                return updated
+            }
+        }
+
+        return SubsystemStatus(
             simulation: simulation.statusSnapshot(),
-            networking: networking.statusSnapshot(),
+            networking: networkingStatus,
             renderer: renderer.statusSnapshot()
         )
     }
@@ -525,6 +566,8 @@ public actor NumenEngine {
     private func handleTransportEvent(_ event: NetworkTransportEvent, transportID: ObjectIdentifier) async {
         switch event {
         case .stateChanged(let state):
+            let tracked = networking.transport(for: transportID)
+            let previousPeerID = tracked?.remotePeer?.id
             networking.updateConnectionState(
                 for: transportID,
                 state: state,
@@ -532,6 +575,14 @@ public actor NumenEngine {
                     playerRegistry.resolvePlayerID(for: peer.id.rawValue)
                 }
             )
+            if let peerID = previousPeerID, tracked?.role == .timeSync {
+                switch state {
+                case .disconnecting, .disconnected:
+                    timeSynchronizer.removePeer(peerID)
+                default:
+                    break
+                }
+            }
         case .packetReceived(let context):
             await handleInboundPacket(context, transportID: transportID)
         case .latencySample(let sample):
@@ -553,8 +604,8 @@ public actor NumenEngine {
                 networking.enqueueInbound(packet, from: context.remotePeer)
             case .deltas(let packet):
                 networking.enqueueInbound(packet, from: context.remotePeer)
-            case .timeSync:
-                break
+            case .timeSync(let packet):
+                await handleTimeSyncPacket(packet, from: context.remotePeer, transportID: transportID)
             }
 
             networking.updateConnectionState(
@@ -603,6 +654,101 @@ public actor NumenEngine {
         for transport in networking.allTransports() {
             guard !transport.state.isConnected else { continue }
             await transport.transport.connect()
+        }
+    }
+
+    /// Returns the monotonic microsecond timestamp used by the time-sync layer.
+    private func currentTimeSync() -> SimTime {
+        let wallTime = (clock.now - timeSyncOrigin).toSimTime()
+        return wallTime > timeSyncElapsed ? wallTime : timeSyncElapsed
+    }
+
+    private func applyTimeSyncAdjustment(_ delta: SimTime, adjustmentMicros: Int64) -> SimTime {
+        let baseline = Int64(delta.rawValue)
+        let adjusted = max(Int64(1), baseline - adjustmentMicros)
+        return SimTime(rawValue: UInt64(adjusted))
+    }
+
+    private func handleTimeSyncPacket(
+        _ packet: TimeSyncPacket,
+        from peer: NetworkPeer,
+        transportID: ObjectIdentifier
+    ) async {
+        do {
+            _ = try packet.validate()
+        } catch {
+            logger.log(
+                .network,
+                level: .warning,
+                "time sync packet failed validation",
+                metadata: [
+                    "peer": .string(peer.label),
+                    "error": .string("\(error)")
+                ]
+            )
+            return
+        }
+
+        timeSyncElapsed = currentTimeSync()
+        timeSynchronizer.setElapsed(timeSyncElapsed)
+
+        let isRequest = packet.latencySample.remoteReceivedAt == .zero
+            && packet.latencySample.remoteSentAt == .zero
+
+        if isRequest {
+            guard let transport = networking.transport(for: transportID) else { return }
+            let receiveTime = timeSyncElapsed
+            let responseSample = timeSynchronizer.makeResponseSample(for: packet, receivedAt: receiveTime)
+            let (ackSeq, ackMask) = networking.acknowledgementFieldsOrDefault(for: peer)
+            let sequence = networking.nextSequence(for: transportID, channel: .timeSync)
+            let response = TimeSyncPacket(
+                sequenceNumber: sequence,
+                tick: simulation.world.tick,
+                requestID: packet.requestID,
+                sender: networking.localAuthorityPlayerID ?? .zero,
+                latencySample: responseSample,
+                acknowledgedSequence: ackSeq,
+                acknowledgementMask: ackMask
+            )
+
+            do {
+                let networkPacket = try NetworkPacket(.timeSync(response))
+                try await transport.transport.send(networkPacket)
+            } catch {
+                logger.log(
+                    .network,
+                    level: .warning,
+                    "failed to send time sync response",
+                    metadata: [
+                        "peer": .string(peer.label),
+                        "error": .string("\(error)")
+                    ]
+                )
+            }
+            return
+        }
+
+        if let estimate = timeSynchronizer.ingestResponse(
+            from: peer.id,
+            packet: packet,
+            receivedAt: timeSyncElapsed
+        ) {
+            let shifted = Int64(timeSyncElapsed.rawValue) + Int64(estimate.offsetMicros)
+            timeSyncElapsed = SimTime(rawValue: UInt64(max(Int64(0), shifted)))
+            timeSynchronizer.setElapsed(timeSyncElapsed)
+            var enrichedSample = packet.latencySample
+            enrichedSample.localReceivedAt = timeSyncElapsed
+            networking.recordLatencySample(.init(peer: peer, sample: enrichedSample))
+
+            let status = TimeSyncStatus(
+                peer: peer,
+                offsetMicros: Int64(estimate.offsetMicros.rounded()),
+                estimatedRTTMicros: UInt64(estimate.rttMicros.rounded()),
+                driftWarning: abs(estimate.offsetMicros) >= Double(timeSynchronizer.driftThreshold.rawValue),
+                lastUpdatedAt: estimate.lastSampleAt,
+                lastAppliedAdjustmentMicros: timeSynchronizer.lastAppliedAdjustmentMicros
+            )
+            timeSynchronizer.recordStatus(status)
         }
     }
 
@@ -859,6 +1005,47 @@ public actor NumenEngine {
         }
     }
 
+    private func pumpTimeSyncPings(currentTick: Tick) async {
+        guard config.networking.authorityMode != .singlePlayer else { return }
+        let transports = networking.connectedTransports(for: .timeSync)
+        guard !transports.isEmpty else { return }
+
+        timeSynchronizer.setElapsed(currentTimeSync())
+
+        for transport in transports {
+            guard let peer = transport.remotePeer else { continue }
+            guard timeSynchronizer.shouldSendPing(to: peer.id, role: transport.configuration.role) else { continue }
+
+            let (ackSeq, ackMask) = networking.acknowledgementFieldsOrDefault(for: peer)
+            let sequence = networking.nextSequence(for: transport.id, channel: .timeSync)
+            let (requestID, sample) = timeSynchronizer.makePingSample(for: peer.id)
+            let packet = TimeSyncPacket(
+                sequenceNumber: sequence,
+                tick: currentTick,
+                requestID: requestID,
+                sender: networking.localAuthorityPlayerID ?? .zero,
+                latencySample: sample,
+                acknowledgedSequence: ackSeq,
+                acknowledgementMask: ackMask
+            )
+
+            do {
+                let networkPacket = try NetworkPacket(.timeSync(packet))
+                try await transport.transport.send(networkPacket)
+            } catch {
+                logger.log(
+                    .network,
+                    level: .warning,
+                    "failed to send time sync ping",
+                    metadata: [
+                        "peer": .string(peer.label),
+                        "error": .string("\(error)")
+                    ]
+                )
+            }
+        }
+    }
+
     private func resendPendingCommands(at tick: Tick) async {
         let resends = networking.dequeueCommandResends(at: tick)
         guard !resends.isEmpty else { return }
@@ -942,6 +1129,13 @@ public actor NumenEngine {
         var localWorld = simulation.world
         var localStepper = simulation.stepper
 
+        let adjustmentMicros = timeSynchronizer.pacingAdjustment(
+            fixedDelta: simulation.configuration.fixedTimeStep,
+            isAuthoritativeHost: config.networking.authorityMode == .dedicatedServer
+        )
+        timeSynchronizer.recordAdjustment(adjustmentMicros)
+        let adjustedDeltaTime = applyTimeSyncAdjustment(deltaTime, adjustmentMicros: adjustmentMicros)
+
         if let inbound = networking.dequeueLatestSnapshot() {
             let reconciliation = predictionReconciler.reconcile(
                 with: inbound.snapshot,
@@ -990,7 +1184,23 @@ public actor NumenEngine {
         }
 
         // 3) Advance simulation using fixed-step controller.
-        let stepResult = localStepper.step(worldState: &localWorld, deltaTime: deltaTime)
+        if let estimate = timeSynchronizer.bestEstimate()?.1 {
+            let rawCorrection = Int64(estimate.offsetMicros * 0.6)
+            let limit = Int64(timeSynchronizer.maxPacingAdjustment.rawValue)
+            let clamped = max(-limit, min(limit, rawCorrection))
+            if clamped != 0 {
+                let currentLag = Int64(localStepper.lag.rawValue)
+                let updatedLag = max(Int64(0), currentLag + clamped)
+                localStepper.resetLag(to: SimTime(rawValue: UInt64(updatedLag)))
+            }
+        }
+
+        if timeSynchronizer.driftWarningMagnitude() != nil {
+            let doubledBudget = min(Int(localStepper.configuration.maxStepBatchesPerFrame) * 2, 8)
+            localStepper.configuration.maxStepBatchesPerFrame = UInt8(doubledBudget)
+        }
+
+        let stepResult = localStepper.step(worldState: &localWorld, deltaTime: adjustedDeltaTime)
         if stepResult.wasClamped {
             warnings.append(.clampedTickBudget(processed: stepResult.processedTicks))
         }
@@ -1003,6 +1213,14 @@ public actor NumenEngine {
             phases.append(.pumpNetwork(tick: event.tick))
             lastTick = event.tick
         }
+
+        if timeSyncElapsed.rawValue < localWorld.timestamp.rawValue {
+            timeSyncElapsed = localWorld.timestamp
+        } else if timeSyncElapsed.rawValue > localWorld.timestamp.rawValue {
+            let lagDelta = timeSyncElapsed.rawValue &- localWorld.timestamp.rawValue
+            localStepper.resetLag(to: SimTime(rawValue: lagDelta))
+        }
+        timeSynchronizer.setElapsed(timeSyncElapsed)
 
         // 4) Notify renderer layer.
         phases.append(.dispatchRenderer(lastTick: lastTick))
@@ -1017,18 +1235,24 @@ public actor NumenEngine {
             await broadcastSnapshotEmission(emission, baselineTick: baselineTick)
         }
 
+        await pumpTimeSyncPings(currentTick: localWorld.tick)
+
+        if let drift = timeSynchronizer.driftWarningMagnitude() {
+            warnings.append(.clockDrift(by: drift))
+        }
+
         // Drift + sleep recommendations.
         let targetDelta = simulation.configuration.fixedTimeStep
         var overrunBy: SimTime?
         var suggestedSleep: SimTime?
 
-        if deltaTime.rawValue > targetDelta.rawValue {
-            overrunBy = SimTime(rawValue: deltaTime.rawValue &- targetDelta.rawValue)
+        if adjustedDeltaTime.rawValue > targetDelta.rawValue {
+            overrunBy = SimTime(rawValue: adjustedDeltaTime.rawValue &- targetDelta.rawValue)
             if let overrun = overrunBy {
                 warnings.append(.overrun(by: overrun))
             }
-        } else if targetDelta.rawValue > deltaTime.rawValue && applySleepStrategy {
-            suggestedSleep = SimTime(rawValue: targetDelta.rawValue &- deltaTime.rawValue)
+        } else if targetDelta.rawValue > adjustedDeltaTime.rawValue && applySleepStrategy {
+            suggestedSleep = SimTime(rawValue: targetDelta.rawValue &- adjustedDeltaTime.rawValue)
         }
 
         simulation.world = localWorld
@@ -1040,7 +1264,7 @@ public actor NumenEngine {
 
         let sample = RuntimeLoopSample(
             frameIndex: frameIndex,
-            hostDelta: deltaTime,
+            hostDelta: adjustedDeltaTime,
             targetDelta: targetDelta,
             processedTicks: stepResult.processedTicks,
             phases: phases,
@@ -1503,6 +1727,10 @@ private struct SimulationSubsystem {
         peerDirectory[playerID]
     }
 
+    func peer(for peerID: NetworkPeerID) -> NetworkPeer? {
+        transports.values.first { $0.remotePeer?.id == peerID }?.remotePeer
+    }
+
     func connectedTransports(for role: NetworkConfiguration.EndpointRole) -> [TrackedTransport] {
         transports.values.filter { tracked in
             tracked.role == role && tracked.state.isConnected
@@ -1583,7 +1811,10 @@ private struct SimulationSubsystem {
                 lastCommandSequence: lastSequence,
                 bytesSentThisTick: tracked.bytesSentThisTick,
                 snapshotBudgetBytes: budget,
-                lastCompressionRatio: tracked.lastCompressionRatio
+                lastCompressionRatio: tracked.lastCompressionRatio,
+                timeSyncOffsetMicros: nil,
+                timeSyncRTTMicros: nil,
+                timeSyncDriftWarning: false
             )
         }
 
@@ -1600,7 +1831,10 @@ private struct SimulationSubsystem {
                     lastCommandSequence: nil,
                     bytesSentThisTick: 0,
                     snapshotBudgetBytes: budget,
-                    lastCompressionRatio: nil
+                    lastCompressionRatio: nil,
+                    timeSyncOffsetMicros: nil,
+                    timeSyncRTTMicros: nil,
+                    timeSyncDriftWarning: false
                 )
             )
         }

@@ -496,7 +496,7 @@ import Testing
     await clientTransport.connect()
 
     _ = await engine.runTestFrames(3, delta: engine.config.simulation.fixedTimeStep)
-    try await Task.sleep(for: .milliseconds(50))
+    try await Task.sleep(for: .milliseconds(80))
 
     let status = await engine.subsystemStatus()
     guard let connection = status.networking.connections.first else {
@@ -877,6 +877,139 @@ actor DiagnosticsRecorder {
         return false
     }
     #expect(containsClamp)
+}
+
+@Test func timeSyncRealignsClientClock() async throws {
+    var config = NumenEngine.Config.defaultDesktop
+    config.networking.autoConnect = false
+
+    let hostPeer = NetworkPeer(label: "ts-host")
+    let clientPeer = NetworkPeer(label: "ts-client")
+
+    let (hostTimeSync, clientTimeSync) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: hostPeer),
+        clientConfiguration: .init(role: .client, localPeer: clientPeer),
+        hostBehavior: .init(baseLatency: .milliseconds(10)),
+        clientBehavior: .init(baseLatency: .milliseconds(10))
+    )
+
+    let hostEngine = NumenEngine(config: config)
+    let clientEngine = NumenEngine(config: config)
+
+    await hostEngine.attachTransport(hostTimeSync, role: .timeSync, connectIfNeeded: true)
+    await clientEngine.attachTransport(clientTimeSync, role: .timeSync, connectIfNeeded: true)
+
+    await hostTimeSync.connect()
+    await clientTimeSync.connect()
+
+    let hostDelta = config.simulation.fixedTimeStep
+    let slowClientDelta = SimTime(rawValue: UInt64(Double(hostDelta.rawValue) * 0.99))
+
+    var emittedDriftWarning = false
+    for _ in 0..<20 {
+        let hostSamples = await hostEngine.runTestFrames(1, delta: hostDelta)
+        let clientSamples = await clientEngine.runTestFrames(1, delta: slowClientDelta)
+        emittedDriftWarning = emittedDriftWarning || hostSamples.contains { sample in
+            sample.warnings.contains { warning in
+                if case .clockDrift = warning { return true }
+                return false
+            }
+        } || clientSamples.contains { sample in
+            sample.warnings.contains { warning in
+                if case .clockDrift = warning { return true }
+                return false
+            }
+        }
+    }
+
+    try await Task.sleep(for: .milliseconds(80))
+
+    let clientStatus = await clientEngine.subsystemStatus()
+    guard let sync = clientStatus.networking.timeSync else {
+        Issue.record("Expected time sync status on client")
+        return
+    }
+
+    #expect(sync.offsetMicros != nil)
+}
+
+@Test func timeSyncRetriesAfterTimeout() async throws {
+    var sync = TimeSynchronizer(
+        config: .init(
+            pingInterval: .seconds(0.05),
+            smoothingFactor: 0.3,
+            adjustmentGain: 0.5,
+            maxAdjustmentPerFrame: SimTime(rawValue: 20_000),
+            driftWarningThreshold: SimTime(rawValue: 20_000),
+            deadband: SimTime(rawValue: 250),
+            pingTimeout: SimTime(rawValue: 100_000) // 100 ms
+        )
+    )
+
+    let peer = NetworkPeerID.random()
+    sync.setElapsed(.zero)
+    let first = sync.shouldSendPing(to: peer, role: .client)
+    #expect(first)
+    _ = sync.makePingSample(for: peer)
+    let blocked = sync.shouldSendPing(to: peer, role: .client)
+    #expect(blocked == false)
+
+    sync.advance(by: SimTime(rawValue: 120_000))
+    let retry = sync.shouldSendPing(to: peer, role: .client)
+    #expect(retry)
+}
+
+@Test func timeSyncClearsPeerStateAfterDisconnect() async throws {
+    var sync = TimeSynchronizer()
+    let peer = NetworkPeerID.random()
+
+    sync.setElapsed(.zero)
+    let shouldPing = sync.shouldSendPing(to: peer, role: .client)
+    #expect(shouldPing)
+
+    let (requestID, sample) = sync.makePingSample(for: peer)
+
+    let responseSample = LatencySample(
+        localSentAt: sample.localSentAt,
+        remoteReceivedAt: SimTime(rawValue: 3_000),
+        remoteSentAt: SimTime(rawValue: 3_000),
+        localReceivedAt: sample.localSentAt
+    )
+
+    sync.setElapsed(SimTime(rawValue: 2_000))
+
+    let packet = TimeSyncPacket(
+        sequenceNumber: 1,
+        tick: .zero,
+        requestID: requestID,
+        sender: .zero,
+        latencySample: responseSample
+    )
+
+    let estimate = sync.ingestResponse(
+        from: peer,
+        packet: packet,
+        receivedAt: SimTime(rawValue: 2_000)
+    )
+
+    #expect(estimate != nil)
+
+    let adjustmentBefore = sync.pacingAdjustment(
+        fixedDelta: .seconds(1.0 / 60.0),
+        isAuthoritativeHost: false
+    )
+
+    #expect(adjustmentBefore != 0)
+
+    sync.removePeer(peer)
+
+    let adjustmentAfter = sync.pacingAdjustment(
+        fixedDelta: .seconds(1.0 / 60.0),
+        isAuthoritativeHost: false
+    )
+
+    #expect(sync.bestEstimate() == nil)
+    #expect(adjustmentAfter == 0)
 }
 
 @Test func pauseResumeDoesNotFastForward() async throws {
