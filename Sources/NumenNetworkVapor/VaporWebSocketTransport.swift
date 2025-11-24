@@ -170,13 +170,13 @@ public actor VaporWebSocketTransport: NetworkTransport {
     }
 
     private func installWebSocket(_ ws: WebSocketConnection, remoteLabel: String, request: Request?) async {
-        if let validator = security.authValidator {
-            let headers = request?.headers.reduce(into: [String: String]()) { dict, pair in
+        if let validator = security.authValidator, case .server = mode, let request {
+            let headers = request.headers.reduce(into: [String: String]()) { dict, pair in
                 dict[pair.name] = pair.value
-            } ?? [:]
+            }
             let metadata = VaporWebSocketSecurity.IncomingRequestMetadata(
                 headers: headers,
-                path: request?.url.path ?? "/",
+                path: request.url.path,
                 peerDescription: remoteLabel
             )
             do {
