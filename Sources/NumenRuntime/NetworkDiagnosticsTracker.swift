@@ -36,12 +36,17 @@ public struct NetworkDiagnosticsAlert: Sendable, Equatable {
 }
 
 struct NetworkDiagnosticsSnapshot: Sendable, Equatable {
-    var connections: [NetworkPeerID: NetworkConnectionDiagnostics]
+    struct ConnectionKey: Sendable, Hashable, Equatable {
+        var peerID: NetworkPeerID
+        var role: NetworkConfiguration.EndpointRole?
+    }
+
+    var connections: [ConnectionKey: NetworkConnectionDiagnostics]
     var alerts: [NetworkDiagnosticsAlert]
 }
 
 struct NetworkDiagnosticsTracker {
-    private var metrics: [NetworkPeerID: RollingMetrics] = [:]
+    private var metrics: [NetworkDiagnosticsSnapshot.ConnectionKey: RollingMetrics] = [:]
     private var timeSyncByPeer: [NetworkPeerID: TimeSyncStatus] = [:]
     private let config: NetworkConfiguration.DiagnosticsConfiguration
 
@@ -55,7 +60,9 @@ struct NetworkDiagnosticsTracker {
     }
 
     mutating func remove(_ peerID: NetworkPeerID) {
-        metrics.removeValue(forKey: peerID)
+        metrics.keys
+            .filter { $0.peerID == peerID }
+            .forEach { metrics.removeValue(forKey: $0) }
         timeSyncByPeer.removeValue(forKey: peerID)
     }
 
@@ -109,10 +116,10 @@ struct NetworkDiagnosticsTracker {
     }
 
     func snapshot() -> NetworkDiagnosticsSnapshot {
-        var connections: [NetworkPeerID: NetworkConnectionDiagnostics] = [:]
+        var connections: [NetworkDiagnosticsSnapshot.ConnectionKey: NetworkConnectionDiagnostics] = [:]
         var alerts: [NetworkDiagnosticsAlert] = []
 
-        for (peerID, metric) in metrics {
+        for (key, metric) in metrics {
             guard let peer = metric.peer else { continue }
             let latencies = metric.latencies
             let p50 = percentile(latencies, 0.5)
@@ -120,8 +127,8 @@ struct NetworkDiagnosticsTracker {
             let jitter = averageJitter(latencies)
             let loss = lossRatio(for: metric)
             let histogram = makeHistogram(latencies)
-            let driftMicros = metric.driftMicros ?? timeSyncByPeer[peerID]?.offsetMicros
-            let driftWarning = metric.driftWarning || (timeSyncByPeer[peerID]?.driftWarning ?? false)
+            let driftMicros = metric.driftMicros ?? timeSyncByPeer[key.peerID]?.offsetMicros
+            let driftWarning = metric.driftWarning || (timeSyncByPeer[key.peerID]?.driftWarning ?? false)
 
             if let p95, p95 >= config.latencyWarningMillis {
                 alerts.append(NetworkDiagnosticsAlert(peer: peer, role: metric.role, reason: .latency(p95)))
@@ -136,7 +143,7 @@ struct NetworkDiagnosticsTracker {
                 alerts.append(NetworkDiagnosticsAlert(peer: peer, role: metric.role, reason: .drift(driftMicros)))
             }
 
-            connections[peerID] = NetworkConnectionDiagnostics(
+            connections[key] = NetworkConnectionDiagnostics(
                 peer: peer,
                 role: metric.role,
                 latencyP50Millis: p50,
@@ -171,14 +178,14 @@ private extension NetworkDiagnosticsTracker {
     }
 
     mutating func updateMetrics(for peer: NetworkPeer, role: NetworkConfiguration.EndpointRole?, mutate: (inout RollingMetrics) -> Void) {
-        let peerID = peer.id
-        var rolling = metrics[peerID] ?? RollingMetrics()
+        let key = NetworkDiagnosticsSnapshot.ConnectionKey(peerID: peer.id, role: role)
+        var rolling = metrics[key] ?? RollingMetrics()
         rolling.peer = peer
         if rolling.role == nil {
             rolling.role = role
         }
         mutate(&rolling)
-        metrics[peerID] = rolling
+        metrics[key] = rolling
     }
 
     func percentile(_ values: [Double], _ quantile: Double) -> Double? {
