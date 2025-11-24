@@ -157,7 +157,7 @@ public actor VaporWebSocketTransport: NetworkTransport {
         }
 
         ws.setCloseHandler { [weak self] in
-            Task { [weak self] in await self?.disconnect(reason: .peerUnavailable) }
+            Task { [weak self] in await self?.dropConnection(reason: .peerUnavailable) }
         }
     }
 
@@ -167,10 +167,10 @@ public actor VaporWebSocketTransport: NetworkTransport {
         do {
             payload = try PacketBinaryCodec.decode(data)
         } catch let codecError as PacketBinaryCodec.Error {
-            await disconnect(reason: .codec(codecError))
+            await dropConnection(reason: .codec(codecError))
             return
         } catch {
-            await disconnect(reason: .fatal(description: "decode failed: \(error)"))
+            await dropConnection(reason: .fatal(description: "decode failed: \(error)"))
             return
         }
 
@@ -181,6 +181,21 @@ public actor VaporWebSocketTransport: NetworkTransport {
     private func publish(_ event: NetworkTransportEvent) async {
         if let handler = eventHandler {
             await handler(event)
+        }
+    }
+
+    /// Drops the active WebSocket connection. In client mode this tears down the entire
+    /// transport; in server mode it only closes the current socket so the listener stays up.
+    private func dropConnection(reason: NetworkTransportError?) async {
+        switch mode {
+        case .client:
+            await disconnect(reason: reason)
+        case .server:
+            if let ws = webSocket {
+                try? await ws.close()
+            }
+            webSocket = nil
+            await transition(to: .disconnected(reason: reason))
         }
     }
 
