@@ -20,6 +20,10 @@ let package = Package(
             name: "Numen",
             targets: ["Numen"]
         ),
+        .library(
+            name: "NumenNetworkVapor",
+            targets: ["NumenNetworkVapor"]
+        ),
         .executable(
             name: "NumenServer",
             targets: ["NumenServer"]
@@ -33,6 +37,10 @@ let package = Package(
         .package(
             url: "https://github.com/apple/swift-log.git",
             exact: "1.5.4"
+        ),
+        .package(
+            url: "https://github.com/vapor/vapor.git",
+            exact: "4.92.2"
         )
     ],
     targets: [
@@ -85,6 +93,16 @@ let package = Package(
             swiftSettings: warningsAsErrors
         ),
         .target(
+            name: "NumenNetworkVapor",
+            dependencies: [
+                "NumenNetwork",
+                .product(name: "Logging", package: "swift-log"),
+                .product(name: "Vapor", package: "vapor")
+            ],
+            exclude: ["README.md"],
+            swiftSettings: warningsAsErrors
+        ),
+        .target(
             name: "NumenRealityKit",
             dependencies: [
                 "NumenCore",
@@ -127,6 +145,11 @@ let package = Package(
         .testTarget(
             name: "NumenRuntimeTests",
             dependencies: ["NumenRuntime"],
+            swiftSettings: warningsAsErrors
+        ),
+        .testTarget(
+            name: "NumenNetworkVaporTests",
+            dependencies: ["NumenNetworkVapor", "NumenNetwork", "NumenCore", .product(name: "Vapor", package: "vapor")],
             swiftSettings: warningsAsErrors
         ),
         .testTarget(
