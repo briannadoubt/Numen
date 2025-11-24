@@ -129,6 +129,8 @@ public actor VaporWebSocketTransport: NetworkTransport {
             try? await shutdown(group)
             if let transportError = error as? NetworkTransportError {
                 await transition(to: .disconnected(reason: transportError))
+            } else if isTLSError(error) {
+                await transition(to: .disconnected(reason: .tlsFailure(description: "TLS handshake failed: \(error)")))
             } else {
                 await transition(to: .disconnected(reason: .peerUnavailable))
             }
@@ -227,6 +229,14 @@ public actor VaporWebSocketTransport: NetworkTransport {
         if let handler = eventHandler {
             await handler(event)
         }
+    }
+
+    private func isTLSError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        // NIOSSLError and NIOOpenSSLError share domain "NIOSSL"; Vapor wraps some as Abort with underlying errors.
+        if nsError.domain.contains("NIOSSL") { return true }
+        if let abort = error as? Abort, abort.reason.lowercased().contains("ssl") { return true }
+        return false
     }
 
     /// Drops the active WebSocket connection. In client mode this tears down the entire
