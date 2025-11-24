@@ -267,6 +267,7 @@ private struct CorrectionSmoother {
 
             guard let blendedCorrection else { return nil }
             if var frameState = frame, let from {
+                let originalFramePos = frameState.transform.position
                 let correctionDelta = blendedCorrection.transform.position - from.transform.position
                 let rotationDelta = blendedCorrection.transform.rotation - from.transform.rotation
                 let scaleDelta = blendedCorrection.transform.scale - from.transform.scale
@@ -275,16 +276,16 @@ private struct CorrectionSmoother {
                 frameState.transform.rotation = frameState.transform.rotation.adding(rotationDelta)
                 frameState.transform.scale = frameState.transform.scale + scaleDelta
 
-                // Clamp to avoid overshoot while preserving forward frame progress.
+                // Clamp to avoid overshoot while preserving forward frame progress (don't move behind the frame's pre-correction position).
                 let minPos = SimVec3(
-                    x: min(frameState.transform.position.x, blendedCorrection.transform.position.x),
-                    y: min(frameState.transform.position.y, blendedCorrection.transform.position.y),
-                    z: min(frameState.transform.position.z, blendedCorrection.transform.position.z)
+                    x: min(originalFramePos.x, blendedCorrection.transform.position.x),
+                    y: min(originalFramePos.y, blendedCorrection.transform.position.y),
+                    z: min(originalFramePos.z, blendedCorrection.transform.position.z)
                 )
                 let maxPos = SimVec3(
-                    x: max(frameState.transform.position.x, blendedCorrection.transform.position.x),
-                    y: max(frameState.transform.position.y, blendedCorrection.transform.position.y),
-                    z: max(frameState.transform.position.z, blendedCorrection.transform.position.z)
+                    x: max(originalFramePos.x, blendedCorrection.transform.position.x),
+                    y: max(originalFramePos.y, blendedCorrection.transform.position.y),
+                    z: max(originalFramePos.z, blendedCorrection.transform.position.z)
                 )
                 frameState.transform.position = frameState.transform.position.clamped(min: minPos, max: maxPos)
 

@@ -93,7 +93,7 @@ import Testing
 
     let blendedState = EntityState(snapshotEntity: blended.entities.first!)
     #expect(blendedState.transform.position.x < predictedEntity.transform.position.x)
-    #expect(blendedState.transform.position.x > authoritative.entity(withID: predictedEntity.id)?.entityState.transform.position.x ?? 0)
+    #expect(blendedState.transform.position.x >= authoritative.entity(withID: predictedEntity.id)?.entityState.transform.position.x ?? 0)
 }
 
 @Test func correctionSmootherCarriesForwardFrameProgress() async throws {
