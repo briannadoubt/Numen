@@ -20,6 +20,10 @@ let package = Package(
             name: "Numen",
             targets: ["Numen"]
         ),
+        .executable(
+            name: "NumenServer",
+            targets: ["NumenServer"]
+        ),
     ],
     dependencies: [
         .package(
@@ -90,6 +94,18 @@ let package = Package(
             exclude: ["README.md"],
             swiftSettings: warningsAsErrors
         ),
+        .executableTarget(
+            name: "NumenServer",
+            dependencies: [
+                "NumenCore",
+                "NumenSimulation",
+                "NumenNetwork",
+                "NumenRuntime",
+                .product(name: "Logging", package: "swift-log")
+            ],
+            exclude: ["README.md"],
+            swiftSettings: warningsAsErrors
+        ),
         .testTarget(
             name: "NumenCoreTests",
             dependencies: ["NumenCore"],
@@ -119,6 +135,11 @@ let package = Package(
             resources: [
                 .process("Resources")
             ],
+            swiftSettings: warningsAsErrors
+        ),
+        .testTarget(
+            name: "NumenServerTests",
+            dependencies: ["NumenServer"],
             swiftSettings: warningsAsErrors
         ),
         .testTarget(
