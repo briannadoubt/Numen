@@ -267,14 +267,9 @@ private struct CorrectionSmoother {
 
             guard let blendedCorrection else { return nil }
 
-            if var frameState = frame, let from {
-                let correctionDelta = blendedCorrection.transform.position - from.transform.position
-                let rotationDelta = blendedCorrection.transform.rotation - from.transform.rotation
-                let scaleDelta = blendedCorrection.transform.scale - from.transform.scale
-                frameState.transform.position = frameState.transform.position + correctionDelta
-                frameState.transform.rotation = frameState.transform.rotation.adding(rotationDelta)
-                frameState.transform.scale = frameState.transform.scale + scaleDelta
-                return WorldSnapshot.EntityState(entity: frameState.id, components: frameState.makeSnapshotComponents())
+            if frame != nil {
+                // Use the blended correction as the updated frame state to avoid overshooting past authority.
+                return WorldSnapshot.EntityState(entity: blendedCorrection.id, components: blendedCorrection.makeSnapshotComponents())
             }
 
             return WorldSnapshot.EntityState(entity: blendedCorrection.id, components: blendedCorrection.makeSnapshotComponents())
