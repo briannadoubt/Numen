@@ -13,7 +13,6 @@ private struct StandardError: TextOutputStream {
         }
     }
 }
-private let stderrStream = StandardError()
 
 private func runServer(arguments: [String]) async -> Int32 {
     do {
@@ -31,6 +30,7 @@ private func runServer(arguments: [String]) async -> Int32 {
         await lifecycle.run()
         return 0
     } catch {
+        var stderrStream = StandardError()
         print("numen-server error: \(error.localizedDescription)", to: &stderrStream)
         print(ServerCLI.usage(), to: &stderrStream)
         return 1
