@@ -167,10 +167,10 @@ public actor VaporWebSocketTransport: NetworkTransport {
         do {
             payload = try PacketBinaryCodec.decode(data)
         } catch let codecError as PacketBinaryCodec.Error {
-            await transition(to: .disconnected(reason: .codec(codecError)))
+            await disconnect(reason: .codec(codecError))
             return
         } catch {
-            await transition(to: .disconnected(reason: .fatal(description: "decode failed: \(error)")))
+            await disconnect(reason: .fatal(description: "decode failed: \(error)"))
             return
         }
 
