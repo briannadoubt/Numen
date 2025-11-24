@@ -5,7 +5,7 @@ import NumenCore
 /// bandwidth constraints, and ordering guarantees without touching sockets. It
 /// mirrors the production `NetworkTransport` interface so runtime/integration
 /// tests can deterministically exercise higher layers.
-public actor InProcessNetworkTransport: NetworkTransport {
+public actor InProcessNetworkTransport: DiagnosticsCapableNetworkTransport {
     public struct Behavior: Sendable, Equatable {
         public enum Ordering: Sendable, Equatable {
             case preserve
@@ -44,30 +44,10 @@ public actor InProcessNetworkTransport: NetworkTransport {
         }
     }
 
-    public struct Diagnostics: Sendable, Equatable {
-        public var packetsSent: Int = 0
-        public var packetsDelivered: Int = 0
-        public var packetsDropped: Int = 0
-        public var bytesSent: Int = 0
-        public var bytesDelivered: Int = 0
-        public var lastLatency: Duration = .zero
-        public var lastBandwidthDelay: Duration = .zero
-        public var inFlightPackets: Int = 0
-    }
-
-    public enum DiagnosticsEvent: Sendable, Equatable {
-        case scheduled(peer: NetworkPeer, channel: PacketHeader.Channel, delay: Duration, byteCount: Int)
-        case dropped(peer: NetworkPeer, channel: PacketHeader.Channel, reason: DropReason)
-        case delivered(peer: NetworkPeer, channel: PacketHeader.Channel, latency: Duration, byteCount: Int)
-    }
-
-    public enum DropReason: Sendable, Equatable {
-        case simulatedLoss
-        case disconnected
-        case peerUnavailable
-    }
-
-    public typealias DiagnosticsEventHandler = @Sendable (DiagnosticsEvent) async -> Void
+    public typealias Diagnostics = TransportDiagnosticsSnapshot
+    public typealias DiagnosticsEvent = TransportDiagnosticsEvent
+    public typealias DiagnosticsEventHandler = TransportDiagnosticsHandler
+    public typealias DropReason = TransportDiagnosticsEvent.DropReason
 
     public let configuration: NetworkTransportConfiguration
     public let behavior: Behavior
@@ -133,7 +113,7 @@ public actor InProcessNetworkTransport: NetworkTransport {
         diagnosticsHandler = handler
     }
 
-    public func diagnosticsSnapshot() -> Diagnostics {
+    public func diagnosticsSnapshot() async -> Diagnostics {
         diagnostics
     }
 

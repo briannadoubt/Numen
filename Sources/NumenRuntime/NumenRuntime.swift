@@ -109,6 +109,7 @@ public actor NumenEngine {
                 public var timeSyncOffsetMicros: Int64?
                 public var timeSyncRTTMicros: UInt64?
                 public var timeSyncDriftWarning: Bool
+                public var diagnostics: NetworkConnectionDiagnostics?
             }
 
             public struct TimeSync: Sendable, Equatable {
@@ -131,6 +132,7 @@ public actor NumenEngine {
             public var endpoints: [Endpoint]
             public var connections: [Connection]
             public var timeSync: TimeSync?
+            public var diagnosticAlerts: [NetworkDiagnosticsAlert]
         }
 
         public struct Renderer: Sendable, Equatable {
@@ -307,6 +309,12 @@ public actor NumenEngine {
             await self?.handleTransportEvent(event, transportID: transportID)
         }
 
+        if let diagnosticsCapable = transport as? DiagnosticsCapableNetworkTransport {
+            await diagnosticsCapable.setDiagnosticsHandler { [weak self] event in
+                await self?.handleTransportDiagnosticsEvent(event, role: role, transportID)
+            }
+        }
+
         if connectIfNeeded ?? config.networking.autoConnect {
             await transport.connect()
             let state = await transport.currentState()
@@ -346,8 +354,11 @@ public actor NumenEngine {
 
     /// Returns lightweight summaries of subsystem state for diagnostics dashboards or overlays.
     public func subsystemStatus() -> SubsystemStatus {
+        let syncStatus = timeSynchronizer.status(using: { id in networking.peer(for: id) })
+        networking.recordTimeSyncStatus(syncStatus)
+
         var networkingStatus = networking.statusSnapshot()
-        if let syncStatus = timeSynchronizer.status(using: { id in networking.peer(for: id) }) {
+        if let syncStatus {
             networkingStatus.timeSync = SubsystemStatus.Networking.TimeSync(
                 peer: syncStatus.peer,
                 offsetMicros: syncStatus.offsetMicros,
@@ -526,6 +537,41 @@ public actor NumenEngine {
             status: subsystemStatus(),
             lastTick: lastTick
         )
+
+        for alert in snapshot.status.networking.diagnosticAlerts {
+            logger.log(
+                .diagnostics,
+                level: .warning,
+                "network diagnostics alert",
+                metadata: [
+                    "peer": .string(alert.peer?.label ?? "unknown"),
+                    "role": .string(alert.role?.rawValue ?? "unknown"),
+                    "reason": .string(String(describing: alert.reason))
+                ]
+            )
+        }
+
+        if config.debug.enableNetworkTracing,
+           let connection = snapshot.status.networking.connections.first(where: { $0.diagnostics != nil }),
+           let diagnostics = connection.diagnostics {
+            let histogram = diagnostics.latencyHistogram.map { bin in
+                let upper = bin.upperBoundMillis.isInfinite ? "inf" : String(format: "%.0f", bin.upperBoundMillis)
+                return "<\(upper)ms:\(bin.count)>"
+            }.joined(separator: ",")
+            logger.log(
+                .diagnostics,
+                level: .info,
+                "network latency histogram",
+                metadata: [
+                    "peer": .string(connection.remotePeer?.label ?? "unknown"),
+                    "p95": .string(diagnostics.latencyP95Millis.map { String(format: "%.1f", $0) } ?? "n/a"),
+                    "jitter": .string(diagnostics.jitterMillis.map { String(format: "%.1f", $0) } ?? "n/a"),
+                    "loss": .string(String(format: "%.3f", diagnostics.packetLoss)),
+                    "histogram": .string(histogram)
+                ]
+            )
+        }
+
         dispatchDiagnostics(snapshot)
     }
 
@@ -588,6 +634,14 @@ public actor NumenEngine {
         case .latencySample(let sample):
             networking.recordLatencySample(sample)
         }
+    }
+
+    private func handleTransportDiagnosticsEvent(
+        _ event: TransportDiagnosticsEvent,
+        role: NetworkConfiguration.EndpointRole,
+        _ transportID: ObjectIdentifier
+    ) async {
+        networking.recordDiagnosticsEvent(event, role: role)
     }
 
     private func handleInboundPacket(_ context: NetworkPacketContext, transportID: ObjectIdentifier) async {
@@ -1376,6 +1430,7 @@ private struct SimulationSubsystem {
         private var pendingCommandBacklog: Int
         private var pendingSnapshots: [ObjectIdentifier: PendingSnapshot]
         var localAuthorityPlayerID: PlayerID?
+        private var diagnosticsTracker: NetworkDiagnosticsTracker
         private let resendBaseIntervalTicks: UInt16 = 2
         private let maxResendBackoffExponent: Int = 5
         let noAcknowledgementSequence: UInt32 = .max
@@ -1395,10 +1450,12 @@ private struct SimulationSubsystem {
         self.pendingCommandBacklog = 0
         self.pendingSnapshots = [:]
         self.localAuthorityPlayerID = nil
+        self.diagnosticsTracker = NetworkDiagnosticsTracker(configuration: configuration.diagnostics)
     }
 
     mutating func refreshHandles() {
         handles = Self.makeHandleSnapshot(configuration: configuration)
+        diagnosticsTracker.reset()
     }
 
     mutating func registerTransport(
@@ -1696,6 +1753,20 @@ private struct SimulationSubsystem {
 
     mutating func recordLatencySample(_ event: NetworkLatencyEvent) {
         latestLatencySample = event
+        let role = transports.values.first(where: { $0.remotePeer == event.peer })?.role ?? .commands
+        diagnosticsTracker.recordLatencySample(event, role: role)
+    }
+
+    mutating func recordDiagnosticsEvent(_ event: TransportDiagnosticsEvent, role: NetworkConfiguration.EndpointRole) {
+        diagnosticsTracker.record(event, role: role)
+    }
+
+    mutating func recordTimeSyncStatus(_ status: TimeSyncStatus?) {
+        diagnosticsTracker.recordDrift(status)
+    }
+
+    func diagnosticsSnapshot() -> NetworkDiagnosticsSnapshot {
+        diagnosticsTracker.snapshot()
     }
 
     var snapshotPolicy: NetworkConfiguration.SnapshotBroadcastConfiguration {
@@ -1816,7 +1887,8 @@ private struct SimulationSubsystem {
                 lastCompressionRatio: tracked.lastCompressionRatio,
                 timeSyncOffsetMicros: nil,
                 timeSyncRTTMicros: nil,
-                timeSyncDriftWarning: false
+                timeSyncDriftWarning: false,
+                diagnostics: nil
             )
         }
 
@@ -1836,9 +1908,18 @@ private struct SimulationSubsystem {
                     lastCompressionRatio: nil,
                     timeSyncOffsetMicros: nil,
                     timeSyncRTTMicros: nil,
-                    timeSyncDriftWarning: false
+                    timeSyncDriftWarning: false,
+                    diagnostics: nil
                 )
             )
+        }
+
+        let diagnostics = diagnosticsSnapshot()
+        connections = connections.map { connection in
+            guard let peer = connection.remotePeer else { return connection }
+            var updated = connection
+            updated.diagnostics = diagnostics.connections[peer.id]
+            return updated
         }
 
         return NumenEngine.SubsystemStatus.Networking(
@@ -1846,7 +1927,9 @@ private struct SimulationSubsystem {
             autoConnect: configuration.autoConnect,
             supportsPeerToPeerFallback: configuration.supportsPeerToPeerFallback,
             endpoints: endpoints,
-            connections: connections
+            connections: connections,
+            timeSync: nil,
+            diagnosticAlerts: diagnostics.alerts
         )
     }
 
