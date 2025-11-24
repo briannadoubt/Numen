@@ -728,16 +728,18 @@ public actor NumenEngine {
             return
         }
 
+        let receiveTime = timeSyncElapsed
+
         if let estimate = timeSynchronizer.ingestResponse(
             from: peer.id,
             packet: packet,
-            receivedAt: timeSyncElapsed
+            receivedAt: receiveTime
         ) {
-            let shifted = Int64(timeSyncElapsed.rawValue) + Int64(estimate.offsetMicros)
+            let shifted = Int64(receiveTime.rawValue) + Int64(estimate.offsetMicros)
             timeSyncElapsed = SimTime(rawValue: UInt64(max(Int64(0), shifted)))
             timeSynchronizer.setElapsed(timeSyncElapsed)
             var enrichedSample = packet.latencySample
-            enrichedSample.localReceivedAt = timeSyncElapsed
+            enrichedSample.localReceivedAt = receiveTime
             networking.recordLatencySample(.init(peer: peer, sample: enrichedSample))
 
             let status = TimeSyncStatus(
