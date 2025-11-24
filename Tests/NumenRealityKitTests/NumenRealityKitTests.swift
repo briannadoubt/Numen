@@ -1,5 +1,6 @@
 // RealityKit UI tests are expensive and crash in headless SwiftPM runners; enable with -DNUMEN_ENABLE_REALITYKIT_TESTS.
 #if NUMEN_ENABLE_REALITYKIT_TESTS
+import Foundation
 import NumenCore
 import NumenRuntime
 import Testing
