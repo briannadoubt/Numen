@@ -290,12 +290,13 @@ public actor InProcessNetworkTransport: DiagnosticsCapableNetworkTransport {
         delay: Duration,
         latency: Duration
     ) {
+        let clock = self.clock
         let identifier = UUID()
         let sender = configuration.localPeer
-        let task: Task<Void, Never> = Task(priority: .userInitiated) { [weak self, destination, packet, destinationPeer, latency, sender, delay] in
+        let task: Task<Void, Never> = Task(priority: .userInitiated) { [weak self, destination, packet, destinationPeer, latency, sender, delay, clock] in
             if delay > .zero {
                 do {
-                    try await sleepNanoseconds(delay)
+                    try await clock.sleep(until: clock.now.advanced(by: delay))
                 } catch {
                     await self?.handleDeliveryCancellation(
                         from: identifier,
@@ -397,25 +398,6 @@ private extension InProcessNetworkTransport.Behavior {
         let delta = (rng.nextFraction() * 2.0) - 1.0
         return Duration.seconds(delta * amplitude)
     }
-}
-
-/// Avoid relying on platform-specific Duration sleep resolution by converting to nanoseconds manually.
-private func sleepNanoseconds(_ duration: Duration) async throws {
-    let components = duration.components
-    let seconds = components.seconds
-    let attoseconds = components.attoseconds
-    let nanosFromAttos = attoseconds / 1_000_000_000
-
-    let totalNanos = seconds.multipliedReportingOverflow(by: 1_000_000_000)
-    let nanosValue: Int64
-    if totalNanos.overflow || totalNanos.partialValue < 0 {
-        nanosValue = Int64.max
-    } else {
-        let sum = totalNanos.partialValue + nanosFromAttos
-        nanosValue = sum < 0 ? 0 : sum
-    }
-
-    try await Task.sleep(nanoseconds: UInt64(nanosValue))
 }
 
 private struct SeededRandomGenerator: RandomNumberGenerator, Sendable {
