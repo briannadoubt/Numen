@@ -190,6 +190,7 @@ public actor InProcessNetworkTransport: DiagnosticsCapableNetworkTransport {
 
         if behavior.shouldDrop(using: &rng) {
             diagnostics.packetsDropped += 1
+            diagnostics.inFlightPackets = max(0, diagnostics.inFlightPackets - 1)
             await emitDiagnostics(.dropped(peer: destinationPeer, channel: packet.channel, reason: .simulatedLoss))
             return
         }
