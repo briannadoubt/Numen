@@ -1,0 +1,84 @@
+# NumenServer
+
+Headless executable that boots `NumenEngine` in dedicated-server mode with optional CLI overrides.
+
+## Building & Running
+- macOS (native): `make ACTION=run TARGET=NumenServer`
+- Linux (container/VM): `make ACTION=run TARGET=NumenServer PLATFORM=linux`
+- Direct SwiftPM: `swift run --disable-sandbox --target NumenServer -- --tick-rate 30 --commands udp://0.0.0.0:9700`
+
+## Configuration
+- Default config: `EngineConfiguration.defaultDedicatedServer` (renderer + prediction disabled).
+- Provide a JSON config: `--config path/to/config.json`
+- Override on the CLI:
+  - `--tick-rate <hz>`
+  - `--commands <endpoint>`
+  - `--snapshots <endpoint>`
+  - `--time-sync <endpoint>`
+  - `--log-level trace|debug|info|warning|error|silent`
+- Endpoints accept `udp://host:port`, `tcp://host:port`, `ws://host:port/path`, or `host:port` (defaults to UDP).
+
+### Sample config
+```json
+{
+  "simulation": {"ticksPerSecond": 30, "interpolationDelayTicks": 0, "maxStepBatchesPerFrame": 4, "jitterBufferTicks": 6},
+  "prediction": {"isPredictionEnabled": false, "allowsStateReconciliation": false, "maxPredictionTicks": 0, "reconciliationLookbackTicks": 0, "correctionSmoothingTicks": 0, "correctionPositionThreshold": 0.0},
+  "networking": {
+    "authorityMode": "dedicatedServer",
+    "commandEndpoint": {"host": "0.0.0.0", "port": 9700, "transport": "udp"},
+    "snapshotEndpoint": {"host": "0.0.0.0", "port": 9701, "transport": "udp"},
+    "timeSyncEndpoint": {"host": "0.0.0.0", "port": 9702, "transport": "udp"},
+    "autoConnect": true,
+    "supportsPeerToPeerFallback": false,
+    "snapshotBroadcast": {"maxBytesPerTick": 65536}
+  },
+  "renderer": {"isRendererEnabled": false, "automaticallyCreatesDefaultScene": false, "interpolationDelayTicks": 0, "callbackDispatch": "detached"},
+  "debug": {"logVerbosity": "info", "enableDeterminismChecks": true, "enableNetworkTracing": true, "enableRuntimeMetrics": true}
+}
+```
+
+## Deployment snippets
+
+### systemd (Linux)
+`/etc/systemd/system/numen-server.service`
+```ini
+[Unit]
+Description=Numen dedicated server
+After=network.target
+
+[Service]
+Type=simple
+User=numen
+WorkingDirectory=/opt/numen
+ExecStart=/opt/numen/.build/release/NumenServer --config /opt/numen/config/server.json
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+### launchd (macOS)
+`~/Library/LaunchAgents/com.numen.server.plist`
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <key>Label</key><string>com.numen.server</string>
+    <key>ProgramArguments</key>
+    <array>
+      <string>/usr/local/bin/NumenServer</string>
+      <string>--config</string>
+      <string>/usr/local/etc/numen/server.json</string>
+    </array>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>StandardOutPath</key><string>/tmp/numen-server.log</string>
+    <key>StandardErrorPath</key><string>/tmp/numen-server.err</string>
+  </dict>
+</plist>
+```
+
+Reload after updates:
+- systemd: `sudo systemctl daemon-reload && sudo systemctl restart numen-server`
+- launchd: `launchctl unload ~/Library/LaunchAgents/com.numen.server.plist && launchctl load ~/Library/LaunchAgents/com.numen.server.plist`

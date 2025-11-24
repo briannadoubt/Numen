@@ -20,6 +20,10 @@ let package = Package(
             name: "Numen",
             targets: ["Numen"]
         ),
+        .executable(
+            name: "NumenServer",
+            targets: ["NumenServer"]
+        ),
     ],
     dependencies: [
         .package(
@@ -86,6 +90,18 @@ let package = Package(
                 "NumenCore",
                 "NumenSimulation",
                 "NumenRuntime"
+            ],
+            exclude: ["README.md"],
+            swiftSettings: warningsAsErrors
+        ),
+        .executableTarget(
+            name: "NumenServer",
+            dependencies: [
+                "NumenCore",
+                "NumenSimulation",
+                "NumenNetwork",
+                "NumenRuntime",
+                .product(name: "Logging", package: "swift-log")
             ],
             exclude: ["README.md"],
             swiftSettings: warningsAsErrors
