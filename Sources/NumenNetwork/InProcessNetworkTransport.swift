@@ -292,12 +292,11 @@ public actor InProcessNetworkTransport: DiagnosticsCapableNetworkTransport {
     ) {
         let identifier = UUID()
         let sender = configuration.localPeer
-        let sleepClock = clock
-
-        let task: Task<Void, Never> = Task(priority: .userInitiated) { [weak self, destination, packet, destinationPeer, latency, sender, sleepClock, delay] in
+        let task: Task<Void, Never> = Task(priority: .userInitiated) { [weak self, destination, packet, destinationPeer, latency, sender, delay] in
             if delay > .zero {
-                let deadline = sleepClock.now.advanced(by: delay)
-                if (try? await sleepClock.sleep(until: deadline)) == nil {
+                do {
+                    try await Task.sleep(for: delay)
+                } catch {
                     await self?.handleDeliveryCancellation(
                         from: identifier,
                         packet: packet,
