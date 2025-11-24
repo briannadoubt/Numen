@@ -47,6 +47,11 @@ struct ServerConfigurationResolver {
 
 struct LoggingBootstrapper {
     static func bootstrap(verbosity: DebugConfiguration.Verbosity?) {
+        if verbosity == .silent {
+            LoggingSystem.bootstrap { _ in SwiftLogNoOpLogHandler() }
+            return
+        }
+
         LoggingSystem.bootstrap { label in
             var handler = StreamLogHandler.standardOutput(label: label)
             if let level = Logger.Level(verbosity: verbosity) {
