@@ -16,12 +16,14 @@ public enum NetworkTransportError: Error, Equatable, Sendable {
     case fatal(description: String)
     case codec(PacketBinaryCodec.Error)
     case validation(PacketValidationError)
+    case tlsFailure(description: String)
+    case authenticationFailed(description: String)
 
     /// Indicates whether the error can be retried without rebuilding the
     /// transport (e.g. packet drops, congestion backoffs, reconnection loops).
     public var isRecoverable: Bool {
         switch self {
-        case .notConnected, .peerUnavailable, .recoverable, .codec, .validation:
+        case .notConnected, .peerUnavailable, .recoverable, .codec, .validation, .tlsFailure, .authenticationFailed:
             return true
         case .fatal:
             return false

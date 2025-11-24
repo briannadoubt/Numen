@@ -46,20 +46,27 @@ final class MockWebSocketConnection: WebSocketConnection, @unchecked Sendable {
 struct LoopbackIO {
     let hostSocket: MockWebSocketConnection
     let clientSocket: MockWebSocketConnection
+    var failTLS: Bool
+    var authValidator: VaporWebSocketSecurity.AuthValidator?
 
-    init() {
+    init(failTLS: Bool = false, authValidator: VaporWebSocketSecurity.AuthValidator? = nil) {
         hostSocket = MockWebSocketConnection()
         clientSocket = MockWebSocketConnection()
         hostSocket.peer = clientSocket
         clientSocket.peer = hostSocket
+        self.failTLS = failTLS
+        self.authValidator = authValidator
     }
 
     var io: IO {
         IO(
-            connectClient: { _, _, onConnect in
+            connectClient: { _, _, security, onConnect in
+                if security.tls.requiresTLS && failTLS {
+                    throw NetworkTransportError.tlsFailure(description: "loopback tls failure")
+                }
                 onConnect(clientSocket)
             },
-            startServer: { app, _, _, _, onConnect in
+            startServer: { app, _, _, _, _, onConnect in
                 let req = Request(application: app, on: app.eventLoopGroup.any())
                 onConnect(req, hostSocket)
                 app.shutdown()

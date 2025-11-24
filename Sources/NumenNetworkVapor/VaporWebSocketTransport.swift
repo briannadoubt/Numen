@@ -15,6 +15,7 @@ public actor VaporWebSocketTransport: NetworkTransport {
 
     public let configuration: NetworkTransportConfiguration
     public let mode: Mode
+    public let security: VaporWebSocketSecurity
 
     private var eventHandler: NetworkTransportEventHandler?
     private var state: NetworkConnectionState = .idle
@@ -29,9 +30,10 @@ public actor VaporWebSocketTransport: NetworkTransport {
     // Simple backpressure control
     private let sendSemaphore = AsyncSemaphore(value: 32)
 
-    public init(configuration: NetworkTransportConfiguration, mode: Mode, io: IO = .live) {
+    public init(configuration: NetworkTransportConfiguration, mode: Mode, security: VaporWebSocketSecurity = VaporWebSocketSecurity(), io: IO = .live) {
         self.configuration = configuration
         self.mode = mode
+        self.security = security
         self.io = io
     }
 
@@ -108,19 +110,28 @@ public actor VaporWebSocketTransport: NetworkTransport {
     // MARK: - Private helpers
 
     private func connectClient(to url: URL) async {
+        if security.tls.requiresTLS && url.scheme?.lowercased() != "wss" {
+            await transition(to: .disconnected(reason: .tlsFailure(description: "TLS required but URL is not wss")))
+            return
+        }
         let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
         do {
             try await io.connectClient(
                 url,
                 group.next(),
+                security,
                 { [weak self] ws in
-                    Task { [weak self] in await self?.installWebSocket(ws, remoteLabel: url.host ?? "remote") }
+                    Task { [weak self] in await self?.installWebSocket(ws, remoteLabel: url.host ?? "remote", request: nil) }
                 }
             )
             eventLoopGroup = group
         } catch {
             try? await shutdown(group)
-            await transition(to: .disconnected(reason: .peerUnavailable))
+            if let transportError = error as? NetworkTransportError {
+                await transition(to: .disconnected(reason: transportError))
+            } else {
+                await transition(to: .disconnected(reason: .peerUnavailable))
+            }
         }
     }
 
@@ -128,14 +139,19 @@ public actor VaporWebSocketTransport: NetworkTransport {
         let app = Application(.production)
         application = app
         do {
+            if let tls = try security.tls.makeServerTLSConfiguration() {
+                app.http.server.configuration.tlsConfiguration = tls
+            }
+
             let running = try await io.startServer(
                 app,
                 host,
                 port,
                 path,
+                security,
                 { [weak self] req, ws in
                     let label = req.remoteAddress?.description ?? "client"
-                    Task { [weak self] in await self?.installWebSocket(ws, remoteLabel: label) }
+                    Task { [weak self] in await self?.installWebSocket(ws, remoteLabel: label, request: req) }
                 }
             )
             self.application = app
@@ -143,11 +159,35 @@ public actor VaporWebSocketTransport: NetworkTransport {
         } catch {
             app.shutdown()
             application = nil
-            await transition(to: .disconnected(reason: .fatal(description: "server start failed: \(error)")))
+            if let tlsError = error as? VaporWebSocketTLSConfiguration.TLSConfigurationError {
+                await transition(to: .disconnected(reason: .tlsFailure(description: "tls configuration failed: \(tlsError)")))
+            } else if let transportError = error as? NetworkTransportError {
+                await transition(to: .disconnected(reason: transportError))
+            } else {
+                await transition(to: .disconnected(reason: .fatal(description: "server start failed: \(error)")))
+            }
         }
     }
 
-    private func installWebSocket(_ ws: WebSocketConnection, remoteLabel: String) async {
+    private func installWebSocket(_ ws: WebSocketConnection, remoteLabel: String, request: Request?) async {
+        if let validator = security.authValidator {
+            let headers = request?.headers.reduce(into: [String: String]()) { dict, pair in
+                dict[pair.name] = pair.value
+            } ?? [:]
+            let metadata = VaporWebSocketSecurity.IncomingRequestMetadata(
+                headers: headers,
+                path: request?.url.path ?? "/",
+                peerDescription: remoteLabel
+            )
+            do {
+                try await validator(metadata)
+            } catch {
+                try? await ws.close()
+                await dropConnection(reason: .authenticationFailed(description: "auth rejected: \(error)"))
+                return
+            }
+        }
+
         webSocket = ws
         let peer = NetworkPeer(label: remoteLabel)
         await transition(to: .connected(peer: peer))
@@ -220,16 +260,18 @@ public actor VaporWebSocketTransport: NetworkTransport {
 // MARK: - IO wrappers
 
 public struct IO: Sendable {
-    public var connectClient: @Sendable (URL, EventLoop, @escaping @Sendable (WebSocketConnection) -> Void) async throws -> Void
-    public var startServer: @Sendable (Application, String, Int, String, @escaping @Sendable (Request, WebSocketConnection) -> Void) async throws -> ServerHandle
+    public var connectClient: @Sendable (URL, EventLoop, VaporWebSocketSecurity, @escaping @Sendable (WebSocketConnection) -> Void) async throws -> Void
+    public var startServer: @Sendable (Application, String, Int, String, VaporWebSocketSecurity, @escaping @Sendable (Request, WebSocketConnection) -> Void) async throws -> ServerHandle
 
     public static let live = IO(
-        connectClient: { url, loop, onConnect in
-            _ = try await WebSocket.connect(to: url.absoluteString, on: loop) { ws in
+        connectClient: { url, loop, security, onConnect in
+            var headers = HTTPHeaders()
+            for (key, value) in security.outgoingHeaders { headers.add(name: key, value: value) }
+            _ = try await WebSocket.connect(to: url.absoluteString, headers: headers, on: loop) { ws in
                 onConnect(VaporWebSocketConnection(ws))
             }
         },
-        startServer: { app, host, port, path, onConnect in
+        startServer: { app, host, port, path, security, onConnect in
             app.http.server.configuration.hostname = host
             app.http.server.configuration.port = port
             var components = path.split(separator: "/").map { PathComponent.constant(String($0)) }

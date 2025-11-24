@@ -50,13 +50,81 @@ struct VaporWebSocketTransportTests {
         await clientTransport.disconnect()
         await hostTransport.disconnect()
     }
+
+    @Test func tlsFailureSurfacesAsDisconnectedState() async throws {
+        let loopback = LoopbackIO(failTLS: true)
+        let security = VaporWebSocketSecurity(tls: VaporWebSocketTLSConfiguration(requiresTLS: true))
+
+        let hostTransport = VaporWebSocketTransport(
+            configuration: NetworkTransportConfiguration(role: .host, label: "host"),
+            mode: .server(host: "localhost", port: 8081),
+            security: security,
+            io: loopback.io
+        )
+
+        let recorder = EventRecorder()
+        await hostTransport.setEventHandler { event in await recorder.append(event) }
+
+        await hostTransport.connect()
+        try await Task.sleep(nanoseconds: 10_000_000)
+
+        if case let .disconnected(reason?) = await recorder.lastState() {
+            switch reason {
+            case .tlsFailure:
+                break
+            default:
+                Issue.record("Expected tlsFailure, got \(reason)")
+            }
+        } else {
+            Issue.record("Transport did not transition to disconnected after TLS failure")
+        }
+    }
+
+    @Test func authValidatorCanRejectConnection() async throws {
+        enum AuthError: Error { case rejected }
+
+        let loopback = LoopbackIO(authValidator: { _ in throw AuthError.rejected })
+        let security = VaporWebSocketSecurity(authValidator: { metadata in
+            if metadata.headers["Authorization"] == nil {
+                throw AuthError.rejected
+            }
+        })
+
+        let hostTransport = VaporWebSocketTransport(
+            configuration: NetworkTransportConfiguration(role: .host, label: "host"),
+            mode: .server(host: "localhost", port: 8082),
+            security: security,
+            io: loopback.io
+        )
+
+        let recorder = EventRecorder()
+        await hostTransport.setEventHandler { event in await recorder.append(event) }
+
+        await hostTransport.connect()
+        try await Task.sleep(nanoseconds: 10_000_000)
+
+        if case let .disconnected(reason?) = await recorder.lastState() {
+            switch reason {
+            case .authenticationFailed:
+                break
+            default:
+                Issue.record("Expected authenticationFailed, got \(reason)")
+            }
+        } else {
+            Issue.record("Transport did not transition to disconnected after auth rejection")
+        }
+    }
 }
 
 actor EventRecorder {
     private var events: [NetworkTransportEvent] = []
+    private var states: [NetworkConnectionState] = []
 
     func append(_ event: NetworkTransportEvent) {
         events.append(event)
+        if case let .stateChanged(state) = event {
+            states.append(state)
+        }
     }
 
     func containsPacket(for channel: PacketHeader.Channel) -> Bool {
@@ -66,5 +134,9 @@ actor EventRecorder {
             }
         }
         return false
+    }
+
+    func lastState() -> NetworkConnectionState? {
+        states.last
     }
 }
