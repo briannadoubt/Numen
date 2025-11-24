@@ -163,12 +163,6 @@ public actor InProcessNetworkTransport: DiagnosticsCapableNetworkTransport {
         let destination = peer
         let destinationPeer = destination.configuration.localPeer
 
-        if behavior.shouldDrop(using: &rng) {
-            diagnostics.packetsDropped += 1
-            await emitDiagnostics(.dropped(peer: destinationPeer, channel: packet.channel, reason: .simulatedLoss))
-            return
-        }
-
         let baseline = clock.now
         let latencyDelay = behavior.latencyDelay(using: &rng)
         let bandwidthDelay = bandwidthDelay(for: packet.byteCount, baseline: baseline)
@@ -193,6 +187,12 @@ public actor InProcessNetworkTransport: DiagnosticsCapableNetworkTransport {
                 byteCount: packet.byteCount
             )
         )
+
+        if behavior.shouldDrop(using: &rng) {
+            diagnostics.packetsDropped += 1
+            await emitDiagnostics(.dropped(peer: destinationPeer, channel: packet.channel, reason: .simulatedLoss))
+            return
+        }
 
         scheduleDelivery(
             packet: packet,
