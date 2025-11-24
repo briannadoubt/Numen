@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
-IMAGE="swiftlang/swift:6.2"
+IMAGE="swiftlang/swift:nightly-6.2-bookworm"
 WORKDIR="/workspace"
 ROOT=$(pwd)
 
 echo "▶ Pulling $IMAGE..."
-docker pull "$IMAGE"
+container image pull "$IMAGE"
 
 echo "▶ Running swift test inside container"
-docker run --rm \
-  -v "$ROOT":"$WORKDIR" \
+container run \
+  --memory 8G \
+  --cpus 6 \
+  --volume "$ROOT":"$WORKDIR" \
   -w "$WORKDIR" \
+  --env SWIFTPM_BUILD_FLAGS="--jobs 2" \
   "$IMAGE" \
-  bash -lc "swift test"
+  /opt/swift/6.2/usr/bin/swift test

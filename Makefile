@@ -175,7 +175,7 @@ case "$$PLATFORM" in \
     fi;; \
   linux) \
     if [ "$(shell uname -s)" = "Darwin" ]; then \
-      echo "▶ Running in Docker (swiftlang/swift:6.2) for Linux target"; \
+      echo "▶ Running in container (swiftlang/swift:6.2) for Linux target"; \
       ./Scripts/test-linux-container.sh; \
     else \
       dispatch_swift "$$ACTION" "$$TARGET"; \
