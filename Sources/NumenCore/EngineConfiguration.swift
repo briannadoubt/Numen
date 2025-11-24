@@ -189,6 +189,46 @@ public struct NetworkConfiguration: Sendable, Codable, Equatable {
         }
     }
 
+    /// Thresholds and rolling windows for runtime network diagnostics. These values drive
+    /// histogram buckets, alerting, and smoothing within the runtime layer.
+    @frozen
+    public struct DiagnosticsConfiguration: Sendable, Codable, Equatable {
+        /// Number of recent latency samples to keep per connection when computing percentiles.
+        public var historyDepth: Int
+
+        /// Upper-bound bucket edges (in milliseconds) used to build latency histograms.
+        public var histogramBucketsMillis: [Double]
+
+        /// P95 latency threshold (in milliseconds) that will raise a warning alert.
+        public var latencyWarningMillis: Double
+
+        /// Jitter threshold (in milliseconds) computed as the average absolute delta between
+        /// consecutive latency samples.
+        public var jitterWarningMillis: Double
+
+        /// Packet loss ratio (0-1) after which a warning alert is emitted.
+        public var packetLossWarning: Double
+
+        /// Tick drift magnitude (in microseconds) that should trigger a warning.
+        public var driftWarningMicros: Int64
+
+        public init(
+            historyDepth: Int = 64,
+            histogramBucketsMillis: [Double] = [5, 10, 20, 40, 80, 160],
+            latencyWarningMillis: Double = 80,
+            jitterWarningMillis: Double = 20,
+            packetLossWarning: Double = 0.05,
+            driftWarningMicros: Int64 = 30_000
+        ) {
+            self.historyDepth = max(1, historyDepth)
+            self.histogramBucketsMillis = histogramBucketsMillis.sorted()
+            self.latencyWarningMillis = max(0, latencyWarningMillis)
+            self.jitterWarningMillis = max(0, jitterWarningMillis)
+            self.packetLossWarning = min(max(packetLossWarning, 0), 1)
+            self.driftWarningMicros = max(0, driftWarningMicros)
+        }
+    }
+
     public var authorityMode: EngineAuthorityMode
     public var commandEndpoint: NetworkEndpoint?
     public var snapshotEndpoint: NetworkEndpoint?
@@ -198,6 +238,7 @@ public struct NetworkConfiguration: Sendable, Codable, Equatable {
     public var supportsPeerToPeerFallback: Bool
     public var dedicatedServer: DedicatedServerOptions?
     public var snapshotBroadcast: SnapshotBroadcastConfiguration
+    public var diagnostics: DiagnosticsConfiguration
 
     public init(
         authorityMode: EngineAuthorityMode = .singlePlayer,
@@ -208,7 +249,8 @@ public struct NetworkConfiguration: Sendable, Codable, Equatable {
         autoConnect: Bool = true,
         supportsPeerToPeerFallback: Bool = true,
         dedicatedServer: DedicatedServerOptions? = nil,
-        snapshotBroadcast: SnapshotBroadcastConfiguration = SnapshotBroadcastConfiguration()
+        snapshotBroadcast: SnapshotBroadcastConfiguration = SnapshotBroadcastConfiguration(),
+        diagnostics: DiagnosticsConfiguration = DiagnosticsConfiguration()
     ) {
         self.authorityMode = authorityMode
         self.commandEndpoint = commandEndpoint
@@ -219,6 +261,7 @@ public struct NetworkConfiguration: Sendable, Codable, Equatable {
         self.supportsPeerToPeerFallback = supportsPeerToPeerFallback
         self.dedicatedServer = dedicatedServer
         self.snapshotBroadcast = snapshotBroadcast
+        self.diagnostics = diagnostics
     }
 
     public func endpoint(for role: EndpointRole) -> NetworkEndpoint? {
@@ -240,6 +283,7 @@ public struct NetworkConfiguration: Sendable, Codable, Equatable {
         case supportsPeerToPeerFallback
         case dedicatedServer
         case snapshotBroadcast
+        case diagnostics
     }
 
     public init(from decoder: Decoder) throws {
@@ -253,6 +297,7 @@ public struct NetworkConfiguration: Sendable, Codable, Equatable {
         supportsPeerToPeerFallback = try container.decode(Bool.self, forKey: .supportsPeerToPeerFallback)
         dedicatedServer = try container.decodeIfPresent(DedicatedServerOptions.self, forKey: .dedicatedServer)
         snapshotBroadcast = try container.decodeIfPresent(SnapshotBroadcastConfiguration.self, forKey: .snapshotBroadcast) ?? SnapshotBroadcastConfiguration()
+        diagnostics = try container.decodeIfPresent(DiagnosticsConfiguration.self, forKey: .diagnostics) ?? DiagnosticsConfiguration()
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -266,6 +311,7 @@ public struct NetworkConfiguration: Sendable, Codable, Equatable {
         try container.encode(supportsPeerToPeerFallback, forKey: .supportsPeerToPeerFallback)
         try container.encodeIfPresent(dedicatedServer, forKey: .dedicatedServer)
         try container.encode(snapshotBroadcast, forKey: .snapshotBroadcast)
+        try container.encode(diagnostics, forKey: .diagnostics)
     }
 
     public mutating func setEndpoint(_ endpoint: NetworkEndpoint?, for role: EndpointRole) {
