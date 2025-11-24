@@ -265,7 +265,13 @@ private struct CorrectionSmoother {
                 blendedCorrection = nil
             }
 
-            guard let blendedCorrection else { return nil }
+            guard let blendedCorrection else {
+                // If there's no correction for this entity but it exists in the current frame, pass it through untouched.
+                if let frameState = frame {
+                    return WorldSnapshot.EntityState(entity: frameState.id, components: frameState.makeSnapshotComponents())
+                }
+                return nil
+            }
             if var frameState = frame, let from {
                 let originalFramePos = frameState.transform.position
                 let correctionDelta = blendedCorrection.transform.position - from.transform.position

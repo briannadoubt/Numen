@@ -144,3 +144,56 @@ import Testing
     #expect(abs(blendedState.transform.position.x - expectedBlend) < 0.0001)
     #expect(blendedState.transform.position.x > framePosition)
 }
+
+@Test func smoothingPreservesNewEntitiesWithoutCorrections() async throws {
+    let parameters = WorldState.Parameters(simulation: SimulationConfiguration())
+
+    var predicted = WorldState(parameters: parameters)
+    var predictedEntity = EntityState(id: EntityID(21))
+    predictedEntity.transform.position = SimVec3(x: 0, y: 0, z: 0)
+    predicted.upsert(entity: WorldState.Entity(state: predictedEntity))
+    predicted.synchronizeClock(tick: .zero, timestamp: .zero)
+
+    var authoritative = predicted
+    _ = authoritative.modifyEntity(withID: predictedEntity.id) { entity in
+        entity.entityState.transform.position = SimVec3(x: 2, y: 0, z: 0)
+    }
+
+    var reconciler = PredictionReconciler(configuration: PredictionConfiguration(
+        isPredictionEnabled: true,
+        allowsStateReconciliation: true,
+        maxPredictionTicks: 3,
+        reconciliationLookbackTicks: 3,
+        correctionSmoothingTicks: 3,
+        correctionPositionThreshold: 0.001
+    ))
+
+    reconciler.recordPredictedSnapshot(predicted.makeSnapshot())
+    _ = reconciler.reconcile(
+        with: authoritative.makeSnapshot(),
+        targetTick: .zero,
+        parameters: parameters
+    )
+
+    var liveWorld = predicted
+    liveWorld.advanceTick()
+    var newEntity = EntityState(id: EntityID(99))
+    newEntity.transform.position = SimVec3(x: 5, y: 0, z: 0)
+    liveWorld.upsert(entity: WorldState.Entity(state: newEntity))
+
+    guard let blended = reconciler.blendedSnapshot(ifNeededFor: liveWorld.makeSnapshot()) else {
+        Issue.record("Expected smoothing blend with pass-through entities")
+        return
+    }
+
+    let blendedIDs = Set(blended.entities.map { $0.entity })
+    #expect(blendedIDs.contains(predictedEntity.id))
+    #expect(blendedIDs.contains(newEntity.id))
+
+    if let preserved = blended.entities.first(where: { $0.entity == newEntity.id }) {
+        let preservedState = EntityState(snapshotEntity: preserved)
+        #expect(preservedState.transform.position == newEntity.transform.position)
+    } else {
+        Issue.record("Expected new entity to be preserved during smoothing")
+    }
+}
