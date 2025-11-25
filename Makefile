@@ -4,7 +4,7 @@ MODULE_CACHE_DIR ?= $(CURDIR)/.cache/clang/ModuleCache
 SWIFT_SANDBOX_FLAG ?= --disable-sandbox
 
 ACTIONS := build test run test-xcode
-TARGETS := Numen NumenCore NumenNetwork NumenRealityKit NumenRuntime NumenSimulation NumenServer
+TARGETS := Numen NumenCore NumenNetwork NumenRealityKit NumenRuntime NumenSimulation NumenServer NumenServerHarness
 PLATFORMS := mac pad phone tv vision linux
 
 ACTION ?= build

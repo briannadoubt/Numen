@@ -88,3 +88,9 @@ Reload after updates:
 - Headless metrics: with `debug.enableRuntimeMetrics = true` (default for dedicated servers), the server logs aggregated tick-loop metrics every 5s under the `NumenServer.TickLoop` logger—no UI hooks required.
 - For Linux pinning, use `taskset` to keep the event loop on specific cores: `taskset -c 0-3 /opt/numen/.build/release/NumenServer ...`. On macOS, prefer `launchd` `LimitLoadToSessionType` + `LowPriorityIO` keys instead of custom threads.
 - Keep renderer disabled on headless nodes to avoid scheduling variance; use consistent `ticksPerSecond` across host/server during load tests when comparing cadence.
+
+## Headless testing harness
+- Run deterministic server sims in CI: `make ACTION=test TARGET=NumenServerHarness` (or `swift test --filter NumenServerHarness`).
+- Local load sweeps: set `NUMEN_HARNESS_TICKS=<frames>` to lengthen the scripted run (default 10). Example: `NUMEN_HARNESS_TICKS=240 make ACTION=test TARGET=NumenServerHarness`.
+- Network trace capture: set `NUMEN_HARNESS_TRACE_PATH=/tmp/numen-trace.json` to emit renderer frames, diagnostics snapshots, and loop metrics for post-run diffing.
+- The harness seeds a single dedicated-server engine with recorded keyboard inputs (W/W/D/D) and asserts snapshot+delta parity across runs while logging tick duration + resident memory. Extend the script locally by editing `HeadlessServerHarness.CommandScript.baseline()` in `Tests/NumenServerHarness`.
