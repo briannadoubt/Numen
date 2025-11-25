@@ -232,6 +232,8 @@ public actor NumenEngine {
             return
         }
         resetSessionManager()
+        resetNetworkingState()
+        playerRegistry = PlayerRegistry()
         simulation.prepareForRun()
         interpolationBuffer.reset()
         predictionReconciler.reset()
@@ -275,6 +277,8 @@ public actor NumenEngine {
             simulation.resetState()
             networking.refreshHandles()
             resetSessionManager()
+            resetNetworkingState()
+            playerRegistry = PlayerRegistry()
             renderer.markStopped()
             interpolationBuffer.reset()
             loopState.lastFrameInstant = nil
@@ -574,6 +578,10 @@ public actor NumenEngine {
             configuration: config.networking.sessionRouting,
             authenticator: hooks.sessions.authenticator
         )
+    }
+
+    private func resetNetworkingState() {
+        networking.resetRuntimeState()
     }
 
     private func emitDiagnostics(loopSample: RuntimeLoopSample, lastTick: Tick?) {
@@ -1601,6 +1609,39 @@ private struct SimulationSubsystem {
     mutating func refreshHandles() {
         handles = Self.makeHandleSnapshot(configuration: configuration)
         diagnosticsTracker.reset()
+    }
+
+    mutating func resetRuntimeState() {
+        let preservedLocalAuthority = localAuthorityPlayerID
+        peerDirectory.removeAll()
+        baselineTracker = DeltaBaselineTracker()
+        inboundCommands.removeAll()
+        inboundCommandAcks.removeAll()
+        pendingCommandResends.removeAll()
+        inboundSnapshots.removeAll()
+        authoritativeSnapshots.removeAll()
+        latestLatencySample = nil
+        pendingCommandBacklog = 0
+        pendingSnapshots.removeAll()
+        diagnosticsTracker.reset()
+        localAuthorityPlayerID = preservedLocalAuthority
+
+        for id in transports.keys {
+            updateTransport(id) { transport in
+                transport.state = .idle
+                transport.remotePeer = nil
+                transport.remotePlayerID = nil
+                transport.commandSequence = 0
+                transport.snapshotSequence = 0
+                transport.queuedCommands = 0
+                transport.lastAckedTick = .zero
+                transport.lastSnapshotTick = nil
+                transport.lastDivergence = nil
+                transport.bytesSentThisTick = 0
+                transport.lastSnapshotBytes = nil
+                transport.lastCompressionRatio = nil
+            }
+        }
     }
 
     mutating func registerTransport(
