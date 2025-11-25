@@ -253,7 +253,6 @@ struct SessionManager {
                 record.pending.removeValue(forKey: sequence)
             }
 
-            record.lastActivity = now
             sessions[key] = record
         }
 

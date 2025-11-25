@@ -78,6 +78,32 @@ private struct RejectingAuthenticator: PlayerSessionAuthenticator {
     #expect(followUp.commands.isEmpty)
 }
 
+@Test func drainingWithoutActivityDoesNotResetIdleTimer() async throws {
+    let config = NetworkConfiguration.SessionRoutingConfiguration(maxCommandsPerTick: 4, idleTimeoutSeconds: 1)
+    var manager = SessionManager(configuration: config)
+    let clock = ContinuousClock()
+    let now = clock.now
+
+    let peer = NetworkPeer(id: NetworkPeerID(rawValue: UUID(uuidString: "00000000-0000-0000-0000-0000000000AB")!), label: "peer-drain")
+    _ = manager.registerConnection(peer: peer, now: now)
+    _ = manager.ensureAuthenticated(
+        peer: peer,
+        claimedPlayerUUID: peer.id.rawValue,
+        resolvePlayerID: { _ in PlayerID(rawValue: 7) },
+        now: now
+    )
+
+    // Drain periodically without any inbound commands; this should not refresh lastActivity.
+    _ = manager.drainCommands(upTo: Tick(rawValue: 1), now: now + .milliseconds(300))
+    _ = manager.drainCommands(upTo: Tick(rawValue: 2), now: now + .milliseconds(600))
+    _ = manager.drainCommands(upTo: Tick(rawValue: 3), now: now + .milliseconds(900))
+
+    let later = now + .seconds(2)
+    let events = manager.expireIdle(now: later)
+    #expect(events.contains { if case .timedOut = $0 { return true } else { return false } })
+    #expect(events.contains { if case .disconnected = $0 { return true } else { return false } })
+}
+
 @Test func sessionManagerSurfacesAuthenticationFailures() async throws {
     let config = NetworkConfiguration.SessionRoutingConfiguration()
     var manager = SessionManager(configuration: config, authenticator: RejectingAuthenticator())
