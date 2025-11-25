@@ -2,6 +2,18 @@ import Foundation
 import Testing
 @testable import Numen
 
+@Test func engineAcceptsFluentConfiguration() async throws {
+    let configuration = NumenEngine.Configuration.client
+        .transport(.commands, endpoint: NetworkEndpoint(host: "127.0.0.1", port: 9_100, transport: .udp))
+
+    let engine = NumenEngine(configuration: configuration)
+    let descriptor = await engine.descriptor()
+
+    #expect(descriptor.authorityMode == .hostAuthority)
+    #expect(descriptor.rendererEnabled)
+    #expect(descriptor.networkEndpoints.contains { $0.contains("commands") && $0.contains("127.0.0.1:9100") })
+}
+
 @Test func facadeExportsSnapshotDeltaGenerator() async throws {
     var world = WorldState()
     world.upsert(entity: integrationEntity(id: 1, position: 0))

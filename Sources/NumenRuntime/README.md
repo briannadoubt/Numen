@@ -54,6 +54,18 @@ await engine.stop()
 // - `.automatic` uses the main actor when `automaticallyCreatesDefaultScene` is true.
 ```
 
+**High-Level Configuration Builder**
+
+```swift
+let configuration = NumenEngine.Configuration.client
+    .tickRate(90)
+    .transport(.commands, endpoint: .init(host: "192.168.0.42", port: 9_000))
+    .rendererEnabled(true, callbackDispatch: .mainActor)
+    .diagnosticsVerbosity(.debug)
+
+let engine = NumenEngine(configuration: configuration)
+```
+
 **References**
 - project/ARCHITECTURE.md
 - project/ROADMAP.md
