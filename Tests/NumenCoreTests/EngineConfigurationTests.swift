@@ -58,6 +58,22 @@ import Testing
     #expect(config.debug.logVerbosity == .info)
 }
 
+@Test func engineConfigurationDecodesWithoutReplayKey() async throws {
+    let legacyJSON = """
+    {
+        "simulation": {"ticksPerSecond":60,"interpolationDelayTicks":2,"maxStepBatchesPerFrame":2,"jitterBufferTicks":4},
+        "prediction": {"isPredictionEnabled":true,"allowsStateReconciliation":true,"maxPredictionTicks":6,"reconciliationLookbackTicks":12,"correctionSmoothingTicks":2,"correctionPositionThreshold":0.05},
+        "networking": {"authorityMode":"hostAuthority","commandEndpoint":null,"snapshotEndpoint":null,"timeSyncEndpoint":null,"discoveryEndpoint":null,"autoConnect":false,"supportsPeerToPeerFallback":true,"dedicatedServer":null,"snapshotBroadcast":{"maxBytesPerTick":9223372036854775807,"cadenceOverrideTicks":null,"lodFalloffDistance":0,"farDistanceTickStride":1,"prioritizeByProximity":true,"minimumCompressionSavingsRatio":0},"sessionRouting":{"maxCommandsPerTick":32,"idleTimeoutSeconds":15},"diagnostics":{"historyDepth":64,"histogramBucketsMillis":[5,10,20,40,80,160],"latencyWarningMillis":80,"jitterWarningMillis":20,"packetLossWarning":0.05,"driftWarningMicros":30000}},
+        "renderer": {"isRendererEnabled":true,"automaticallyCreatesDefaultScene":true,"interpolationDelayTicks":2,"callbackDispatch":"mainActor","hookIdentifier":null,"despawnGraceTicks":2,"visuals":{"showsSelectionOutlines":true,"showsHitFlashes":true,"showsTrajectoryLines":false,"showsDebugOverlay":true}},
+        "debug": {"logVerbosity":"info","enableDeterminismChecks":true,"enableNetworkTracing":false,"enableRuntimeMetrics":true}
+    }
+    """.data(using: .utf8)!
+
+    let decoded = try JSONDecoder().decode(EngineConfiguration.self, from: legacyJSON)
+    #expect(decoded.replay.isRecordingEnabled == false)
+    #expect(decoded.replay.isPlaybackEnabled == false)
+}
+
 @Test func networkConfigurationDecodesOlderPayloadsWithoutSnapshotBroadcast() async throws {
     let legacyJSON = """
     {

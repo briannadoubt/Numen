@@ -484,4 +484,33 @@ public struct EngineConfiguration: Sendable, Codable, Equatable {
         self.replay = replay
         self.debug = debug
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case simulation
+        case prediction
+        case networking
+        case renderer
+        case replay
+        case debug
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        simulation = try container.decodeIfPresent(SimulationConfiguration.self, forKey: .simulation) ?? SimulationConfiguration()
+        prediction = try container.decodeIfPresent(PredictionConfiguration.self, forKey: .prediction) ?? PredictionConfiguration()
+        networking = try container.decodeIfPresent(NetworkConfiguration.self, forKey: .networking) ?? NetworkConfiguration()
+        renderer = try container.decodeIfPresent(RealityKitHookConfiguration.self, forKey: .renderer) ?? RealityKitHookConfiguration()
+        replay = try container.decodeIfPresent(ReplayConfiguration.self, forKey: .replay) ?? ReplayConfiguration()
+        debug = try container.decodeIfPresent(DebugConfiguration.self, forKey: .debug) ?? DebugConfiguration()
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(simulation, forKey: .simulation)
+        try container.encode(prediction, forKey: .prediction)
+        try container.encode(networking, forKey: .networking)
+        try container.encode(renderer, forKey: .renderer)
+        try container.encode(replay, forKey: .replay)
+        try container.encode(debug, forKey: .debug)
+    }
 }
