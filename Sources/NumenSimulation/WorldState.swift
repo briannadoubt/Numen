@@ -16,6 +16,7 @@ public struct WorldState: Sendable, Equatable {
     public private(set) var tick: Tick
     public private(set) var timestamp: SimTime
     public var collisionSpace: CollisionSpace
+    public var componentRegistry: ComponentRegistry
 
     private var entityStorage: EntityStorage
     private var pendingEvents: [PendingEvent]
@@ -31,6 +32,7 @@ public struct WorldState: Sendable, Equatable {
         self.tick = tick
         self.timestamp = timestamp
         self.collisionSpace = collisionSpace
+        self.componentRegistry = ComponentRegistry()
         self.entityStorage = EntityStorage()
         self.pendingEvents = []
         self.nextEventIdentifier = 0
@@ -96,7 +98,9 @@ public extension WorldState {
     /// diffing or resource cleanup.
     @discardableResult
     mutating func removeEntity(withID id: EntityID) -> Entity? {
-        entityStorage.remove(id: id)
+        guard let removed = entityStorage.remove(id: id) else { return nil }
+        componentRegistry.notifyRemoval(of: removed.components, entity: id, world: &self)
+        return removed
     }
 
     mutating func removeAllEntities() {
@@ -322,8 +326,13 @@ public extension WorldState.Parameters {
 public extension WorldState {
     /// Builds a world from an authoritative `WorldSnapshot`, preserving the
     /// supplied simulation parameters so tick cadence and limits stay stable.
-    static func hydrate(from snapshot: WorldSnapshot, parameters: Parameters = .standard) -> WorldState {
+    static func hydrate(
+        from snapshot: WorldSnapshot,
+        parameters: Parameters = .standard,
+        componentRegistry: ComponentRegistry = ComponentRegistry()
+    ) -> WorldState {
         var world = WorldState(parameters: parameters)
+        world.componentRegistry = componentRegistry
         world.synchronizeClock(tick: snapshot.tick, timestamp: snapshot.timestamp)
         for entity in snapshot.entities {
             world.upsert(entity: Entity(id: entity.entity, components: entity.components))
@@ -334,7 +343,7 @@ public extension WorldState {
     /// Replaces the current world contents with the given authoritative snapshot
     /// while keeping the existing simulation parameters intact.
     mutating func overwrite(with snapshot: WorldSnapshot) {
-        self = WorldState.hydrate(from: snapshot, parameters: parameters)
+        self = WorldState.hydrate(from: snapshot, parameters: parameters, componentRegistry: componentRegistry)
     }
 }
 
