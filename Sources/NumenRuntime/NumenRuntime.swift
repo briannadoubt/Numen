@@ -623,12 +623,10 @@ public actor NumenEngine {
                 hooks.sessions.onJoin?(session)
             case .authenticated(let session):
                 hooks.sessions.onAuthenticated?(session)
-            case .authenticationFailed(let session, let reason):
-                hooks.sessions.onDisconnect?(session)
-                await disconnectTransports(
-                    for: session.peer.id,
-                    reason: .authenticationFailed(description: reason)
-                )
+            case .authenticationFailed:
+                // Authentication failures already emit a follow-up `.disconnected`
+                // event; avoid double-calling disconnect hooks or transport teardown.
+                break
             case .timedOut(let session):
                 hooks.sessions.onTimeout?(session)
                 await disconnectTransports(
