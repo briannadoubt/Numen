@@ -5,6 +5,14 @@ import NumenSimulation
 import Testing
 @testable import NumenRuntime
 
+private struct RejectingAuthenticator: PlayerSessionAuthenticator {
+    static let rejectionReason = "rejected for testing"
+
+    func authenticate(peer: NetworkPeer, claimedPlayerUUID: UUID?) -> PlayerSessionAuthenticatorResult {
+        .rejected(reason: Self.rejectionReason)
+    }
+}
+
 @Test func desktopPresetHooksRealityKit() async throws {
     let config = NumenEngine.Config.defaultDesktop
     #expect(config.renderer.isRendererEnabled)
@@ -279,6 +287,56 @@ import Testing
 
     let status = await engine.subsystemStatus()
     #expect(status.networking.connections.first?.state.isConnected == true)
+}
+
+@Test func hostDisconnectsRejectedSessions() async throws {
+    let (hostTransport, clientTransport) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: NetworkPeer(label: "runtime-host-auth")),
+        clientConfiguration: .init(role: .client, localPeer: NetworkPeer(label: "runtime-client-auth"))
+    )
+
+    let stateRecorder = ConnectionStateRecorder()
+    await clientTransport.setEventHandler { event in
+        if case let .stateChanged(state) = event {
+            await stateRecorder.append(state)
+        }
+    }
+
+    var config = NumenEngine.Config.defaultDesktop
+    config.networking.autoConnect = false
+    let hooks = NumenEngine.Hooks(sessions: .init(authenticator: RejectingAuthenticator()))
+    let engine = NumenEngine(config: config, hooks: hooks)
+
+    await engine.attachTransport(hostTransport, role: .commands, connectIfNeeded: true)
+    await clientTransport.connect()
+
+    let tick = Tick(rawValue: 1)
+    let playerID = PlayerID(rawValue: 1)
+    let command = PlayerCommand(playerID: playerID, tick: tick, issuedAt: .zero)
+    let packet = CommandPacket(
+        tick: tick,
+        sequenceNumber: 1,
+        sender: playerID,
+        commands: [command],
+        predictionWindow: PredictionWindow(
+            lastAuthoritativeTick: tick,
+            predictedTick: tick,
+            predictionHorizon: 1
+        )
+    )
+
+    try await clientTransport.send(NetworkPacket(.commands(packet)))
+
+    guard let finalState = await stateRecorder.waitForDisconnection(timeout: .seconds(1)) else {
+        Issue.record("Expected client transport to disconnect after authentication failure")
+        return
+    }
+
+    let expected = NetworkConnectionState.disconnected(
+        reason: .authenticationFailed(description: RejectingAuthenticator.rejectionReason)
+    )
+
+    #expect(finalState == expected)
 }
 
 @Test func hostAuthorityBroadcastsSnapshotsAndSignalsReconciliation() async throws {
@@ -733,6 +791,28 @@ actor RendererEndpointRecorder {
             try? await Task.sleep(nanoseconds: 1_000_000)
         }
         return descriptors.first
+    }
+}
+
+actor ConnectionStateRecorder {
+    private var states: [NetworkConnectionState] = []
+
+    func append(_ state: NetworkConnectionState) {
+        states.append(state)
+    }
+
+    func waitForDisconnection(timeout: Duration = .milliseconds(500)) async -> NetworkConnectionState? {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+
+        while clock.now < deadline {
+            if let disconnected = states.first(where: { if case .disconnected = $0 { return true } else { return false } }) {
+                return disconnected
+            }
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+
+        return states.first(where: { if case .disconnected = $0 { return true } else { return false } })
     }
 }
 
