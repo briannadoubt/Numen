@@ -19,6 +19,9 @@ RealityKit-based rendering layer that visualizes simulation snapshots without be
 - Visual overlay system (selection outlines, hit flashes, trajectory lines, debug billboards) that
   reads snapshot metadata without mutating authoritative state. Toggle via
   `RealityKitHookConfiguration.visuals`.
+- Debug dashboard: `DebugDashboardRecorder` (headless metrics stream) + `DebugDashboardView`
+  (SwiftUI overlay) to inspect entities, snapshot history, network stats, and tick timelines on
+  macOS/iOS. The recorder also emits JSON for external web dashboards when RealityKit is absent.
 - Camera rig helpers (`CameraRigHelper`) for orbit/chase/free-fly rigs backed by `WorldSnapshot` targets
 
 **Sample RealityKit App**

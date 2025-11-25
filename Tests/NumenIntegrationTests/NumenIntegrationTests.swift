@@ -245,6 +245,27 @@ import Testing
     #expect(maxTick <= latestStatus.simulation.currentTick.rawValue)
 }
 
+@Test func debugDashboardTracksRuntimeProgress() async throws {
+    let recorder = DebugDashboardRecorder(isEnabled: true)
+    let hooks = await recorder.mergedHooks()
+
+    let engine = NumenEngine(config: .singlePlayer, hooks: hooks)
+    _ = await engine.runTestFrames(3)
+
+    await engine.requestRendererSnapshot(label: "dashboard")
+    _ = await engine.runTestFrames(1)
+
+    let state = await recorder.waitForState { !$0.snapshots.isEmpty }
+
+    guard let state else {
+        Issue.record("Dashboard never received snapshot")
+        return
+    }
+
+    #expect(state.snapshots.last?.tick.rawValue ?? 0 > 0)
+    #expect(state.timeline.isEmpty == false)
+}
+
 private func integrationEntity(id: EntityID.RawValue, position: Float) -> WorldState.Entity {
     var state = EntityState(id: EntityID(rawValue: id))
     state.transform.position = SimVec3(x: position, y: 0, z: 0)
