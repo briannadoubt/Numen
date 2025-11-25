@@ -231,6 +231,7 @@ public actor NumenEngine {
             emitError(.invalidTransition(from: state, to: .running))
             return
         }
+        resetSessionManager()
         simulation.prepareForRun()
         interpolationBuffer.reset()
         predictionReconciler.reset()
@@ -273,6 +274,7 @@ public actor NumenEngine {
         case .running, .paused:
             simulation.resetState()
             networking.refreshHandles()
+            resetSessionManager()
             renderer.markStopped()
             interpolationBuffer.reset()
             loopState.lastFrameInstant = nil
@@ -565,6 +567,13 @@ public actor NumenEngine {
                 }
             }
         }
+    }
+
+    private func resetSessionManager() {
+        sessionManager = SessionManager(
+            configuration: config.networking.sessionRouting,
+            authenticator: hooks.sessions.authenticator
+        )
     }
 
     private func emitDiagnostics(loopSample: RuntimeLoopSample, lastTick: Tick?) {

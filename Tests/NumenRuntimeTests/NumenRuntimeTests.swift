@@ -391,6 +391,65 @@ private struct RejectingAuthenticator: PlayerSessionAuthenticator {
     #expect(pendingSequences.isEmpty)
 }
 
+@Test func sessionManagerResetsAcrossStartStop() async throws {
+    var config = NumenEngine.Config.defaultDesktop
+    config.networking.autoConnect = false
+
+    let hostPeer = NetworkPeer(label: "runtime-host-reset")
+    let clientPeer = NetworkPeer(label: "runtime-client-reset")
+
+    let (hostTransport, clientTransport) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: hostPeer),
+        clientConfiguration: .init(role: .client, localPeer: clientPeer)
+    )
+
+    let engine = NumenEngine(config: config)
+    await engine.attachTransport(hostTransport, role: .commands, connectIfNeeded: true)
+    await clientTransport.connect()
+
+    await engine.start()
+
+    let tick = Tick(rawValue: 1)
+    let playerID = PlayerID(rawValue: 1)
+    let metadata = PlayerCommand.AxisMetadata(
+        playerUUID: clientPeer.id.rawValue,
+        sourceDevice: "test-device",
+        sourceElement: "test-element",
+        rawValue: 0,
+        originalTimestamp: 0
+    )
+    let command = PlayerCommand(
+        playerID: playerID,
+        tick: tick,
+        issuedAt: .zero,
+        metadata: metadata
+    )
+
+    let packet = CommandPacket(
+        tick: tick,
+        sequenceNumber: 1,
+        sender: playerID,
+        commands: [command],
+        predictionWindow: PredictionWindow(
+            lastAuthoritativeTick: tick,
+            predictedTick: tick,
+            predictionHorizon: 1
+        )
+    )
+
+    try await clientTransport.send(NetworkPacket(.commands(packet)))
+    try await Task.sleep(for: .milliseconds(10))
+
+    let pendingBeforeStop = await engine.pendingCommandSequences(for: clientPeer.id)
+    #expect(pendingBeforeStop == [1])
+
+    await engine.stop()
+    await engine.start()
+
+    let pendingAfterRestart = await engine.pendingCommandSequences(for: clientPeer.id)
+    #expect(pendingAfterRestart.isEmpty)
+}
+
 @Test func nonCommandTransportDisconnectDoesNotEndSession() async throws {
     var config = NumenEngine.Config.defaultDesktop
     config.networking.autoConnect = false
