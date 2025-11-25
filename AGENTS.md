@@ -3,6 +3,9 @@
 ## Project Structure & Module Organization
 Numen is a single Swift package (`Package.swift`) whose engine layers live under `Sources/<ModuleName>`. Use `Sources/Numen` as the umbrella facade, while `Sources/NumenCore`, `Sources/NumenSimulation`, `Sources/NumenNetwork`, `Sources/NumenRuntime`, and `Sources/NumenRealityKit` each host a focused target. The architecture flows strictly `Axis` → `NumenCore` → `NumenSimulation` → `NumenNetwork` → `NumenRuntime` → `NumenRealityKit` → `Numen` facade, so keep dependencies pointing “downhill.” Cross-module docs and planning artifacts live in `project/` (see `project/ARCHITECTURE.md` and `project/ROADMAP.md`). Integration tests sit in `Tests/NumenIntegrationTests`, mirroring the facade API rather than individual modules.
 
+## Review instructions
+Always check the name of the branch and make sure that all the acceptance criteria is completed.
+
 ## Task Execution Workflow
 - Backlog sequencing is numeric: always work on the card whose filename in `project/**/backlog/` has the lowest leading numeral. If that card is already in `in-progress/`, finish it (move to `done/`) before selecting the next numeral. See `project/phase-1-core-shared-layer/README.md` for per-phase reminders.
 - When given a backlog file path as the first message of a conversation, resolve it relative to the repo root, ensure it still lives under `project/**/backlog/`, and abort if it moved elsewhere.

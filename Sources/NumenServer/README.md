@@ -82,3 +82,9 @@ WantedBy=multi-user.target
 Reload after updates:
 - systemd: `sudo systemctl daemon-reload && sudo systemctl restart numen-server`
 - launchd: `launchctl unload ~/Library/LaunchAgents/com.numen.server.plist && launchctl load ~/Library/LaunchAgents/com.numen.server.plist`
+
+## Tick loop parity & headless tuning
+- `NumenServer` runs the same tick scheduler as the host-authority path in `EngineConfiguration.defaultDesktop`; only the config differs (renderer/prediction disabled, lower default tick rate). The runtime’s `runTestFrames` helper is used by parity tests to ensure scheduling shape stays aligned.
+- Headless metrics: with `debug.enableRuntimeMetrics = true` (default for dedicated servers), the server logs aggregated tick-loop metrics every 5s under the `NumenServer.TickLoop` logger—no UI hooks required.
+- For Linux pinning, use `taskset` to keep the event loop on specific cores: `taskset -c 0-3 /opt/numen/.build/release/NumenServer ...`. On macOS, prefer `launchd` `LimitLoadToSessionType` + `LowPriorityIO` keys instead of custom threads.
+- Keep renderer disabled on headless nodes to avoid scheduling variance; use consistent `ticksPerSecond` across host/server during load tests when comparing cadence.

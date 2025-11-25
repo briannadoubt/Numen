@@ -26,7 +26,21 @@ private func runServer(arguments: [String]) async -> Int32 {
         let configuration = try resolver.resolve(using: cliOptions)
         LoggingBootstrapper.bootstrap(verbosity: cliOptions.logVerbosity ?? configuration.debug.logVerbosity)
 
-        let lifecycle = ServerLifecycle(engine: NumenEngine(config: configuration))
+        var hooks = NumenEngine.Hooks()
+        let metricsReporter: ServerMetricsReporter?
+        if configuration.debug.enableRuntimeMetrics {
+            let reporter = ServerMetricsReporter(intervalSeconds: 5, logger: Logger(label: "NumenServer.TickLoop"))
+            metricsReporter = reporter
+            hooks.diagnostics = DiagnosticsCallbacks { snapshot in
+                Task { await reporter.record(snapshot) }
+            }
+        } else {
+            metricsReporter = nil
+        }
+
+        _ = metricsReporter // keep alive for the process lifetime
+
+        let lifecycle = ServerLifecycle(engine: NumenEngine(config: configuration, hooks: hooks))
         await lifecycle.run()
         return 0
     } catch {
