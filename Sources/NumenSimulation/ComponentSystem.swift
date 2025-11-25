@@ -28,20 +28,22 @@ public extension SimulationComponent {
 
 /// Registry that keeps track of component types so lifecycle hooks can be
 /// triggered when entities are removed or components are decoded from
-/// snapshots.
-public struct ComponentRegistry: @unchecked Sendable, Equatable {
+/// snapshots. Shared reference type so registrations survive world hydration
+/// and copies.
+public final class ComponentRegistry: @unchecked Sendable, Equatable {
+    public static let shared = ComponentRegistry()
+
     private var registrations: [ComponentIdentifier: AnyComponentRegistration] = [:]
 
     public init() {}
 
     public static func == (lhs: ComponentRegistry, rhs: ComponentRegistry) -> Bool {
-        lhs.registrations.keys.sorted { $0.rawValue < $1.rawValue } ==
-        rhs.registrations.keys.sorted { $0.rawValue < $1.rawValue }
+        lhs === rhs
     }
 
     /// Registers a component type so lifecycle callbacks can be invoked during
     /// removal and helpers can decode payloads back into concrete structs.
-    public mutating func register<C: SimulationComponent>(_ type: C.Type) {
+    public func register<C: SimulationComponent>(_ type: C.Type) {
         registrations[C.identifier] = AnyComponentRegistration(C.self)
     }
 

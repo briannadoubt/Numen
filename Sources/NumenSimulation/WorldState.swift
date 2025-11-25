@@ -32,7 +32,7 @@ public struct WorldState: Sendable, Equatable {
         self.tick = tick
         self.timestamp = timestamp
         self.collisionSpace = collisionSpace
-        self.componentRegistry = ComponentRegistry()
+        self.componentRegistry = ComponentRegistry.shared
         self.entityStorage = EntityStorage()
         self.pendingEvents = []
         self.nextEventIdentifier = 0
@@ -332,7 +332,7 @@ public extension WorldState {
     static func hydrate(
         from snapshot: WorldSnapshot,
         parameters: Parameters = .standard,
-        componentRegistry: ComponentRegistry = ComponentRegistry()
+        componentRegistry: ComponentRegistry = ComponentRegistry.shared
     ) -> WorldState {
         var world = WorldState(parameters: parameters)
         world.componentRegistry = componentRegistry
