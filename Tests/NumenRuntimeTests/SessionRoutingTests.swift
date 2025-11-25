@@ -4,7 +4,7 @@ import NumenNetwork
 import Testing
 @testable import NumenRuntime
 
-private struct RejectingAuthenticator: PlayerSessionAuthenticator {
+private struct SessionRejectingAuthenticator: PlayerSessionAuthenticator {
     func authenticate(peer: NetworkPeer, claimedPlayerUUID: UUID?) -> PlayerSessionAuthenticatorResult {
         .rejected(reason: "rejected for testing")
     }
@@ -106,7 +106,7 @@ private struct RejectingAuthenticator: PlayerSessionAuthenticator {
 
 @Test func sessionManagerSurfacesAuthenticationFailures() async throws {
     let config = NetworkConfiguration.SessionRoutingConfiguration()
-    var manager = SessionManager(configuration: config, authenticator: RejectingAuthenticator())
+    var manager = SessionManager(configuration: config, authenticator: SessionRejectingAuthenticator())
     let now = ContinuousClock().now
     let peer = NetworkPeer(id: NetworkPeerID(rawValue: UUID(uuidString: "00000000-0000-0000-0000-0000000000FF")!), label: "peer-auth")
 

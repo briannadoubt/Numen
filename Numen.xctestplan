@@ -65,13 +65,6 @@
     {
       "target" : {
         "containerPath" : "container:",
-        "identifier" : "NumenServerTests",
-        "name" : "NumenServerTests"
-      }
-    },
-    {
-      "target" : {
-        "containerPath" : "container:",
         "identifier" : "NumenNetworkTests",
         "name" : "NumenNetworkTests"
       }
@@ -79,8 +72,8 @@
     {
       "target" : {
         "containerPath" : "container:",
-        "identifier" : "NumenCoreTests",
-        "name" : "NumenCoreTests"
+        "identifier" : "NumenRuntimeTests",
+        "name" : "NumenRuntimeTests"
       }
     },
     {
@@ -93,6 +86,13 @@
     {
       "target" : {
         "containerPath" : "container:",
+        "identifier" : "NumenCoreTests",
+        "name" : "NumenCoreTests"
+      }
+    },
+    {
+      "target" : {
+        "containerPath" : "container:",
         "identifier" : "NumenRealityKitTests",
         "name" : "NumenRealityKitTests"
       }
@@ -100,15 +100,22 @@
     {
       "target" : {
         "containerPath" : "container:",
-        "identifier" : "NumenIntegrationTests",
-        "name" : "NumenIntegrationTests"
+        "identifier" : "NumenNetworkVaporTests",
+        "name" : "NumenNetworkVaporTests"
       }
     },
     {
       "target" : {
         "containerPath" : "container:",
-        "identifier" : "NumenRuntimeTests",
-        "name" : "NumenRuntimeTests"
+        "identifier" : "NumenServerTests",
+        "name" : "NumenServerTests"
+      }
+    },
+    {
+      "target" : {
+        "containerPath" : "container:",
+        "identifier" : "NumenIntegrationTests",
+        "name" : "NumenIntegrationTests"
       }
     }
   ],
