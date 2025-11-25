@@ -16,6 +16,7 @@ public struct WorldState: Sendable, Equatable {
     public private(set) var tick: Tick
     public private(set) var timestamp: SimTime
     public var collisionSpace: CollisionSpace
+    public var componentRegistry: ComponentRegistry
 
     private var entityStorage: EntityStorage
     private var pendingEvents: [PendingEvent]
@@ -31,9 +32,20 @@ public struct WorldState: Sendable, Equatable {
         self.tick = tick
         self.timestamp = timestamp
         self.collisionSpace = collisionSpace
+        self.componentRegistry = ComponentRegistry.shared
         self.entityStorage = EntityStorage()
         self.pendingEvents = []
         self.nextEventIdentifier = 0
+    }
+
+    public static func == (lhs: WorldState, rhs: WorldState) -> Bool {
+        lhs.parameters == rhs.parameters &&
+        lhs.tick == rhs.tick &&
+        lhs.timestamp == rhs.timestamp &&
+        lhs.collisionSpace == rhs.collisionSpace &&
+        lhs.entityStorage == rhs.entityStorage &&
+        lhs.pendingEvents == rhs.pendingEvents &&
+        lhs.nextEventIdentifier == rhs.nextEventIdentifier
     }
 }
 
@@ -96,10 +108,15 @@ public extension WorldState {
     /// diffing or resource cleanup.
     @discardableResult
     mutating func removeEntity(withID id: EntityID) -> Entity? {
-        entityStorage.remove(id: id)
+        guard let existing = entityStorage.entity(for: id) else { return nil }
+        componentRegistry.notifyRemoval(of: existing.components, entity: id, world: &self)
+        return entityStorage.remove(id: id)
     }
 
     mutating func removeAllEntities() {
+        for entity in entityStorage.entities {
+            componentRegistry.notifyRemoval(of: entity.components, entity: entity.id, world: &self)
+        }
         entityStorage.removeAll()
     }
 }
@@ -322,8 +339,13 @@ public extension WorldState.Parameters {
 public extension WorldState {
     /// Builds a world from an authoritative `WorldSnapshot`, preserving the
     /// supplied simulation parameters so tick cadence and limits stay stable.
-    static func hydrate(from snapshot: WorldSnapshot, parameters: Parameters = .standard) -> WorldState {
+    static func hydrate(
+        from snapshot: WorldSnapshot,
+        parameters: Parameters = .standard,
+        componentRegistry: ComponentRegistry = ComponentRegistry.shared
+    ) -> WorldState {
         var world = WorldState(parameters: parameters)
+        world.componentRegistry = componentRegistry
         world.synchronizeClock(tick: snapshot.tick, timestamp: snapshot.timestamp)
         for entity in snapshot.entities {
             world.upsert(entity: Entity(id: entity.entity, components: entity.components))
@@ -334,7 +356,7 @@ public extension WorldState {
     /// Replaces the current world contents with the given authoritative snapshot
     /// while keeping the existing simulation parameters intact.
     mutating func overwrite(with snapshot: WorldSnapshot) {
-        self = WorldState.hydrate(from: snapshot, parameters: parameters)
+        self = WorldState.hydrate(from: snapshot, parameters: parameters, componentRegistry: componentRegistry)
     }
 }
 

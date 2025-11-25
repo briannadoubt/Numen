@@ -58,6 +58,25 @@ import Testing
     #expect(replay == forced.snapshot)
 }
 
+@Test func customComponentsRoundTripThroughSnapshots() async throws {
+    struct BonusComponent: SimulationComponent {
+        static let identifier = ComponentIdentifier(rawValue: "integration.bonus")
+        var value: Int
+    }
+
+    let entityID = EntityID(rawValue: 77)
+    var world = WorldState()
+    world.upsert(entity: integrationEntity(id: entityID.rawValue, position: 0))
+    world.upsertComponent(BonusComponent(value: 5), for: entityID)
+
+    let snapshot = world.makeSnapshot()
+    let hydrated = WorldState.hydrate(from: snapshot)
+
+    let decoded: BonusComponent? = hydrated.component(of: BonusComponent.self, for: entityID)
+    #expect(decoded?.value == 5)
+    #expect(hydrated.makeSnapshot() == snapshot)
+}
+
 @Test func networkingCodecRoundTripsViaFacade() throws {
     let tick = Tick(rawValue: 1_024)
     let packet = SnapshotPacket(
