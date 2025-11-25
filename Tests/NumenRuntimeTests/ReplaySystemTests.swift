@@ -1,0 +1,84 @@
+import AxisCore
+import Foundation
+import NumenCore
+import NumenRuntime
+import Testing
+
+@Test func recorderWritesPortableCapture() async throws {
+    let directory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        .appendingPathComponent("numen-replay-\(UUID().uuidString)", isDirectory: true)
+    var configuration = EngineConfiguration.defaultDesktop
+    configuration.replay.isRecordingEnabled = true
+    configuration.replay.storageURL = directory
+    configuration.networking.authorityMode = .singlePlayer
+
+    let engine = NumenEngine(config: configuration)
+    await engine.start()
+
+    let playerUUID = UUID()
+    await engine.enqueueInput(.button(playerID: playerUUID, key: .space, pressed: true))
+    _ = await engine.runTestFrames(3)
+    await engine.stop()
+
+    let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        .filter { $0.pathExtension == ReplayCaptureCodec.fileExtension }
+    #expect(files.count == 1, "Expected one replay file to be written")
+
+    let capture = try ReplayCaptureCodec.load(from: files[0])
+    #expect(!capture.events.isEmpty, "Replay file should contain events")
+    #expect(capture.metadata.engineConfiguration.replay.isRecordingEnabled)
+}
+
+@Test func verifierReplaysRecordedSnapshots() async throws {
+    let directory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        .appendingPathComponent("numen-replay-\(UUID().uuidString)", isDirectory: true)
+    var configuration = EngineConfiguration.defaultDesktop
+    configuration.replay.isRecordingEnabled = true
+    configuration.replay.storageURL = directory
+    configuration.networking.authorityMode = .singlePlayer
+
+    let engine = NumenEngine(config: configuration)
+    await engine.start()
+
+    let playerUUID = UUID()
+    await engine.enqueueInput(.button(playerID: playerUUID, key: .space, pressed: true))
+    _ = await engine.runTestFrames(5)
+    await engine.stop()
+
+    let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        .filter { $0.pathExtension == ReplayCaptureCodec.fileExtension }
+    #expect(!files.isEmpty, "Expected a replay capture on disk")
+
+    let result = try ReplayVerifier.verify(fileAt: files[0])
+    #expect(result.isDeterministic, "Replay verification should succeed for freshly recorded capture")
+    #expect(result.verifiedSnapshots > 0)
+}
+
+@Test func managerCanTrimAnnotateAndShare() async throws {
+    // Build an in-memory capture.
+    let metadata = ReplayCaptureMetadata(engineConfiguration: .defaultDesktop)
+    let snapshot = WorldSnapshot(tick: 1, timestamp: .zero, entities: [])
+    let events: [ReplayEvent] = [
+        .command(ReplayCommandRecord(tick: 0, command: PlayerCommand(playerID: 1, tick: 0, issuedAt: .zero))),
+        .snapshot(ReplaySnapshotRecord(tick: 1, timestamp: .zero, reason: "interval@1", snapshot: snapshot)),
+        .sessionEnd(ReplaySessionFooter(lastTick: 1, eventCount: 2))
+    ]
+    let capture = ReplayCapture(metadata: metadata, events: events)
+
+    let base = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        .appendingPathComponent("numen-replay-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+    let sourceURL = base.appendingPathComponent("capture.\(ReplayCaptureCodec.fileExtension)")
+    try ReplayCaptureCodec.write(capture, to: sourceURL)
+
+    let manager = ReplayCaptureManager()
+    let trimmed = try manager.trim(file: sourceURL, through: Tick(rawValue: 0))
+    let annotated = try manager.annotate(file: trimmed, notes: ["label": "smoke"])
+    let sharedDir = base.appendingPathComponent("shared", isDirectory: true)
+    let shared = try manager.share(file: annotated, to: sharedDir)
+
+    #expect(FileManager.default.fileExists(atPath: shared.path))
+    let listed = try manager.list(in: sharedDir)
+    #expect(listed.count == 1)
+    #expect(listed.first?.notes["label"] == "smoke")
+}
