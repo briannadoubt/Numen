@@ -37,6 +37,16 @@ public struct WorldState: Sendable, Equatable {
         self.pendingEvents = []
         self.nextEventIdentifier = 0
     }
+
+    public static func == (lhs: WorldState, rhs: WorldState) -> Bool {
+        lhs.parameters == rhs.parameters &&
+        lhs.tick == rhs.tick &&
+        lhs.timestamp == rhs.timestamp &&
+        lhs.collisionSpace == rhs.collisionSpace &&
+        lhs.entityStorage == rhs.entityStorage &&
+        lhs.pendingEvents == rhs.pendingEvents &&
+        lhs.nextEventIdentifier == rhs.nextEventIdentifier
+    }
 }
 
 // MARK: - Tick & Time Management
