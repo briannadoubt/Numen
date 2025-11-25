@@ -679,6 +679,7 @@ public actor NumenEngine {
         case .stateChanged(let state):
             let tracked = networking.transport(for: transportID)
             let previousPeerID = tracked?.remotePeer?.id
+            let isCommandTransport = tracked?.role == .commands
             networking.updateConnectionState(
                 for: transportID,
                 state: state,
@@ -686,13 +687,13 @@ public actor NumenEngine {
                     playerRegistry.resolvePlayerID(for: peer.id.rawValue)
                 }
             )
-            if case .connected(let peer) = state {
+            if isCommandTransport, case .connected(let peer) = state {
                 if let event = sessionManager.registerConnection(peer: peer, now: clock.now) {
                     await handleSessionEvents([event])
                 }
             }
 
-            if let peerID = previousPeerID {
+            if isCommandTransport, let peerID = previousPeerID {
                 let sessionEvent: SessionLifecycleEvent?
                 switch state {
                 case .disconnecting(let reason), .disconnected(let reason):
