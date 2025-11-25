@@ -195,7 +195,8 @@ public actor VaporWebSocketTransport: NetworkTransport {
         await transition(to: .connected(peer: peer))
 
         ws.setBinaryHandler { [weak self] binary in
-            Task { [weak self] in await self?.handleBinary(binary, from: peer) }
+            let data = Data(binary.readableBytesView)
+            Task { [weak self] in await self?.handleBinary(data, from: peer) }
         }
 
         ws.setCloseHandler { [weak self] in
@@ -208,8 +209,7 @@ public actor VaporWebSocketTransport: NetworkTransport {
         }
     }
 
-    private func handleBinary(_ buffer: ByteBuffer, from peer: NetworkPeer) async {
-        let data = Data(buffer.readableBytesView)
+    private func handleBinary(_ data: Data, from peer: NetworkPeer) async {
         let payload: PacketBinaryCodec.Payload
         do {
             payload = try PacketBinaryCodec.decode(data)
@@ -338,13 +338,17 @@ public struct VaporWebSocketConnection: WebSocketConnection {
     }
 
     public func setBinaryHandler(_ handler: @escaping @Sendable (ByteBuffer) -> Void) {
-        socket.onBinary { _, buffer in
-            handler(buffer)
+        socket.eventLoop.execute {
+            socket.onBinary { _, buffer in
+                handler(buffer)
+            }
         }
     }
 
     public func setCloseHandler(_ handler: @escaping @Sendable () -> Void) {
-        socket.onClose.whenComplete { _ in handler() }
+        socket.eventLoop.execute {
+            socket.onClose.whenComplete { _ in handler() }
+        }
     }
 }
 
