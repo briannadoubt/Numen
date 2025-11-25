@@ -5,6 +5,14 @@ import NumenSimulation
 import Testing
 @testable import NumenRuntime
 
+private struct RejectingAuthenticator: PlayerSessionAuthenticator {
+    static let rejectionReason = "rejected for testing"
+
+    func authenticate(peer: NetworkPeer, claimedPlayerUUID: UUID?) -> PlayerSessionAuthenticatorResult {
+        .rejected(reason: Self.rejectionReason)
+    }
+}
+
 @Test func desktopPresetHooksRealityKit() async throws {
     let config = NumenEngine.Config.defaultDesktop
     #expect(config.renderer.isRendererEnabled)
@@ -279,6 +287,238 @@ import Testing
 
     let status = await engine.subsystemStatus()
     #expect(status.networking.connections.first?.state.isConnected == true)
+}
+
+@Test func hostDisconnectsRejectedSessions() async throws {
+    let (hostTransport, clientTransport) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: NetworkPeer(label: "runtime-host-auth")),
+        clientConfiguration: .init(role: .client, localPeer: NetworkPeer(label: "runtime-client-auth"))
+    )
+
+    let stateRecorder = ConnectionStateRecorder()
+    await clientTransport.setEventHandler { event in
+        if case let .stateChanged(state) = event {
+            await stateRecorder.append(state)
+        }
+    }
+
+    var config = NumenEngine.Config.defaultDesktop
+    config.networking.autoConnect = false
+    let hooks = NumenEngine.Hooks(sessions: .init(authenticator: RejectingAuthenticator()))
+    let engine = NumenEngine(config: config, hooks: hooks)
+
+    await engine.attachTransport(hostTransport, role: .commands, connectIfNeeded: true)
+    await clientTransport.connect()
+
+    let tick = Tick(rawValue: 1)
+    let playerID = PlayerID(rawValue: 1)
+    let command = PlayerCommand(playerID: playerID, tick: tick, issuedAt: .zero)
+    let packet = CommandPacket(
+        tick: tick,
+        sequenceNumber: 1,
+        sender: playerID,
+        commands: [command],
+        predictionWindow: PredictionWindow(
+            lastAuthoritativeTick: tick,
+            predictedTick: tick,
+            predictionHorizon: 1
+        )
+    )
+
+    try await clientTransport.send(NetworkPacket(.commands(packet)))
+
+    guard let finalState = await stateRecorder.waitForDisconnection(timeout: .seconds(1)) else {
+        Issue.record("Expected client transport to disconnect after authentication failure")
+        return
+    }
+
+    let expected = NetworkConnectionState.disconnected(
+        reason: .authenticationFailed(description: RejectingAuthenticator.rejectionReason)
+    )
+
+    #expect(finalState == expected)
+}
+
+@Test func invalidCommandPacketsAreRejectedBeforeQueueing() async throws {
+    var hostConfig = NumenEngine.Config.defaultDesktop
+    hostConfig.networking.autoConnect = false
+
+    let hostPeer = NetworkPeer(label: "runtime-host-invalid")
+    let clientPeer = NetworkPeer(label: "runtime-client-invalid")
+
+    let (hostTransport, clientTransport) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: hostPeer),
+        clientConfiguration: .init(role: .client, localPeer: clientPeer)
+    )
+
+    let engine = NumenEngine(config: hostConfig)
+    await engine.attachTransport(hostTransport, role: .commands, connectIfNeeded: true)
+    await clientTransport.connect()
+
+    let tick = Tick(rawValue: 1)
+    let playerID = PlayerID(rawValue: 1)
+    let metadata = PlayerCommand.AxisMetadata(
+        playerUUID: clientPeer.id.rawValue,
+        sourceDevice: "test-device",
+        sourceElement: "test-element",
+        rawValue: 0,
+        originalTimestamp: 0
+    )
+    let command = PlayerCommand(
+        playerID: playerID,
+        tick: tick,
+        issuedAt: .zero,
+        metadata: metadata
+    )
+
+    var packet = CommandPacket(
+        tick: tick,
+        sequenceNumber: 1,
+        sender: playerID,
+        commands: [command],
+        predictionWindow: PredictionWindow(
+            lastAuthoritativeTick: tick,
+            predictedTick: tick,
+            predictionHorizon: 1
+        )
+    )
+    packet.reserved = 1
+
+    try await clientTransport.send(NetworkPacket(.commands(packet)))
+    try await Task.sleep(for: .milliseconds(10))
+
+    let pendingSequences = await engine.pendingCommandSequences(for: clientPeer.id)
+    #expect(pendingSequences.isEmpty)
+}
+
+@Test func sessionManagerResetsAcrossStartStop() async throws {
+    var config = NumenEngine.Config.defaultDesktop
+    config.networking.autoConnect = false
+
+    let hostPeer = NetworkPeer(label: "runtime-host-reset")
+    let clientPeer = NetworkPeer(label: "runtime-client-reset")
+
+    let (hostTransport, clientTransport) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: hostPeer),
+        clientConfiguration: .init(role: .client, localPeer: clientPeer)
+    )
+
+    let engine = NumenEngine(config: config)
+    await engine.attachTransport(hostTransport, role: .commands, connectIfNeeded: true)
+    await clientTransport.connect()
+
+    await engine.start()
+
+    let tick = Tick(rawValue: 1)
+    let playerID = PlayerID(rawValue: 1)
+    let metadata = PlayerCommand.AxisMetadata(
+        playerUUID: clientPeer.id.rawValue,
+        sourceDevice: "test-device",
+        sourceElement: "test-element",
+        rawValue: 0,
+        originalTimestamp: 0
+    )
+    let command = PlayerCommand(
+        playerID: playerID,
+        tick: tick,
+        issuedAt: .zero,
+        metadata: metadata
+    )
+
+    let packet = CommandPacket(
+        tick: tick,
+        sequenceNumber: 1,
+        sender: playerID,
+        commands: [command],
+        predictionWindow: PredictionWindow(
+            lastAuthoritativeTick: tick,
+            predictedTick: tick,
+            predictionHorizon: 1
+        )
+    )
+
+    try await clientTransport.send(NetworkPacket(.commands(packet)))
+    try await Task.sleep(for: .milliseconds(10))
+
+    let pendingBeforeStop = await engine.pendingCommandSequences(for: clientPeer.id)
+    #expect(pendingBeforeStop == [1])
+
+    await engine.stop()
+    await engine.start()
+
+    let pendingAfterRestart = await engine.pendingCommandSequences(for: clientPeer.id)
+    #expect(pendingAfterRestart.isEmpty)
+}
+
+@Test func nonCommandTransportDisconnectDoesNotEndSession() async throws {
+    var config = NumenEngine.Config.defaultDesktop
+    config.networking.autoConnect = false
+
+    let hostPeer = NetworkPeer(label: "runtime-host-noncommand")
+    let clientPeer = NetworkPeer(label: "runtime-client-noncommand")
+
+    let (hostCommand, clientCommand) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: hostPeer),
+        clientConfiguration: .init(role: .client, localPeer: clientPeer)
+    )
+
+    let (hostSnapshot, clientSnapshot) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: hostPeer),
+        clientConfiguration: .init(role: .client, localPeer: clientPeer)
+    )
+
+    let disconnects = SessionDisconnectRecorder()
+    let hooks = NumenEngine.Hooks(sessions: .init(onDisconnect: { session in
+        Task { await disconnects.append(session) }
+    }))
+
+    let engine = NumenEngine(config: config, hooks: hooks)
+
+    await engine.attachTransport(hostCommand, role: .commands, connectIfNeeded: true)
+    await engine.attachTransport(hostSnapshot, role: .snapshots, connectIfNeeded: true)
+
+    await clientCommand.connect()
+    await clientSnapshot.connect()
+
+    let tick = Tick(rawValue: 1)
+    let playerID = PlayerID(rawValue: 1)
+    let packet = CommandPacket(
+        tick: tick,
+        sequenceNumber: 1,
+        sender: playerID,
+        commands: [PlayerCommand(playerID: playerID, tick: tick, issuedAt: .zero)],
+        predictionWindow: PredictionWindow(
+            lastAuthoritativeTick: tick,
+            predictedTick: tick,
+            predictionHorizon: 1
+        )
+    )
+
+    try await clientCommand.send(NetworkPacket(.commands(packet)))
+
+    await clientSnapshot.disconnect(reason: .recoverable(description: "test snapshot drop"))
+    try await Task.sleep(for: .milliseconds(10))
+
+    #expect((await disconnects.disconnects).isEmpty)
+
+    let secondTick = Tick(rawValue: 2)
+    let secondPacket = CommandPacket(
+        tick: secondTick,
+        sequenceNumber: 2,
+        sender: playerID,
+        commands: [PlayerCommand(playerID: playerID, tick: secondTick, issuedAt: .zero)],
+        predictionWindow: PredictionWindow(
+            lastAuthoritativeTick: secondTick,
+            predictedTick: secondTick,
+            predictionHorizon: 1
+        )
+    )
+
+    try await clientCommand.send(NetworkPacket(.commands(secondPacket)))
+
+    let status = await engine.subsystemStatus()
+    let commandConnection = status.networking.connections.first { $0.role == .commands }
+    #expect(commandConnection?.state.isConnected == true)
 }
 
 @Test func hostAuthorityBroadcastsSnapshotsAndSignalsReconciliation() async throws {
@@ -733,6 +973,40 @@ actor RendererEndpointRecorder {
             try? await Task.sleep(nanoseconds: 1_000_000)
         }
         return descriptors.first
+    }
+}
+
+actor SessionDisconnectRecorder {
+    private var sessions: [PlayerSession] = []
+
+    func append(_ session: PlayerSession) {
+        sessions.append(session)
+    }
+
+    var disconnects: [PlayerSession] {
+        sessions
+    }
+}
+
+actor ConnectionStateRecorder {
+    private var states: [NetworkConnectionState] = []
+
+    func append(_ state: NetworkConnectionState) {
+        states.append(state)
+    }
+
+    func waitForDisconnection(timeout: Duration = .milliseconds(500)) async -> NetworkConnectionState? {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+
+        while clock.now < deadline {
+            if let disconnected = states.first(where: { if case .disconnected = $0 { return true } else { return false } }) {
+                return disconnected
+            }
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+
+        return states.first(where: { if case .disconnected = $0 { return true } else { return false } })
     }
 }
 

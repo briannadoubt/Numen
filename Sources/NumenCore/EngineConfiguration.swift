@@ -229,6 +229,23 @@ public struct NetworkConfiguration: Sendable, Codable, Equatable {
         }
     }
 
+    /// Server-side session routing policies. Dedicated servers enforce these limits to
+    /// protect the simulation from abusive clients while keeping per-player behavior
+    /// predictable. Defaults remain permissive for host-authority development.
+    @frozen
+    public struct SessionRoutingConfiguration: Sendable, Codable, Equatable {
+        /// Maximum commands the server will process from a single player each tick.
+        public var maxCommandsPerTick: Int
+
+        /// Seconds of inactivity before a session is considered timed out and cleaned up.
+        public var idleTimeoutSeconds: TimeInterval
+
+        public init(maxCommandsPerTick: Int = 32, idleTimeoutSeconds: TimeInterval = 15) {
+            self.maxCommandsPerTick = max(1, maxCommandsPerTick)
+            self.idleTimeoutSeconds = max(1, idleTimeoutSeconds)
+        }
+    }
+
     public var authorityMode: EngineAuthorityMode
     public var commandEndpoint: NetworkEndpoint?
     public var snapshotEndpoint: NetworkEndpoint?
@@ -238,6 +255,7 @@ public struct NetworkConfiguration: Sendable, Codable, Equatable {
     public var supportsPeerToPeerFallback: Bool
     public var dedicatedServer: DedicatedServerOptions?
     public var snapshotBroadcast: SnapshotBroadcastConfiguration
+    public var sessionRouting: SessionRoutingConfiguration
     public var diagnostics: DiagnosticsConfiguration
 
     public init(
@@ -250,6 +268,7 @@ public struct NetworkConfiguration: Sendable, Codable, Equatable {
         supportsPeerToPeerFallback: Bool = true,
         dedicatedServer: DedicatedServerOptions? = nil,
         snapshotBroadcast: SnapshotBroadcastConfiguration = SnapshotBroadcastConfiguration(),
+        sessionRouting: SessionRoutingConfiguration = SessionRoutingConfiguration(),
         diagnostics: DiagnosticsConfiguration = DiagnosticsConfiguration()
     ) {
         self.authorityMode = authorityMode
@@ -261,6 +280,7 @@ public struct NetworkConfiguration: Sendable, Codable, Equatable {
         self.supportsPeerToPeerFallback = supportsPeerToPeerFallback
         self.dedicatedServer = dedicatedServer
         self.snapshotBroadcast = snapshotBroadcast
+        self.sessionRouting = sessionRouting
         self.diagnostics = diagnostics
     }
 
@@ -283,6 +303,7 @@ public struct NetworkConfiguration: Sendable, Codable, Equatable {
         case supportsPeerToPeerFallback
         case dedicatedServer
         case snapshotBroadcast
+        case sessionRouting
         case diagnostics
     }
 
@@ -297,6 +318,7 @@ public struct NetworkConfiguration: Sendable, Codable, Equatable {
         supportsPeerToPeerFallback = try container.decode(Bool.self, forKey: .supportsPeerToPeerFallback)
         dedicatedServer = try container.decodeIfPresent(DedicatedServerOptions.self, forKey: .dedicatedServer)
         snapshotBroadcast = try container.decodeIfPresent(SnapshotBroadcastConfiguration.self, forKey: .snapshotBroadcast) ?? SnapshotBroadcastConfiguration()
+        sessionRouting = try container.decodeIfPresent(SessionRoutingConfiguration.self, forKey: .sessionRouting) ?? SessionRoutingConfiguration()
         diagnostics = try container.decodeIfPresent(DiagnosticsConfiguration.self, forKey: .diagnostics) ?? DiagnosticsConfiguration()
     }
 
@@ -311,6 +333,7 @@ public struct NetworkConfiguration: Sendable, Codable, Equatable {
         try container.encode(supportsPeerToPeerFallback, forKey: .supportsPeerToPeerFallback)
         try container.encodeIfPresent(dedicatedServer, forKey: .dedicatedServer)
         try container.encode(snapshotBroadcast, forKey: .snapshotBroadcast)
+        try container.encode(sessionRouting, forKey: .sessionRouting)
         try container.encode(diagnostics, forKey: .diagnostics)
     }
 
