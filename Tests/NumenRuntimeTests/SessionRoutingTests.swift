@@ -78,6 +78,22 @@ private struct SessionRejectingAuthenticator: PlayerSessionAuthenticator {
     #expect(followUp.commands.isEmpty)
 }
 
+@Test func sessionManagerTimesOutIdleJoiningSessions() async throws {
+    let config = NetworkConfiguration.SessionRoutingConfiguration(maxCommandsPerTick: 4, idleTimeoutSeconds: 0.01)
+    var manager = SessionManager(configuration: config)
+    let clock = ContinuousClock()
+    let now = clock.now
+
+    let peer = NetworkPeer(id: NetworkPeerID(rawValue: UUID(uuidString: "00000000-0000-0000-0000-0000000000AC")!), label: "peer-joining-timeout")
+    _ = manager.registerConnection(peer: peer, now: now)
+
+    let later = now + .seconds(2)
+    let events = manager.expireIdle(now: later)
+    #expect(events.contains { if case .timedOut = $0 { return true } else { return false } })
+    #expect(events.contains { if case .disconnected = $0 { return true } else { return false } })
+    #expect(manager.pendingSequences(for: peer.id).isEmpty)
+}
+
 @Test func drainingWithoutActivityDoesNotResetIdleTimer() async throws {
     let config = NetworkConfiguration.SessionRoutingConfiguration(maxCommandsPerTick: 4, idleTimeoutSeconds: 1)
     var manager = SessionManager(configuration: config)

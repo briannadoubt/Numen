@@ -166,6 +166,11 @@ let package = Package(
             swiftSettings: warningsAsErrors
         ),
         .testTarget(
+            name: "NumenServerHarness",
+            dependencies: ["NumenServer", "NumenRuntime", "NumenSimulation"],
+            swiftSettings: warningsAsErrors
+        ),
+        .testTarget(
             name: "NumenIntegrationTests",
             dependencies: ["Numen"],
             swiftSettings: warningsAsErrors

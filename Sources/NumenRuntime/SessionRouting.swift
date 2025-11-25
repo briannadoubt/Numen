@@ -284,7 +284,8 @@ struct SessionManager {
         var events: [SessionLifecycleEvent] = []
         for key in Array(sessions.keys) {
             guard let record = sessions[key] else { continue }
-            guard case .authenticated = record.state else { continue }
+            if case .disconnected = record.state { continue }
+
             let delta = now - record.lastActivity
             let timeoutNanoseconds = Int64(configuration.idleTimeoutSeconds * 1_000_000_000)
             if timeoutNanoseconds > 0 && delta >= .nanoseconds(timeoutNanoseconds) {
