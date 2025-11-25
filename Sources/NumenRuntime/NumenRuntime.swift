@@ -763,6 +763,20 @@ public actor NumenEngine {
                         commands: translated.commands,
                         now: clock.now
                     )
+                    do {
+                        _ = try translated.validate()
+                    } catch {
+                        logger.log(
+                            .network,
+                            level: .warning,
+                            "dropping invalid command packet",
+                            metadata: [
+                                "peer": .string(context.remotePeer.label),
+                                "error": .string("\(error)")
+                            ]
+                        )
+                        break
+                    }
                     await handleSessionEvents(sessionEvents)
                 }
             case .snapshots(let packet):

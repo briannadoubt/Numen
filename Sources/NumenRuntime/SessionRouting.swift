@@ -213,6 +213,22 @@ struct SessionManager {
             return events
         }
 
+        let expectedTick = commands.first!.tick
+        let expectedPlayer = commands.first!.playerID
+        let hasMismatchedTick = commands.contains { $0.tick != expectedTick }
+        let hasMismatchedPlayer = commands.contains { $0.playerID != expectedPlayer }
+        if hasMismatchedTick || hasMismatchedPlayer {
+            let reason = hasMismatchedTick ? "command tick mismatch" : "command player mismatch"
+            record.state = .disconnected(.authenticationFailed(reason))
+            sessions[peer.id] = record
+            if let snapshot = snapshot(for: peer.id, using: record) {
+                events.append(.authenticationFailed(snapshot, reason))
+                events.append(.disconnected(snapshot))
+            }
+            sessions.removeValue(forKey: peer.id)
+            return events
+        }
+
         record.lastActivity = now
         record.lastSequence = sequence
         record.acknowledgedSequence = acknowledgedSequence

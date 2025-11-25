@@ -122,3 +122,33 @@ private struct RejectingAuthenticator: PlayerSessionAuthenticator {
     #expect(auth.events.contains { if case .authenticationFailed = $0 { return true } else { return false } })
     #expect(auth.events.contains { if case .disconnected = $0 { return true } else { return false } })
 }
+
+@Test func sessionManagerRejectsMismatchedCommandTicks() async throws {
+    let config = NetworkConfiguration.SessionRoutingConfiguration()
+    var manager = SessionManager(configuration: config)
+    let now = ContinuousClock().now
+    let peer = NetworkPeer(id: NetworkPeerID(rawValue: UUID(uuidString: "00000000-0000-0000-0000-0000000000EE")!), label: "peer-tick-mismatch")
+
+    _ = manager.registerConnection(peer: peer, now: now)
+    _ = manager.ensureAuthenticated(
+        peer: peer,
+        claimedPlayerUUID: peer.id.rawValue,
+        resolvePlayerID: { _ in PlayerID(rawValue: 11) },
+        now: now
+    )
+
+    let cmd1 = PlayerCommand(playerID: PlayerID(rawValue: 11), tick: Tick(rawValue: 1), issuedAt: .zero)
+    let cmd2 = PlayerCommand(playerID: PlayerID(rawValue: 11), tick: Tick(rawValue: 5), issuedAt: .zero)
+
+    let events = manager.enqueueCommands(
+        from: peer,
+        sequence: 1,
+        acknowledgedSequence: 0,
+        acknowledgementMask: 0,
+        commands: [cmd1, cmd2],
+        now: now
+    )
+
+    #expect(events.contains { if case .authenticationFailed = $0 { return true } else { return false } })
+    #expect(events.contains { if case .disconnected = $0 { return true } else { return false } })
+}
