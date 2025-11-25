@@ -174,7 +174,12 @@ case "$$PLATFORM" in \
       dispatch_swift "$$ACTION" "$$TARGET"; \
     fi;; \
   linux) \
-    dispatch_swift "$$ACTION" "$$TARGET";; \
+    if [ "$(shell uname -s)" = "Darwin" ]; then \
+      echo "▶ Running in container (swiftlang/swift:6.2) for Linux target"; \
+      ./Scripts/test-linux-container.sh; \
+    else \
+      dispatch_swift "$$ACTION" "$$TARGET"; \
+    fi;; \
   pad|phone|tv|vision) \
     dispatch_xcode "$$ACTION" "$$TARGET" "$$PLATFORM" "$$VERSION" "$$PLAN";; \
 esac'

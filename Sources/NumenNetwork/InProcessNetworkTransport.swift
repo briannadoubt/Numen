@@ -290,20 +290,36 @@ public actor InProcessNetworkTransport: DiagnosticsCapableNetworkTransport {
         delay: Duration,
         latency: Duration
     ) {
+        let clock = self.clock
         let identifier = UUID()
         let sender = configuration.localPeer
-        let sleepClock = clock
-
-        let task: Task<Void, Never> = Task(priority: .userInitiated) { [weak self, destination, packet, destinationPeer, latency, sender, sleepClock, delay] in
+        let task: Task<Void, Never> = Task(priority: .userInitiated) { [weak self, destination, packet, destinationPeer, latency, sender, delay, clock] in
             if delay > .zero {
-                let deadline = sleepClock.now.advanced(by: delay)
-                if (try? await sleepClock.sleep(until: deadline)) == nil {
+                let deadline = clock.now.advanced(by: delay)
+                do {
+                    try await clock.sleep(until: deadline)
+                } catch {
                     await self?.handleDeliveryCancellation(
                         from: identifier,
                         packet: packet,
                         destinationPeer: destinationPeer
                     )
                     return
+                }
+
+                // Guard against platforms that may resume early by sleeping any remaining span.
+                let remaining = clock.now.duration(to: deadline)
+                if remaining > .milliseconds(1) {
+                    do {
+                        try await Task.sleep(nanoseconds: remaining.nanosecondsClamped)
+                    } catch {
+                        await self?.handleDeliveryCancellation(
+                            from: identifier,
+                            packet: packet,
+                            destinationPeer: destinationPeer
+                        )
+                        return
+                    }
                 }
             }
 
@@ -414,6 +430,15 @@ private struct SeededRandomGenerator: RandomNumberGenerator, Sendable {
 
     mutating func nextFraction() -> Double {
         Double(next()) / Double(UInt64.max)
+    }
+}
+
+private extension Duration {
+    var nanosecondsClamped: UInt64 {
+        let ns = secondsDouble * 1_000_000_000
+        if ns <= 0 { return 0 }
+        if ns >= Double(UInt64.max) { return UInt64.max }
+        return UInt64(ns.rounded())
     }
 }
 

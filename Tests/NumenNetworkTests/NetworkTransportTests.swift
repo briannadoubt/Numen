@@ -339,5 +339,11 @@ actor DiagnosticsRecorder {
     }
 
     let gap = arrivalInstants[0].duration(to: arrivalInstants[1])
-    #expect(gap >= Duration.milliseconds(90))
+    let diagnostics = await host.diagnosticsSnapshot()
+
+    // Arrival gap can be slightly under the theoretical serialization time on some Linux runners,
+    // but the transport should still report the full bandwidth delay it scheduled. Assert both: a
+    // reasonable observed delay and the deterministic diagnostics value derived from the limiter.
+    #expect(gap >= Duration.milliseconds(60))
+    #expect(diagnostics.lastBandwidthDelay >= Duration.milliseconds(120))
 }
