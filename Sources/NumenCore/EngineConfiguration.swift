@@ -407,6 +407,27 @@ public struct VisualOverlayConfiguration: Sendable, Codable, Equatable {
     }
 }
 
+/// Replay/recording options that let tooling persist deterministic sessions to disk.
+@frozen
+public struct ReplayConfiguration: Sendable, Codable, Equatable {
+    public var isRecordingEnabled: Bool
+    public var isPlaybackEnabled: Bool
+    public var storageURL: URL?
+    public var autoReplayMostRecent: Bool
+
+    public init(
+        isRecordingEnabled: Bool = false,
+        isPlaybackEnabled: Bool = false,
+        storageURL: URL? = nil,
+        autoReplayMostRecent: Bool = false
+    ) {
+        self.isRecordingEnabled = isRecordingEnabled
+        self.isPlaybackEnabled = isPlaybackEnabled
+        self.storageURL = storageURL
+        self.autoReplayMostRecent = autoReplayMostRecent
+    }
+}
+
 /// Debug toggles intentionally live next to the runtime config so tools can diff/persist them.
 @frozen
 public struct DebugConfiguration: Sendable, Codable, Equatable {
@@ -445,6 +466,7 @@ public struct EngineConfiguration: Sendable, Codable, Equatable {
     public var prediction: PredictionConfiguration
     public var networking: NetworkConfiguration
     public var renderer: RealityKitHookConfiguration
+    public var replay: ReplayConfiguration
     public var debug: DebugConfiguration
 
     public init(
@@ -452,12 +474,14 @@ public struct EngineConfiguration: Sendable, Codable, Equatable {
         prediction: PredictionConfiguration = PredictionConfiguration(),
         networking: NetworkConfiguration = NetworkConfiguration(),
         renderer: RealityKitHookConfiguration = RealityKitHookConfiguration(),
+        replay: ReplayConfiguration = ReplayConfiguration(),
         debug: DebugConfiguration = DebugConfiguration()
     ) {
         self.simulation = simulation
         self.prediction = prediction
         self.networking = networking
         self.renderer = renderer
+        self.replay = replay
         self.debug = debug
     }
 }
