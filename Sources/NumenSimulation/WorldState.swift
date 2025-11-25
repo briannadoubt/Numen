@@ -108,9 +108,9 @@ public extension WorldState {
     /// diffing or resource cleanup.
     @discardableResult
     mutating func removeEntity(withID id: EntityID) -> Entity? {
-        guard let removed = entityStorage.remove(id: id) else { return nil }
-        componentRegistry.notifyRemoval(of: removed.components, entity: id, world: &self)
-        return removed
+        guard let existing = entityStorage.entity(for: id) else { return nil }
+        componentRegistry.notifyRemoval(of: existing.components, entity: id, world: &self)
+        return entityStorage.remove(id: id)
     }
 
     mutating func removeAllEntities() {
