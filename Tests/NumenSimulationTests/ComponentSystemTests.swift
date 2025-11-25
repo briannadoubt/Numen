@@ -77,3 +77,24 @@ private struct MarkerComponent: SimulationComponent {
     #expect(payload.bytes == [1])
     #expect(world.entityCount == 0)
 }
+
+@Test func removingAllEntitiesInvokesCleanupHooks() async throws {
+    var world = WorldState()
+    let first = EntityID(rawValue: 1)
+    let second = EntityID(rawValue: 2)
+    world.upsert(entity: WorldState.Entity(id: first))
+    world.upsert(entity: WorldState.Entity(id: second))
+    world.upsertComponent(MarkerComponent(value: 7), for: first)
+    world.upsertComponent(MarkerComponent(value: 9), for: second)
+
+    world.removeAllEntities()
+
+    let drained = world.drainPendingEvents()
+    #expect(drained.count == 2)
+    let payloads = drained.compactMap { event -> UInt8? in
+        guard case let .marker(_, payload) = event.kind else { return nil }
+        return payload.bytes.first
+    }
+    #expect(payloads.sorted() == [7, 9])
+    #expect(world.entityCount == 0)
+}

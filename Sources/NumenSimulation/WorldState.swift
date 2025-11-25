@@ -104,6 +104,9 @@ public extension WorldState {
     }
 
     mutating func removeAllEntities() {
+        for entity in entityStorage.entities {
+            componentRegistry.notifyRemoval(of: entity.components, entity: entity.id, world: &self)
+        }
         entityStorage.removeAll()
     }
 }
