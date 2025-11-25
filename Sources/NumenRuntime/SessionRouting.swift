@@ -238,6 +238,11 @@ struct SessionManager {
         return events
     }
 
+    func pendingSequences(for peerID: NetworkPeerID) -> [UInt32] {
+        guard let record = sessions[peerID] else { return [] }
+        return record.pending.keys.sorted()
+    }
+
     mutating func drainCommands(
         upTo tick: Tick,
         now: ContinuousClock.Instant

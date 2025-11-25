@@ -339,6 +339,58 @@ private struct RejectingAuthenticator: PlayerSessionAuthenticator {
     #expect(finalState == expected)
 }
 
+@Test func invalidCommandPacketsAreRejectedBeforeQueueing() async throws {
+    var hostConfig = NumenEngine.Config.defaultDesktop
+    hostConfig.networking.autoConnect = false
+
+    let hostPeer = NetworkPeer(label: "runtime-host-invalid")
+    let clientPeer = NetworkPeer(label: "runtime-client-invalid")
+
+    let (hostTransport, clientTransport) = await InProcessNetworkTransport.makePair(
+        hostConfiguration: .init(role: .host, localPeer: hostPeer),
+        clientConfiguration: .init(role: .client, localPeer: clientPeer)
+    )
+
+    let engine = NumenEngine(config: hostConfig)
+    await engine.attachTransport(hostTransport, role: .commands, connectIfNeeded: true)
+    await clientTransport.connect()
+
+    let tick = Tick(rawValue: 1)
+    let playerID = PlayerID(rawValue: 1)
+    let metadata = PlayerCommand.AxisMetadata(
+        playerUUID: clientPeer.id.rawValue,
+        sourceDevice: "test-device",
+        sourceElement: "test-element",
+        rawValue: 0,
+        originalTimestamp: 0
+    )
+    let command = PlayerCommand(
+        playerID: playerID,
+        tick: tick,
+        issuedAt: .zero,
+        metadata: metadata
+    )
+
+    var packet = CommandPacket(
+        tick: tick,
+        sequenceNumber: 1,
+        sender: playerID,
+        commands: [command],
+        predictionWindow: PredictionWindow(
+            lastAuthoritativeTick: tick,
+            predictedTick: tick,
+            predictionHorizon: 1
+        )
+    )
+    packet.reserved = 1
+
+    try await clientTransport.send(NetworkPacket(.commands(packet)))
+    try await Task.sleep(for: .milliseconds(10))
+
+    let pendingSequences = await engine.pendingCommandSequences(for: clientPeer.id)
+    #expect(pendingSequences.isEmpty)
+}
+
 @Test func nonCommandTransportDisconnectDoesNotEndSession() async throws {
     var config = NumenEngine.Config.defaultDesktop
     config.networking.autoConnect = false

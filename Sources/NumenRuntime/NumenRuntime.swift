@@ -319,6 +319,11 @@ public actor NumenEngine {
         networking.injectInboundSnapshot(snapshot, from: NetworkPeer(label: peerLabel))
     }
 
+    /// Test-only helper exposing pending inbound command sequences for a peer.
+    func pendingCommandSequences(for peerID: NetworkPeerID) -> [UInt32] {
+        sessionManager.pendingSequences(for: peerID)
+    }
+
     /// Registers a `NetworkTransport` that the runtime can use to exchange
     /// commands, snapshots, or time-sync packets depending on its assigned
     /// role. The engine installs its own event handler; callers should not
@@ -755,14 +760,6 @@ public actor NumenEngine {
                         from: context.remotePeer,
                         canonicalPlayerUUID: canonicalUUID
                     )
-                    let sessionEvents = sessionManager.enqueueCommands(
-                        from: context.remotePeer,
-                        sequence: packet.header.sequenceNumber,
-                        acknowledgedSequence: packet.header.acknowledgedSequence,
-                        acknowledgementMask: packet.header.acknowledgementMask,
-                        commands: translated.commands,
-                        now: clock.now
-                    )
                     do {
                         _ = try translated.validate()
                     } catch {
@@ -777,6 +774,14 @@ public actor NumenEngine {
                         )
                         break
                     }
+                    let sessionEvents = sessionManager.enqueueCommands(
+                        from: context.remotePeer,
+                        sequence: packet.header.sequenceNumber,
+                        acknowledgedSequence: packet.header.acknowledgedSequence,
+                        acknowledgementMask: packet.header.acknowledgementMask,
+                        commands: translated.commands,
+                        now: clock.now
+                    )
                     await handleSessionEvents(sessionEvents)
                 }
             case .snapshots(let packet):
