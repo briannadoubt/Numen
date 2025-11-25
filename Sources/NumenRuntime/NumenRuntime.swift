@@ -31,6 +31,7 @@ public actor NumenEngine {
         public var onError: ErrorCallback?
         public var onReconciliationEvent: ReconciliationCallback?
         public var onRendererEvent: RendererEventCallback?
+        public var sessions: SessionHooks
 
         public init(
             onStateChanged: LifecycleCallback? = nil,
@@ -38,7 +39,8 @@ public actor NumenEngine {
             diagnostics: DiagnosticsCallbacks = DiagnosticsCallbacks(),
             onError: ErrorCallback? = nil,
             onReconciliationEvent: ReconciliationCallback? = nil,
-            onRendererEvent: RendererEventCallback? = nil
+            onRendererEvent: RendererEventCallback? = nil,
+            sessions: SessionHooks = SessionHooks()
         ) {
             self.onStateChanged = onStateChanged
             self.renderer = renderer
@@ -46,6 +48,31 @@ public actor NumenEngine {
             self.onError = onError
             self.onReconciliationEvent = onReconciliationEvent
             self.onRendererEvent = onRendererEvent
+            self.sessions = sessions
+        }
+    }
+
+    public struct SessionHooks: Sendable {
+        public typealias SessionEventHandler = @Sendable (PlayerSession) -> Void
+
+        public var authenticator: any PlayerSessionAuthenticator
+        public var onJoin: SessionEventHandler?
+        public var onAuthenticated: SessionEventHandler?
+        public var onDisconnect: SessionEventHandler?
+        public var onTimeout: SessionEventHandler?
+
+        public init(
+            authenticator: any PlayerSessionAuthenticator = PassthroughSessionAuthenticator(),
+            onJoin: SessionEventHandler? = nil,
+            onAuthenticated: SessionEventHandler? = nil,
+            onDisconnect: SessionEventHandler? = nil,
+            onTimeout: SessionEventHandler? = nil
+        ) {
+            self.authenticator = authenticator
+            self.onJoin = onJoin
+            self.onAuthenticated = onAuthenticated
+            self.onDisconnect = onDisconnect
+            self.onTimeout = onTimeout
         }
     }
 
@@ -174,6 +201,7 @@ public actor NumenEngine {
     private var timeSyncElapsed: SimTime = .zero
     private var timeSynchronizer = TimeSynchronizer()
     private var playerRegistry: PlayerRegistry = PlayerRegistry()
+    private var sessionManager: SessionManager
     private var logger: RuntimeLogger
     private var interpolationBuffer = TransformInterpolationBuffer()
     private var predictionReconciler: PredictionReconciler
@@ -189,6 +217,10 @@ public actor NumenEngine {
         self.renderer = RendererSubsystem(configuration: config.renderer)
         self.logger = RuntimeLogger(configuration: config.debug)
         self.predictionReconciler = PredictionReconciler(configuration: config.prediction)
+        self.sessionManager = SessionManager(
+            configuration: config.networking.sessionRouting,
+            authenticator: hooks.sessions.authenticator
+        )
         self.timeSyncOrigin = clock.now
     }
 
@@ -258,6 +290,7 @@ public actor NumenEngine {
     /// Installs new hook callbacks. Optionally replays the current lifecycle + renderer state so
     /// tooling can update immediately after swapping delegates.
     public func updateHooks(_ newHooks: Hooks, replayCurrentState: Bool = false) {
+        sessionManager.updateAuthenticator(newHooks.sessions.authenticator)
         hooks = newHooks
         guard replayCurrentState else { return }
         hooks.onStateChanged?(state, config)
@@ -582,6 +615,39 @@ public actor NumenEngine {
         }
     }
 
+    private func handleSessionEvents(_ events: [SessionLifecycleEvent]) async {
+        guard !events.isEmpty else { return }
+        for event in events {
+            switch event {
+            case .joined(let session):
+                hooks.sessions.onJoin?(session)
+            case .authenticated(let session):
+                hooks.sessions.onAuthenticated?(session)
+            case .authenticationFailed(let session, let reason):
+                hooks.sessions.onDisconnect?(session)
+                await disconnectTransports(
+                    for: session.peer.id,
+                    reason: .authenticationFailed(description: reason)
+                )
+            case .timedOut(let session):
+                hooks.sessions.onTimeout?(session)
+                await disconnectTransports(
+                    for: session.peer.id,
+                    reason: .recoverable(description: "session timed out")
+                )
+            case .disconnected(let session):
+                hooks.sessions.onDisconnect?(session)
+            }
+        }
+    }
+
+    private func disconnectTransports(for peerID: NetworkPeerID, reason: NetworkTransportError?) async {
+        let transports = networking.transports().filter { $0.remotePeer?.id == peerID }
+        for transport in transports {
+            await transport.transport.disconnect(reason: reason)
+        }
+    }
+
     private func makeRendererFrame(from emission: SnapshotDeltaGenerator.SnapshotEmission) -> RendererFrame {
         let predictionWindow = config.prediction.isPredictionEnabled
             ? predictionWindow(for: emission.snapshot.tick)
@@ -621,6 +687,26 @@ public actor NumenEngine {
                     playerRegistry.resolvePlayerID(for: peer.id.rawValue)
                 }
             )
+            if case .connected(let peer) = state {
+                if let event = sessionManager.registerConnection(peer: peer, now: clock.now) {
+                    await handleSessionEvents([event])
+                }
+            }
+
+            if let peerID = previousPeerID {
+                let sessionEvent: SessionLifecycleEvent?
+                switch state {
+                case .disconnecting(let reason), .disconnected(let reason):
+                    let mappedReason: PlayerSession.DisconnectReason = reason.map { .transport($0) } ?? .remoteClosed
+                    sessionEvent = sessionManager.recordDisconnect(peerID: peerID, reason: mappedReason, now: clock.now)
+                default:
+                    sessionEvent = nil
+                }
+
+                if let event = sessionEvent {
+                    await handleSessionEvents([event])
+                }
+            }
             if let peerID = previousPeerID, tracked?.role == .timeSync {
                 switch state {
                 case .disconnecting, .disconnected:
@@ -651,8 +737,33 @@ public actor NumenEngine {
             switch payload {
             case .commands(let packet):
                 if networking.recordCommandReceipt(sequence: packet.header.sequenceNumber, from: context.remotePeer) {
-                    let translated = translateCommands(packet, from: context.remotePeer)
-                    networking.enqueueInbound(translated, from: context.remotePeer)
+                    let claimedUUID = packet.commands.first?.metadata.playerUUID ?? context.remotePeer.id.rawValue
+                    let authOutcome = sessionManager.ensureAuthenticated(
+                        peer: context.remotePeer,
+                        claimedPlayerUUID: claimedUUID,
+                        resolvePlayerID: { uuid in
+                            playerRegistry.resolvePlayerID(for: uuid)
+                        },
+                        now: clock.now
+                    )
+                    await handleSessionEvents(authOutcome.events)
+
+                    guard authOutcome.accepted else { break }
+                    let canonicalUUID = authOutcome.canonicalPlayerUUID ?? claimedUUID
+                    let translated = translateCommands(
+                        packet,
+                        from: context.remotePeer,
+                        canonicalPlayerUUID: canonicalUUID
+                    )
+                    let sessionEvents = sessionManager.enqueueCommands(
+                        from: context.remotePeer,
+                        sequence: packet.header.sequenceNumber,
+                        acknowledgedSequence: packet.header.acknowledgedSequence,
+                        acknowledgementMask: packet.header.acknowledgementMask,
+                        commands: translated.commands,
+                        now: clock.now
+                    )
+                    await handleSessionEvents(sessionEvents)
                 }
             case .snapshots(let packet):
                 networking.enqueueInbound(packet, from: context.remotePeer)
@@ -683,13 +794,17 @@ public actor NumenEngine {
         }
     }
 
-    private func translateCommands(_ packet: CommandPacket, from peer: NetworkPeer) -> CommandPacket {
+    private func translateCommands(
+        _ packet: CommandPacket,
+        from peer: NetworkPeer,
+        canonicalPlayerUUID: UUID? = nil
+    ) -> CommandPacket {
         var translated = packet
         var translatedCommands: [PlayerCommand] = []
         translatedCommands.reserveCapacity(packet.commands.count)
 
         for command in packet.commands {
-            let playerUUID = command.metadata.playerUUID ?? peer.id.rawValue
+            let playerUUID = canonicalPlayerUUID ?? command.metadata.playerUUID ?? peer.id.rawValue
             let localPlayerID = playerRegistry.resolvePlayerID(for: playerUUID)
             var rewritten = command
             rewritten.playerID = localPlayerID
@@ -1217,7 +1332,9 @@ public actor NumenEngine {
             localCommands.append(command)
         }
 
-        let remoteCommands = networking.drainInboundCommands(upTo: localWorld.tick)
+        let sessionDrained = sessionManager.drainCommands(upTo: localWorld.tick, now: clock.now)
+        await handleSessionEvents(sessionDrained.events)
+        let remoteCommands = sessionDrained.commands
 
         // Group commands by their intended tick so late-arriving inputs are replayed correctly
         var commandsByTick: [Tick: [PlayerCommand]] = [:]
