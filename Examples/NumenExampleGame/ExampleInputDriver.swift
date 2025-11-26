@@ -1,3 +1,5 @@
+#if canImport(SwiftUI)
+import SwiftUI
 import AxisCore
 import Foundation
 import Numen
@@ -58,3 +60,4 @@ final class ExampleInputDriver: ObservableObject {
         }
     }
 }
+#endif
