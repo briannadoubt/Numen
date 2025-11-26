@@ -12,11 +12,14 @@ public struct ExampleGameBootstrap: Sendable {
         self.playerUUID = playerUUID
     }
 
-    public func makeEngine(rendererHooks: NumenEngine.Hooks = NumenEngine.Hooks()) -> NumenEngine {
+    public func makeEngine(
+        rendererHooks: NumenEngine.Hooks = NumenEngine.Hooks(),
+        rendererEnabled: Bool = true
+    ) -> NumenEngine {
         var configuration = mode.configuration
         configuration = configuration.renderer { config in
             config.callbackDispatch = .mainActor
-            config.isRendererEnabled = true
+            config.isRendererEnabled = rendererEnabled
             config.automaticallyCreatesDefaultScene = true
         }
         return NumenEngine(configuration: configuration, hooks: rendererHooks)
