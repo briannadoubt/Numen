@@ -3,7 +3,7 @@
 MODULE_CACHE_DIR ?= $(CURDIR)/.cache/clang/ModuleCache
 SWIFT_SANDBOX_FLAG ?= --disable-sandbox
 
-ACTIONS := build test run test-xcode
+ACTIONS := build test run test-xcode doclint
 TARGETS := Numen NumenCore NumenNetwork NumenRealityKit NumenRuntime NumenSimulation NumenServer NumenServerHarness
 PLATFORMS := mac pad phone tv vision linux
 
@@ -59,6 +59,7 @@ dispatch_swift () { \
       else \
         cmd="swift test $(SWIFT_SANDBOX_FLAG) --filter \"$$target\""; \
       fi;; \
+    doclint) cmd="./Scripts/lint-docs.sh";; \
     run) cmd="swift run $(SWIFT_SANDBOX_FLAG) --target \"$$target\"";; \
   esac; \
   echo "▶ $$cmd"; \

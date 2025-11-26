@@ -1,32 +1,27 @@
 # NumenRealityKit
 
-**Overview**
-RealityKit-based rendering layer that visualizes simulation snapshots without becoming authoritative.
+## Purpose
+RealityKit-based renderer that visualizes authoritative snapshots without owning game logic. It translates runtime callbacks into RealityKit entities, debug overlays, and camera rigs for local previews, capture, and replay review.
 
-**Responsibilities**
-- Implement `NumenRKRenderer` and entity spawn/despawn logic
-- Handle interpolation, smoothing, and RealityKit camera helpers
-- Maintain ID registry mapping simulation entities to RealityKit instances
+## Dependency Graph
+- Depends on NumenCore + NumenRuntime; isolates all RealityKit/SwiftUI imports here.
+- Consumed by the Numen facade via renderer hooks; does not depend on NumenNetwork or NumenSimulation directly.
+- Debug UI (SwiftUI overlay) consumes diagnostics emitted by `DebugDashboardRecorder` in NumenRuntime.
 
-**Dependencies**
-- Depends on NumenCore + NumenRuntime; isolates RealityKit imports here
-- No linkage back into simulation/networking to preserve separation
+## Key Types & APIs
+- `NumenRKRenderer`: main renderer; exposes `attach(to:)`, `detachFromScene()`, `receive(frame:)`, and `mergedHooks()` for runtime wiring.
+- Configuration: `RealityKitHookConfiguration` (callback dispatch, renderer enablement) surfaced via the runtime configuration builder.
+- Prototype + palette: `PrototypePalette`, `PrototypeStyle`, and helpers to spawn placeholder meshes for early previews.
+- Camera rigs: `CameraRigHelper` + `CameraRigConfiguration` for orbit/chase/free-fly presets driven by runtime snapshots.
+- Debug UI: `DebugDashboardView` (SwiftUI overlay) that renders state from `DebugDashboardRecorder` even when RealityKit is disabled.
 
-**Key APIs & Types**
-- Renderer delegates/adapters exposed to runtime callbacks
-- Utility factories for prototype entities and visual-only components
-- Prototype palette helpers for quick unlit capsule/cube placeholders
-- Visual overlay system (selection outlines, hit flashes, trajectory lines, debug billboards) that
-  reads snapshot metadata without mutating authoritative state. Toggle via
-  `RealityKitHookConfiguration.visuals`.
-- Debug dashboard: `DebugDashboardRecorder` (headless metrics stream) + `DebugDashboardView`
-  (SwiftUI overlay) to inspect entities, snapshot history, network stats, and tick timelines on
-  macOS/iOS. The recorder also emits JSON for external web dashboards when RealityKit is absent.
-- Camera rig helpers (`CameraRigHelper`) for orbit/chase/free-fly rigs backed by `WorldSnapshot` targets
+## Extension Points
+- Provide custom art by conforming to `RealityKitEntityProviding` and passing the provider into `renderer.attach(to:entityProvider:)`.
+- Toggle overlays (selection outlines, hit flashes, trajectory lines, debug billboards) via `RealityKitHookConfiguration.visuals` to drive debug UI/replay sessions.
+- Implement additional camera behaviors by wrapping `CameraRigHelper` or swapping configs at runtime.
 
-**Sample RealityKit App**
-A minimal local preview looks like this:
-
+## Typical Usage
+Attach a renderer + camera rig to an ARView:
 ```swift
 import SwiftUI
 import RealityKit
@@ -35,104 +30,38 @@ import Numen
 @MainActor
 final class PreviewCoordinator {
     let renderer = NumenRKRenderer()
-    lazy var engine = NumenEngine(config: .singlePlayer, hooks: renderer.mergedHooks())
+    let rig = CameraRigHelper(configuration: .orbit())
+    lazy var engine = NumenEngine(configuration: .singlePlayer, hooks: renderer.mergedHooks())
 
     func start(in arView: ARView) {
         renderer.attach(to: arView)
+        rig.install(in: arView.scene)
         Task { await engine.start() }
     }
-
-    func stop() {
-        Task { await engine.stop() }
-        renderer.detachFromScene()
-    }
-}
-
-struct LocalSimulationView: View {
-    @State private var coordinator = PreviewCoordinator()
-
-    var body: some View {
-        ARViewContainer { arView in
-            coordinator.start(in: arView)
-        }
-        .onDisappear {
-            coordinator.stop()
-        }
-    }
-}
-
-struct ARViewContainer: UIViewRepresentable {
-    let onReady: (ARView) -> Void
-
-    func makeUIView(context: Context) -> ARView {
-        let view = ARView(frame: .zero)
-        onReady(view)
-        return view
-    }
-
-    func updateUIView(_ uiView: ARView, context: Context) {}
 }
 ```
 
-Drop `LocalSimulationView` into a demo app target to see RealityKit entities follow authoritative snapshots emitted by `NumenEngine`.
-
-To preview placeholder meshes without spinning up the runtime, attach the prototype palette and replay
-the built-in sample frame:
-
+Preview prototype meshes without a running runtime:
 ```swift
-let palette = PrototypePalette(
-    player: .player,
-    npc: PrototypeStyle(mesh: .cube(edge: 0.12), color: PrototypeColor(red: 0.98, green: 0.58, blue: 0.25)),
-    neutral: .neutral
-)
-
+let palette = PrototypePalette(player: .player, npc: .neutral)
 renderer.attachPrototypes(to: arView, palette: palette)
 renderer.receive(frame: PrototypeSceneDemo.sampleFrame())
 ```
 
-Swap in custom art later by implementing `RealityKitEntityProviding` and passing your provider into
-`renderer.attach(to:entityProvider:)`. The scene manager calls `updateEntity(_:for:)` on every upsert,
-so you can retint or relabel entities as gameplay flags change.
-
-On visionOS, call `renderer.attach(to: realityView.scene)` inside your `RealityView` content builder instead of using `ARView`.
-
-**Camera Rigs + Runtime Swapping**
-Attach a camera rig to the RealityKit scene and toggle presets at runtime. Manual controls can be driven by keyboard/controller input, while ARView-backed device motion can be passed via `deviceMotionTransform`.
-
+Add the SwiftUI debug dashboard to inspect snapshots, transports, and tick timing during replay or live runs:
 ```swift
-let orbitRig = CameraRigHelper(configuration: .orbit())
+let dashboard = DebugDashboardRecorder(isEnabled: true)
+let hooks = dashboard.mergedHooks(with: renderer.mergedHooks())
+let engine = NumenEngine(configuration: .singlePlayer, hooks: hooks)
 
-struct RigDemoView: View {
-    @State private var rigConfig = CameraRigConfiguration.orbit()
-    private let renderer = NumenRKRenderer()
-    private let engine = NumenEngine(config: .singlePlayer)
-    private let rig = orbitRig
-
-    var body: some View {
-        ARViewContainer { arView in
-            renderer.attach(to: arView)
-            rig.install(in: arView.scene)
-            Task { await engine.start(hooks: renderer.mergedHooks()) }
-        }
-        .toolbar {
-            Button("Orbit") { rig.updateConfiguration(.orbit()) }
-            Button("Chase") { rig.updateConfiguration(.chase()) }
-            Button("Free Fly") { rig.updateConfiguration(.freeFly()) }
-        }
-    }
-}
-
-// Feed snapshots from renderer callbacks
-renderer.callbacks.onFrame = { frame in
-    Task { @MainActor in
-        rig.update(with: frame.snapshot)
-    }
-}
+DebugDashboardView(stateStream: dashboard.stream())
 ```
 
-**Testing Notes**
-`Tests/NumenRealityKitTests` should cover renderer bindings and ID registry behavior; visual inspection lives in sample apps
+## Testing Guidance
+- Cover renderer bindings, ID registry behavior, and hook dispatch in `Tests/NumenRealityKitTests`.
+- Visual/manual validation lives in sample app targets; keep deterministic data paths so replay captures stay stable.
 
-**References**
-- project/ARCHITECTURE.md
-- project/ROADMAP.md
+## Tooling & References
+- See `project/ARCHITECTURE.md` for renderer boundaries and callback flow.
+- See `project/ROADMAP.md` (Phase 8) for debug UI + replay milestones; overlays and dashboard features align with those goals.
+- Debug UI + replay plumbing relies on runtime hooks and stable snapshots emitted by lower layers.
