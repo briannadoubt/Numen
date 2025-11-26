@@ -65,43 +65,8 @@
     {
       "target" : {
         "containerPath" : "container:",
-        "identifier" : "NumenNetworkTests",
-        "name" : "NumenNetworkTests"
-      }
-    },
-    {
-      "target" : {
-        "containerPath" : "container:",
-        "identifier" : "NumenRuntimeTests",
-        "name" : "NumenRuntimeTests"
-      }
-    },
-    {
-      "target" : {
-        "containerPath" : "container:",
-        "identifier" : "NumenSimulationTests",
-        "name" : "NumenSimulationTests"
-      }
-    },
-    {
-      "target" : {
-        "containerPath" : "container:",
         "identifier" : "NumenCoreTests",
         "name" : "NumenCoreTests"
-      }
-    },
-    {
-      "target" : {
-        "containerPath" : "container:",
-        "identifier" : "NumenRealityKitTests",
-        "name" : "NumenRealityKitTests"
-      }
-    },
-    {
-      "target" : {
-        "containerPath" : "container:",
-        "identifier" : "NumenNetworkVaporTests",
-        "name" : "NumenNetworkVaporTests"
       }
     },
     {
@@ -114,8 +79,57 @@
     {
       "target" : {
         "containerPath" : "container:",
+        "identifier" : "NumenNetworkVaporTests",
+        "name" : "NumenNetworkVaporTests"
+      }
+    },
+    {
+      "target" : {
+        "containerPath" : "container:",
+        "identifier" : "NumenRuntimeTests",
+        "name" : "NumenRuntimeTests"
+      }
+    },
+    {
+      "target" : {
+        "containerPath" : "container:",
         "identifier" : "NumenIntegrationTests",
         "name" : "NumenIntegrationTests"
+      }
+    },
+    {
+      "target" : {
+        "containerPath" : "container:",
+        "identifier" : "NumenServerHarness",
+        "name" : "NumenServerHarness"
+      }
+    },
+    {
+      "target" : {
+        "containerPath" : "container:",
+        "identifier" : "NumenSimulationTests",
+        "name" : "NumenSimulationTests"
+      }
+    },
+    {
+      "target" : {
+        "containerPath" : "container:",
+        "identifier" : "NumenRealityKitTests",
+        "name" : "NumenRealityKitTests"
+      }
+    },
+    {
+      "target" : {
+        "containerPath" : "container:",
+        "identifier" : "NumenNetworkTests",
+        "name" : "NumenNetworkTests"
+      }
+    },
+    {
+      "target" : {
+        "containerPath" : "container:",
+        "identifier" : "NumenExampleGameTests",
+        "name" : "NumenExampleGameTests"
       }
     }
   ],
