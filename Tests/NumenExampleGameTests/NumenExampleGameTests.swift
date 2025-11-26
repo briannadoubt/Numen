@@ -4,7 +4,7 @@ import Testing
 
 @Test func exampleGameBootstrapsAndRuns() async throws {
     let bootstrap = ExampleGameBootstrap(mode: .singlePlayer)
-    let engine = bootstrap.makeEngine()
+    let engine = bootstrap.makeEngine(rendererEnabled: false)
 
     await bootstrap.seedWorld(engine)
     await engine.start()
