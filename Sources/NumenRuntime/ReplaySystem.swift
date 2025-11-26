@@ -67,16 +67,24 @@ public actor ReplayRecorder {
     @discardableResult
     public func finish(notes: [String: String] = [:]) throws -> ReplayCaptureMetadata {
         guard !closed else { return metadata }
+        let totalEvents = eventCount
         metadata.durationTicks = maxTick.rawValue
-        metadata.totalEvents = eventCount
+        metadata.totalEvents = totalEvents
         metadata.notes.merge(notes) { _, rhs in rhs }
 
         let footer = ReplaySessionFooter(
             lastTick: maxTick,
-            eventCount: eventCount,
+            eventCount: totalEvents,
             notes: metadata.notes
         )
-        append(.sessionEnd(footer))
+        // Write footer without counting it as part of the recorded event total.
+        guard !closed else { return metadata }
+        let footerEvent = ReplayEvent.sessionEnd(footer)
+        do {
+            try handle.write(ReplayCaptureCodec.encodeEvent(footerEvent))
+        } catch {
+            // swallow to keep runtime path resilient
+        }
         try handle.synchronize()
         try handle.close()
         state = .finished(storageURL)
