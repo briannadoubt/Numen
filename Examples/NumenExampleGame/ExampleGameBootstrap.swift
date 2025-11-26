@@ -24,7 +24,8 @@ public struct ExampleGameBootstrap: Sendable {
 
     /// Seeds a placeholder controllable entity so movement commands have an
     /// immediate effect and the renderer has something to show.
-    public func seedWorld(_ engine: NumenEngine, playerID: PlayerID = .zero) async {
+    public func seedWorld(_ engine: NumenEngine) async {
+        let playerID = await engine.playerID(for: playerUUID)
         await engine.updateWorldForTesting { world in
             guard world.entityCount == 0 else { return }
             var entityState = EntityState(id: EntityID(rawValue: 1), controllingPlayer: playerID)

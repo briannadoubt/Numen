@@ -321,6 +321,13 @@ public actor NumenEngine {
         emitRendererEndpointUpdate()
     }
 
+    /// Resolves (or allocates) the stable `PlayerID` associated with a given UUID.
+    /// Useful for tooling and samples that need to seed world entities before any
+    /// input has been enqueued for that player.
+    public func playerID(for uuid: UUID) -> PlayerID {
+        playerRegistry.resolvePlayerID(for: uuid)
+    }
+
     /// Queues a raw Axis payload (or stub) to be consumed on the next runtime frame.
     public func enqueueInput(_ payload: PlayerCommandPayload) {
         simulation.inputBuffer.enqueue(payload)
