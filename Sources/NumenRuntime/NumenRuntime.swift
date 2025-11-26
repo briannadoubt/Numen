@@ -205,6 +205,7 @@ public actor NumenEngine {
     private var logger: RuntimeLogger
     private var interpolationBuffer = TransformInterpolationBuffer()
     private var predictionReconciler: PredictionReconciler
+    private var replayRecorder: ReplayRecorder?
 
     public init(config: Config = .defaultDesktop, hooks: Hooks = Hooks()) {
         self.config = config
@@ -222,6 +223,7 @@ public actor NumenEngine {
             authenticator: hooks.sessions.authenticator
         )
         self.timeSyncOrigin = clock.now
+        self.replayRecorder = nil
     }
 
     /// Starts (or restarts) the runtime, rebuilding subsystem handles so subsequent cards can wire
@@ -244,6 +246,17 @@ public actor NumenEngine {
         timeSynchronizer.setElapsed(currentTimeSync())
         loopState = RuntimeLoopState()
         renderer.prepareForRun()
+
+        if config.replay.isRecordingEnabled {
+            replayRecorder = try? ReplayRecorder(
+                configuration: config,
+                storageURL: config.replay.storageURL,
+                randomSeed: simulation.world.parameters.randomSeed
+            )
+        } else {
+            replayRecorder = nil
+        }
+
         transition(to: .running)
         emitRendererEndpointUpdate()
         startLoopTaskIfNeeded()
@@ -286,6 +299,11 @@ public actor NumenEngine {
             emitRendererEndpointUpdate()
             loopTask?.cancel()
             loopTask = nil
+            let recorderToClose = replayRecorder
+            replayRecorder = nil
+            Task {
+                _ = try? await recorderToClose?.finish()
+            }
         case .stopped:
             return
         case .idle:
@@ -1378,6 +1396,8 @@ public actor NumenEngine {
             commandsByTick[command.tick, default: []].append(command)
         }
 
+        await replayRecorder?.recordCommands(localCommands + remoteCommands)
+
         for (tick, commands) in commandsByTick.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
             predictionReconciler.recordCommands(commands, for: tick)
         }
@@ -1442,6 +1462,7 @@ public actor NumenEngine {
             emitRendererFrame(makeRendererFrame(from: emission))
             let baselineTick = simulation.snapshotGenerator.lastDeltaEmission?.baselineTick
             await broadcastSnapshotEmission(emission, baselineTick: baselineTick)
+            await replayRecorder?.recordSnapshot(emission)
         }
 
         await pumpTimeSyncPings(currentTick: localWorld.tick)
