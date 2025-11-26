@@ -130,7 +130,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "NumenExampleGame",
-            dependencies: ["Numen"],
+            dependencies: [
+                "Numen",
+                .product(name: "AxisCore", package: "Axis")
+            ],
             path: "Examples/NumenExampleGame",
             exclude: ["README.md"],
             swiftSettings: warningsAsErrors
