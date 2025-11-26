@@ -2,6 +2,7 @@ import AxisCore
 import Foundation
 import NumenCore
 import NumenRuntime
+import NumenSimulation
 import Testing
 
 @Test func recorderWritesPortableCapture() async throws {
@@ -52,6 +53,38 @@ import Testing
     let result = try ReplayVerifier.verify(fileAt: files[0])
     #expect(result.isDeterministic, "Replay verification should succeed for freshly recorded capture")
     #expect(result.verifiedSnapshots > 0)
+}
+
+@Test func recorderTracksMaxTickAcrossOutOfOrderEvents() async throws {
+    var configuration = EngineConfiguration.defaultDesktop
+    configuration.replay.isRecordingEnabled = true
+    configuration.networking.authorityMode = .singlePlayer
+
+    // Write to a temp directory so we can inspect the capture.
+    let directory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        .appendingPathComponent("numen-replay-\(UUID().uuidString)", isDirectory: true)
+    configuration.replay.storageURL = directory
+
+    let recorder = try ReplayRecorder(configuration: configuration)
+    // Record a higher tick command, then a lower tick snapshot to simulate out-of-order arrival.
+    await recorder.recordCommands([
+        PlayerCommand(playerID: 1, tick: 10, issuedAt: .zero)
+    ])
+    var generator = SnapshotDeltaGenerator(
+        configuration: .init(interval: .everyTicks(1), emitsInitialSnapshot: true),
+        hooks: .init()
+    )
+    var world = WorldState(parameters: .init(fixedTimeStep: .seconds(1.0 / 60.0)))
+    _ = generator.update(world: world) // initial emission
+    world.advanceTick()
+    guard let emission = generator.update(world: world) else {
+        Issue.record("Expected snapshot emission on second update")
+        return
+    }
+    await recorder.recordSnapshot(emission)
+    let metadata = try await recorder.finish()
+
+    #expect(metadata.durationTicks == 10, "Recorder should track max tick even when events are out of order")
 }
 
 @Test func managerCanTrimAnnotateAndShare() async throws {

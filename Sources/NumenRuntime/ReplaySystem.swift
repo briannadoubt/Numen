@@ -16,7 +16,7 @@ public actor ReplayRecorder {
     private let handle: FileHandle
     private var metadata: ReplayCaptureMetadata
     private var eventCount: Int = 0
-    private var lastTick: Tick = .zero
+    private var maxTick: Tick = .zero
     private var state: RecorderState = .idle
     private var closed = false
 
@@ -69,12 +69,12 @@ public actor ReplayRecorder {
         guard !closed else { return metadata }
         closed = true
 
-        metadata.durationTicks = lastTick.rawValue
+        metadata.durationTicks = maxTick.rawValue
         metadata.totalEvents = eventCount
         metadata.notes.merge(notes) { _, rhs in rhs }
 
         let footer = ReplaySessionFooter(
-            lastTick: lastTick,
+            lastTick: maxTick,
             eventCount: eventCount,
             notes: metadata.notes
         )
@@ -92,7 +92,9 @@ public actor ReplayRecorder {
             try handle.write(ReplayCaptureCodec.encodeEvent(event))
             eventCount &+= 1
             if let tick = event.associatedTick {
-                lastTick = tick
+                if tick > maxTick {
+                    maxTick = tick
+                }
             }
         } catch {
             // Intentionally swallow errors during recording so the runtime path
