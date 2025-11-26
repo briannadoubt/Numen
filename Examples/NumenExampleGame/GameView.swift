@@ -2,11 +2,6 @@
 import SwiftUI
 import RealityKit
 import Numen
-#if os(macOS)
-import AppKit
-#else
-import UIKit
-#endif
 
 @MainActor
 final class GameViewModel: ObservableObject {
@@ -57,8 +52,15 @@ struct GameView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            RendererView(renderer: model.renderer)
-                .ignoresSafeArea()
+            RealityView { content in
+                let anchorEntity = AnchorEntity()
+                content.add(anchorEntity)
+                model.renderer.attach(to: anchorEntity)
+            }
+            .onDisappear {
+                model.renderer.detachFromScene()
+            }
+            .ignoresSafeArea()
 
             VStack(spacing: 12) {
                 modePicker
@@ -111,58 +113,5 @@ struct GameView: View {
         Label(title, systemImage: systemName)
             .frame(minWidth: 90)
     }
-}
-
-struct RendererView: View {
-    let renderer: NumenRKRenderer
-
-    var body: some View {
-        RealityKitView(renderer: renderer)
-            .onDisappear { renderer.detachFromScene() }
-    }
-}
-
-private struct RealityKitView: View {
-    let renderer: NumenRKRenderer
-
-    var body: some View {
-        #if os(iOS)
-        IOSView(renderer: renderer)
-        #elseif os(macOS)
-        MacView(renderer: renderer)
-        #else
-        Text("RealityKit view not supported on this platform")
-        #endif
-    }
-
-    #if os(iOS)
-    @MainActor
-    private struct IOSView: UIViewRepresentable {
-        let renderer: NumenRKRenderer
-
-        func makeUIView(context: Context) -> ARView {
-            let view = ARView(frame: .zero)
-            renderer.attach(to: view)
-            return view
-        }
-
-        func updateUIView(_ uiView: ARView, context: Context) {}
-    }
-    #endif
-
-    #if os(macOS)
-    @MainActor
-    private struct MacView: NSViewRepresentable {
-        let renderer: NumenRKRenderer
-
-        func makeNSView(context: Context) -> ARView {
-            let view = ARView(frame: .zero)
-            renderer.attach(to: view)
-            return view
-        }
-
-        func updateNSView(_ nsView: ARView, context: Context) {}
-    }
-    #endif
 }
 #endif
