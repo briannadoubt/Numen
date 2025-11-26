@@ -261,7 +261,7 @@ public struct ReplayCaptureManager {
         }
 
         let (regeneratedEvents, regeneratedMetadata) = ReplayCaptureManager.regeneratedFooter(
-            baseMetadata: capture.metadata,
+            baseMetadata: capture.resolvedMetadata,
             events: filteredEvents
         )
 
@@ -274,7 +274,7 @@ public struct ReplayCaptureManager {
     @discardableResult
     public func annotate(file url: URL, notes: [String: String]) throws -> URL {
         let capture = try ReplayCaptureCodec.load(from: url)
-        var updatedMetadata = capture.metadata
+        var updatedMetadata = capture.resolvedMetadata
         updatedMetadata.notes.merge(notes) { _, rhs in rhs }
 
         let (regeneratedEvents, regeneratedMetadata) = ReplayCaptureManager.regeneratedFooter(
