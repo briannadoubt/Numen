@@ -1,30 +1,44 @@
 # NumenNetwork
 
-**Overview**
-Defines networking packets, serialization, compression, and transport abstractions for moving simulation data between peers.
+## Purpose
+Networking layer that defines packet formats, codecs, and transport protocols for moving simulation data between peers without leaking rendering/runtime concerns.
 
-**Responsibilities**
-- Model `CommandPacket`, `SnapshotPacket`, `DeltaPacket`, `TimeSyncPacket` types
-- Provide binary encoding/decoding + compression utilities
-- Expose `NetworkTransport` protocol and mock transports
+## Dependency Graph
+- Depends on NumenCore for snapshots, commands, IDs, and configuration types.
+- Consumed by NumenRuntime for authority, transport scheduling, diagnostics, replay capture, and debug overlays.
+- No dependencies on RealityKit or Axis.
 
-**Dependencies**
-- Imports NumenCore for shared types and serialization helpers
-- No dependence on runtime, rendering, or Axis
+## Key Types & APIs
+- Packet schema: `CommandPacket`, `SnapshotPacket`, `DeltaPacket`, `TimeSyncPacket` with validation helpers.
+- Encoding/decoding: `PacketBinaryCodec` + `NetworkPacket` for opaque byte transport.
+- Transport contracts: `NetworkTransport`, `NetworkTransportEvent`, `NetworkTransportConfiguration`, `NetworkEndpoint`, `NetworkTransportSchedulingHint`.
+- Diagnostics: `TransportDiagnosticsEvent` and `DiagnosticsCapableNetworkTransport` for feeding debug UI/replay timelines.
 
-**Key APIs & Types**
-- Packet structs and codec helpers
-- `NetworkTransport` protocol plus test doubles
+## Extension Points
+- Implement new transports (WebSocket, UDP, Game Center, local loopback) by conforming to `NetworkTransport`; adopt `DiagnosticsCapableNetworkTransport` to surface metrics to the runtime/debug dashboard.
+- Customize packet compression or endianness via `PacketBinaryCodec` before emitting `NetworkPacket`.
+- Layer auth/TLS on top of transports by enriching `NetworkTransportConfiguration` and per-endpoint metadata.
 
-## Transport Abstractions
-- `NetworkTransport` uses async event handlers rather than threads. Call `setEventHandler` once, spawn a dedicated Task that owns the transport, and let the handler forward events onto the runtime’s scheduling actor. This keeps packet reads/writes off the render loop while still allowing transports to opt into `shareRuntimeLoop` when pairing with deterministic replay.
-- `NetworkTransportConfiguration` advertises the local peer metadata and `schedulingHint` so runtime layers know whether to co-locate the transport on the tick loop (`shareRuntimeLoop`) or keep it on a background Task (`dedicatedTask`).
-- `NetworkTransportEvent` surfaces state changes, inbound packets, and latency samples; hooks like `emitLatencySample` on `InProcessNetworkTransport` make it easy to feed deterministic telemetry into tests.
-- `InProcessNetworkTransport` is the default implementation for unit/integration tests. It mirrors the production interface (async `connect`, `disconnect`, `send`) without sockets, so higher layers can validate behaviors before pluggable transports—Game Center, Vapor, etc.—ship in later phases.
+## Typical Usage
+```swift
+import Numen
 
-**Testing Notes**
-House transport/codec tests under `Tests/NumenNetworkTests`; integration tests ensure packets round-trip through mocked transports.
+// Configure endpoints via the fluent runtime builder and let the runtime install transports.
+let configuration = NumenEngine.Configuration.host
+    .transport(.commands, endpoint: .init(host: "10.0.0.12", port: 9_000, transport: .udp))
+    .transport(.snapshots, endpoint: .init(host: "10.0.0.12", port: 9_001, transport: .udp))
+    .transport(.timeSync, endpoint: .init(host: "10.0.0.12", port: 9_002, transport: .udp))
 
-**References**
-- project/ARCHITECTURE.md
-- project/ROADMAP.md
+let engine = NumenEngine(configuration: configuration)
+// Engine installs `InProcessNetworkTransport` by default; swap in custom transports as they land.
+```
+
+## Testing Guidance
+- Packet validation + codec round-trips belong in `Tests/NumenNetworkTests`.
+- Use `InProcessNetworkTransport` for deterministic integration tests in `Tests/NumenIntegrationTests` without sockets.
+- When adding new packet fields, cover validation errors so replay/debug UI render accurate diagnostics.
+
+## Tooling & References
+- See `project/ARCHITECTURE.md` for the networking boundary and authority flow.
+- See `project/ROADMAP.md` (Phase 8) for replay + debug UI milestones; transport diagnostics feed into those tools.
+- Vapor/WebSocket transport details live in `Sources/NumenNetworkVapor/README.md` once server endpoints are enabled.

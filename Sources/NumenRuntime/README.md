@@ -1,71 +1,62 @@
 # NumenRuntime
 
-**Overview**
-Coordinator that ties input, simulation, networking, and rendering together via `NumenEngine`.
+## Purpose
+Runtime coordinator that wires input, simulation, networking, and rendering together behind the `NumenEngine` API. Provides lifecycle management, scheduling, diagnostics, replay hooks, and renderer/transport integration points.
 
-**Responsibilities**
-- Implement `NumenEngine` lifecycle, scheduling, and diagnostics
-- Route commands to the simulation and snapshots to renderers/network transports
-- Provide hooks for host/client/server authority modes
+## Dependency Graph
+- Depends on NumenCore, NumenSimulation, NumenNetwork (and Axis indirectly through Core/Simulation).
+- Emits callbacks consumed by NumenRealityKit or other renderers; exports facade symbols through `Numen`.
+- Does not import RealityKit directly to keep renderers pluggable.
 
-**Dependencies**
-- Depends on NumenCore, NumenSimulation, NumenNetwork (and indirectly Axis via Core/Simulation)
-- Exposes renderer callbacks but should not import RealityKit directly
+## Key Types & APIs
+- `NumenEngine`: public entry point with `start()`, `stop()`, `enqueueInput`, `runTestFrames`, and `subsystemStatus()`.
+- Configuration: value-type `EngineConfiguration` plus fluent builder `NumenEngine.Configuration` (`.singlePlayer`, `.host`, `.client`, `.dedicatedServer`).
+- Hooks: `NumenEngine.Hooks` with `RendererCallbacks`, `RendererDelegate`, `DiagnosticsCallbacks`, and scheduling hints for transports/renderers.
+- Diagnostics & Replay: `RuntimeDiagnosticsSnapshot`, `DebugConfiguration`, `ReplayConfiguration`, `DebugDashboardRecorder` for debug UI/export, and `SubsystemStatus` snapshots for health.
 
-**Key APIs & Types**
-- `NumenEngine` and its configuration surface
-- `NumenEngine.Hooks` + `RendererCallbacks`/`RendererDelegate` for lifecycle + renderer callbacks
-- `DiagnosticsCallbacks` + `RuntimeDiagnosticsSnapshot` for metrics + logging
-- `NumenEngine.SubsystemStatus` snapshots
-- Tick scheduler + logging/diagnostics interfaces
+## Extension Points
+- Supply custom renderers by populating `hooks.renderer` (RealityKit, headless logging, capture replay frames).
+- Attach transports or authority strategies by mutating `NetworkConfiguration` in the fluent builder; transports advertise scheduling via `NetworkTransportConfiguration`.
+- Pipe diagnostics into dashboards or CI by installing `DebugDashboardRecorder` hooks or by consuming `RuntimeDiagnosticsSnapshot` in tests.
+- Toggle replay/recording (`ReplayConfiguration`) to capture deterministic sessions for later inspection or visualization.
 
-**Testing Notes**
-Use `Tests/NumenRuntimeTests` for scheduler/unit coverage and `Tests/NumenIntegrationTests` for full-loop scenarios.
-
-**Sample Usage**
-
+## Typical Usage
+Create a single-player engine and attach a renderer + debug dashboard:
 ```swift
 import Numen
 
-let renderer = LoggingRenderer(label: "phase-4-sample")
-let hooks = NumenEngine.Hooks(
-    onStateChanged: { state, _ in print("Engine transitioned to \(state)") },
-    renderer: .init(delegate: renderer),
-    diagnostics: .init { snapshot in
-        print("Frame \(snapshot.loopSample.frameIndex) lag=\(snapshot.loopSample.lagAfterFrame.rawValue)µs")
-    }
-)
+let renderer = NumenRKRenderer()
+let dashboard = DebugDashboardRecorder(isEnabled: true)
 
-let engine = NumenEngine(config: .singlePlayer, hooks: hooks)
-await engine.enqueueInput(.button(playerID: UUID(), key: .w, pressed: true))
+let rendererHooks = renderer.mergedHooks()
+let hooks = dashboard.mergedHooks(with: rendererHooks)
+let engine = NumenEngine(configuration: .singlePlayer, hooks: hooks)
 
-await engine.start()
-
-let status = await engine.subsystemStatus()
-print("Renderer enabled: \(status.renderer.isRendererEnabled)")
-
-// Drive a few deterministic frames without waiting on wall-clock time.
-_ = await engine.runTestFrames(3)
-await engine.stop()
-
-// Renderer callbacks dispatch according to `EngineConfiguration.renderer.callbackDispatch`:
-// - `.mainActor` ensures callbacks run on the main actor (recommended for RealityKit).
-// - `.detached` hops to a detached task.
-// - `.automatic` uses the main actor when `automaticallyCreatesDefaultScene` is true.
+Task {
+    await engine.start()
+    _ = await engine.runTestFrames(3)
+    print(await engine.subsystemStatus())
+}
 ```
 
-**High-Level Configuration Builder**
-
+Configure multiplayer transports + replay recording:
 ```swift
-let configuration = NumenEngine.Configuration.client
-    .tickRate(90)
-    .transport(.commands, endpoint: .init(host: "192.168.0.42", port: 9_000))
+let configuration = NumenEngine.Configuration.host
+    .transport(.commands, endpoint: .init(host: "10.0.0.12", port: 9_000, transport: .udp))
+    .transport(.snapshots, endpoint: .init(host: "10.0.0.12", port: 9_001, transport: .udp))
+    .transport(.timeSync, endpoint: .init(host: "10.0.0.12", port: 9_002, transport: .udp))
     .rendererEnabled(true, callbackDispatch: .mainActor)
-    .diagnosticsVerbosity(.debug)
+    .replay { $0.isRecordingEnabled = true }
 
 let engine = NumenEngine(configuration: configuration)
 ```
 
-**References**
-- project/ARCHITECTURE.md
-- project/ROADMAP.md
+## Testing Guidance
+- Scheduler/unit coverage in `Tests/NumenRuntimeTests` (tick cadence, status snapshots, hook ordering).
+- Cross-module flows in `Tests/NumenIntegrationTests` (input → simulation → networking → renderer).
+- When adding hooks or config fields, extend tests to assert DebugDashboard/Replayer still receive consistent metadata.
+
+## Tooling & References
+- See `project/ARCHITECTURE.md` for runtime orchestration and renderer boundaries.
+- See `project/ROADMAP.md#phase-8-—-tools-extensibility--developer-experience` for debug UI + replay goals.
+- Debug UI: `DebugDashboardRecorder` (headless) and RealityKit overlays consume runtime hooks for live inspection.
