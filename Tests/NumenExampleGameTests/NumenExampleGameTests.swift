@@ -5,7 +5,6 @@ import Testing
 @Test func exampleGameBootstrapsAndRuns() async throws {
     let bootstrap = ExampleGameBootstrap(mode: .singlePlayer)
     let engine = bootstrap.makeEngine()
-    defer { Task { await engine.stop() } }
 
     await bootstrap.seedWorld(engine)
     await engine.start()
@@ -13,4 +12,6 @@ import Testing
 
     let status = await engine.subsystemStatus()
     #expect(status.simulation.currentTick.rawValue > 0)
+
+    await engine.stop()
 }
