@@ -299,9 +299,10 @@ public actor NumenEngine {
             emitRendererEndpointUpdate()
             loopTask?.cancel()
             loopTask = nil
+            let recorderToClose = replayRecorder
+            replayRecorder = nil
             Task {
-                _ = try? await replayRecorder?.finish()
-                replayRecorder = nil
+                _ = try? await recorderToClose?.finish()
             }
         case .stopped:
             return
