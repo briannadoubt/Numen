@@ -28,6 +28,10 @@ let package = Package(
             name: "NumenServer",
             targets: ["NumenServer"]
         ),
+        .executable(
+            name: "NumenExampleGame",
+            targets: ["NumenExampleGame"]
+        ),
     ],
     dependencies: [
         .package(
@@ -124,6 +128,13 @@ let package = Package(
             exclude: ["README.md"],
             swiftSettings: warningsAsErrors
         ),
+        .executableTarget(
+            name: "NumenExampleGame",
+            dependencies: ["Numen"],
+            path: "Examples/NumenExampleGame",
+            exclude: ["README.md"],
+            swiftSettings: warningsAsErrors
+        ),
         .testTarget(
             name: "NumenCoreTests",
             dependencies: ["NumenCore"],
@@ -173,6 +184,11 @@ let package = Package(
         .testTarget(
             name: "NumenIntegrationTests",
             dependencies: ["Numen"],
+            swiftSettings: warningsAsErrors
+        ),
+        .testTarget(
+            name: "NumenExampleGameTests",
+            dependencies: ["NumenExampleGame"],
             swiftSettings: warningsAsErrors
         ),
     ],
