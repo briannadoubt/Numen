@@ -251,7 +251,13 @@ public struct ReplayCaptureManager {
             guard let eventTick = event.associatedTick else { return true }
             return eventTick <= tick
         }
-        let trimmed = ReplayCapture(metadata: capture.metadata, events: filteredEvents)
+
+        let (regeneratedEvents, regeneratedMetadata) = ReplayCaptureManager.regeneratedFooter(
+            baseMetadata: capture.metadata,
+            events: filteredEvents
+        )
+
+        let trimmed = ReplayCapture(metadata: regeneratedMetadata, events: regeneratedEvents)
         let output = url.deletingPathExtension().appendingPathExtension("trimmed.\(ReplayCaptureCodec.fileExtension)")
         try ReplayCaptureCodec.write(trimmed, to: output)
         return output
@@ -259,10 +265,18 @@ public struct ReplayCaptureManager {
 
     @discardableResult
     public func annotate(file url: URL, notes: [String: String]) throws -> URL {
-        var capture = try ReplayCaptureCodec.load(from: url)
-        capture.metadata.notes.merge(notes) { _, rhs in rhs }
+        let capture = try ReplayCaptureCodec.load(from: url)
+        var updatedMetadata = capture.metadata
+        updatedMetadata.notes.merge(notes) { _, rhs in rhs }
+
+        let (regeneratedEvents, regeneratedMetadata) = ReplayCaptureManager.regeneratedFooter(
+            baseMetadata: updatedMetadata,
+            events: capture.events
+        )
+
+        let annotated = ReplayCapture(metadata: regeneratedMetadata, events: regeneratedEvents)
         let output = url.deletingPathExtension().appendingPathExtension("annotated.\(ReplayCaptureCodec.fileExtension)")
-        try ReplayCaptureCodec.write(capture, to: output)
+        try ReplayCaptureCodec.write(annotated, to: output)
         return output
     }
 
@@ -275,5 +289,39 @@ public struct ReplayCaptureManager {
         }
         try fileManager.copyItem(at: url, to: destination)
         return destination
+    }
+
+    // Regenerates a footer so duration/event counts/notes stay in sync after mutations.
+    static func regeneratedFooter(
+        baseMetadata: ReplayCaptureMetadata,
+        events originalEvents: [ReplayEvent]
+    ) -> ([ReplayEvent], ReplayCaptureMetadata) {
+        var events = originalEvents.filter { event in
+            if case .sessionEnd = event { return false }
+            return true
+        }
+
+        var metadata = baseMetadata
+        var maxTick: Tick = .zero
+        var totalEvents = 0
+        for event in events {
+            totalEvents &+= 1
+            if let tick = event.associatedTick, tick > maxTick {
+                maxTick = tick
+            }
+        }
+
+        metadata.durationTicks = maxTick.rawValue
+        metadata.totalEvents = totalEvents
+
+        let footer = ReplayEvent.sessionEnd(
+            ReplaySessionFooter(
+                lastTick: maxTick,
+                eventCount: totalEvents,
+                notes: metadata.notes
+            )
+        )
+        events.append(footer)
+        return (events, metadata)
     }
 }

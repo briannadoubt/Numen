@@ -141,4 +141,6 @@ import Testing
     let listed = try manager.list(in: sharedDir)
     #expect(listed.count == 1)
     #expect(listed.first?.notes["label"] == "smoke")
+    #expect(listed.first?.durationTicks == 0)
+    #expect(listed.first?.totalEvents == 1)
 }
