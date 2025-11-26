@@ -87,6 +87,33 @@ import Testing
     #expect(metadata.durationTicks == 10, "Recorder should track max tick even when events are out of order")
 }
 
+@Test func recorderReinitializesOnEngineRestart() async throws {
+    let directory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        .appendingPathComponent("numen-replay-\(UUID().uuidString)", isDirectory: true)
+    var configuration = EngineConfiguration.defaultDesktop
+    configuration.replay.isRecordingEnabled = true
+    configuration.replay.storageURL = directory
+    configuration.networking.authorityMode = .singlePlayer
+
+    let engine = NumenEngine(config: configuration)
+
+    // First run
+    await engine.start()
+    await engine.enqueueInput(.button(playerID: UUID(), key: .space, pressed: true))
+    _ = await engine.runTestFrames(2)
+    await engine.stop()
+
+    // Second run should create a new capture
+    await engine.start()
+    await engine.enqueueInput(.button(playerID: UUID(), key: .space, pressed: true))
+    _ = await engine.runTestFrames(2)
+    await engine.stop()
+
+    let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        .filter { $0.pathExtension == ReplayCaptureCodec.fileExtension }
+    #expect(files.count >= 2, "Recorder should create a fresh capture after restart")
+}
+
 @Test func managerCanTrimAnnotateAndShare() async throws {
     // Build an in-memory capture.
     let metadata = ReplayCaptureMetadata(engineConfiguration: .defaultDesktop)

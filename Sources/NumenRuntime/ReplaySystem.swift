@@ -67,8 +67,6 @@ public actor ReplayRecorder {
     @discardableResult
     public func finish(notes: [String: String] = [:]) throws -> ReplayCaptureMetadata {
         guard !closed else { return metadata }
-        closed = true
-
         metadata.durationTicks = maxTick.rawValue
         metadata.totalEvents = eventCount
         metadata.notes.merge(notes) { _, rhs in rhs }
@@ -82,12 +80,14 @@ public actor ReplayRecorder {
         try handle.synchronize()
         try handle.close()
         state = .finished(storageURL)
+        closed = true
         return metadata
     }
 
     // MARK: - Private
 
     private func append(_ event: ReplayEvent) {
+        guard !closed else { return }
         do {
             try handle.write(ReplayCaptureCodec.encodeEvent(event))
             eventCount &+= 1

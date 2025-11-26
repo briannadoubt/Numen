@@ -223,16 +223,7 @@ public actor NumenEngine {
             authenticator: hooks.sessions.authenticator
         )
         self.timeSyncOrigin = clock.now
-
-        if config.replay.isRecordingEnabled {
-            self.replayRecorder = try? ReplayRecorder(
-                configuration: config,
-                storageURL: config.replay.storageURL,
-                randomSeed: simulation.world.parameters.randomSeed
-            )
-        } else {
-            self.replayRecorder = nil
-        }
+        self.replayRecorder = nil
     }
 
     /// Starts (or restarts) the runtime, rebuilding subsystem handles so subsequent cards can wire
@@ -255,6 +246,17 @@ public actor NumenEngine {
         timeSynchronizer.setElapsed(currentTimeSync())
         loopState = RuntimeLoopState()
         renderer.prepareForRun()
+
+        if config.replay.isRecordingEnabled {
+            replayRecorder = try? ReplayRecorder(
+                configuration: config,
+                storageURL: config.replay.storageURL,
+                randomSeed: simulation.world.parameters.randomSeed
+            )
+        } else {
+            replayRecorder = nil
+        }
+
         transition(to: .running)
         emitRendererEndpointUpdate()
         startLoopTaskIfNeeded()
@@ -298,7 +300,8 @@ public actor NumenEngine {
             loopTask?.cancel()
             loopTask = nil
             Task {
-                try? await replayRecorder?.finish()
+                _ = try? await replayRecorder?.finish()
+                replayRecorder = nil
             }
         case .stopped:
             return
