@@ -1,3 +1,4 @@
+import Foundation
 import NumenCore
 
 /// Deterministic movement integration and collision resolution for dynamic entities living inside a
@@ -46,9 +47,20 @@ private extension MovementSystem {
         parameters: InputApplication.Parameters
     ) {
         var kinematics = state.kinematics
+
+        // Apply acceleration first
+        var velocity = kinematics.linearVelocity + kinematics.linearAcceleration * deltaSeconds
+
+        // Apply time-based damping (exponential decay)
+        // damping is the decay rate per second, so we compute the per-frame multiplier
         let damping = SimMath.clamp(kinematics.damping, min: 0, max: 1)
-        var velocity = kinematics.linearVelocity * (1 - damping)
-        velocity = velocity + kinematics.linearAcceleration * deltaSeconds
+        if damping > 0 {
+            // Using exponential decay: v = v * e^(-damping * dt)
+            // For small damping values, approximate as: v = v * (1 - damping * dt)
+            // But for proper framerate independence, use pow
+            let dampingFactor = Foundation.pow(1.0 - damping, deltaSeconds * 60.0)
+            velocity = velocity * dampingFactor
+        }
 
         let maxSpeed = kinematics.maxSpeedOverride ?? parameters.maxSpeed
         if maxSpeed > 0 {

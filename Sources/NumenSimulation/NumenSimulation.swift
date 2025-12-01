@@ -25,8 +25,10 @@ public final class SimulationInputBuffer {
 
     public func drain() -> [PlayerCommandPayload] {
         lock.withLock {
-            defer { pendingCommands.removeAll(keepingCapacity: true) }
-            return pendingCommands
+            let commands = pendingCommands
+            // Release capacity after spikes so long-running sessions don't pin large buffers.
+            pendingCommands.removeAll(keepingCapacity: false)
+            return commands
         }
     }
 }

@@ -22,16 +22,26 @@ public struct DefaultRealityKitEntityProvider: RealityKitEntityProviding {
     public init() {}
 
     public func makeEntity(for state: WorldSnapshot.EntityState, reusing candidate: Entity?) -> Entity {
-        if let reusable = candidate as? ModelEntity {
-            reusable.name = "entity-\(state.entity.rawValue)"
-            reusable.transform = .identity
-            return reusable
+        let mesh = MeshResource.generateBox(size: 0.1)
+
+        let baseColor = PlatformColor(red: 0.83, green: 0.2, blue: 0.83, alpha: 1.0)
+        let material: RealityKit.Material
+        if #available(macOS 12.0, iOS 15.0, tvOS 15.0, watchOS 8.0, visionOS 1.0, *) {
+            material = SimpleMaterial(color: baseColor, roughness: 0.35, isMetallic: false)
+        } else {
+            material = SimpleMaterial(color: baseColor, isMetallic: false)
         }
 
-        let defaultSize: Float = 0.1
-        let entity = ModelEntity(mesh: .generateBox(size: defaultSize))
+        let entity: ModelEntity
+        if let reusable = candidate as? ModelEntity {
+            entity = reusable
+            entity.model = ModelComponent(mesh: mesh, materials: [material])
+        } else {
+            entity = ModelEntity(mesh: mesh, materials: [material])
+        }
+
         entity.name = "entity-\(state.entity.rawValue)"
-        entity.transform = .identity
+        entity.transform.rotation = simd_quatf(angle: .pi / 8, axis: SIMD3<Float>(0, 1, 0))
         return entity
     }
 }

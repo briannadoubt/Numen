@@ -21,16 +21,16 @@ let package = Package(
             targets: ["Numen"]
         ),
         .library(
+            name: "NumenDSL",
+            targets: ["NumenDSL"]
+        ),
+        .library(
             name: "NumenNetworkVapor",
             targets: ["NumenNetworkVapor"]
         ),
         .executable(
             name: "NumenServer",
             targets: ["NumenServer"]
-        ),
-        .executable(
-            name: "NumenExampleGame",
-            targets: ["NumenExampleGame"]
         ),
     ],
     dependencies: [
@@ -116,6 +116,16 @@ let package = Package(
             exclude: ["README.md"],
             swiftSettings: warningsAsErrors
         ),
+        .target(
+            name: "NumenDSL",
+            dependencies: [
+                "NumenCore",
+                "NumenSimulation",
+                "NumenRuntime",
+                "NumenRealityKit"
+            ],
+            swiftSettings: warningsAsErrors
+        ),
         .executableTarget(
             name: "NumenServer",
             dependencies: [
@@ -125,16 +135,6 @@ let package = Package(
                 "NumenRuntime",
                 .product(name: "Logging", package: "swift-log")
             ],
-            exclude: ["README.md"],
-            swiftSettings: warningsAsErrors
-        ),
-        .executableTarget(
-            name: "NumenExampleGame",
-            dependencies: [
-                "Numen",
-                .product(name: "AxisCore", package: "Axis")
-            ],
-            path: "Examples/NumenExampleGame",
             exclude: ["README.md"],
             swiftSettings: warningsAsErrors
         ),
@@ -190,8 +190,8 @@ let package = Package(
             swiftSettings: warningsAsErrors
         ),
         .testTarget(
-            name: "NumenExampleGameTests",
-            dependencies: ["NumenExampleGame"],
+            name: "NumenDSLTests",
+            dependencies: ["NumenDSL"],
             swiftSettings: warningsAsErrors
         ),
     ],

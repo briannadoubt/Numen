@@ -1,0 +1,296 @@
+import Foundation
+import NumenCore
+
+/// A type that can appear inside a `NumenScene`.
+/// Primitives, modeled entities, and groups all conform to this protocol.
+public protocol NumenContent: Sendable {
+    /// Collects this content into scene elements during scene building.
+    func collect(into collector: inout SceneCollector)
+}
+
+/// Generates unique entity IDs for the DSL layer.
+/// Uses an atomic counter to ensure thread-safety.
+private let entityIDCounter = EntityIDCounter()
+
+private final class EntityIDCounter: @unchecked Sendable {
+    private var _value: UInt64 = 1 // Start at 1, 0 is reserved
+    private let lock = NSLock()
+
+    func next() -> EntityID {
+        lock.lock()
+        defer { lock.unlock() }
+        let id = _value
+        _value += 1
+        return EntityID(rawValue: id)
+    }
+}
+
+/// Generate a new unique EntityID for a DSL entity.
+func generateEntityID() -> EntityID {
+    entityIDCounter.next()
+}
+
+/// Internal collector that accumulates entities and configuration during scene building.
+public struct SceneCollector: Sendable {
+    public var entities: [EntityDescriptor] = []
+    public var configuration: SceneConfiguration = SceneConfiguration()
+
+    public init() {}
+
+    public mutating func addEntity(_ entity: EntityDescriptor) {
+        entities.append(entity)
+    }
+}
+
+/// Describes an entity to be created in the scene.
+/// This is the intermediate representation between DSL and engine.
+public struct EntityDescriptor: Sendable, Identifiable {
+    public let id: EntityID
+    public var primitive: PrimitiveType
+    public var transform: EntityTransform
+    public var modifiers: EntityModifiers
+
+    public init(
+        id: EntityID? = nil,
+        primitive: PrimitiveType,
+        transform: EntityTransform = EntityTransform(),
+        modifiers: EntityModifiers = EntityModifiers()
+    ) {
+        self.id = id ?? generateEntityID()
+        self.primitive = primitive
+        self.transform = transform
+        self.modifiers = modifiers
+    }
+}
+
+/// The visual primitive type for an entity.
+public enum PrimitiveType: Sendable {
+    case sphere(radius: Float, color: PrimitiveColor)
+    case box(size: Float, color: PrimitiveColor)
+    case box3D(width: Float, height: Float, depth: Float, color: PrimitiveColor)
+    case ground(size: Float)
+    case model(named: String)
+}
+
+/// Simple color representation for primitives.
+/// Converted to platform color during rendering.
+public struct PrimitiveColor: Sendable, Equatable {
+    public var red: Float
+    public var green: Float
+    public var blue: Float
+    public var alpha: Float
+
+    public init(red: Float, green: Float, blue: Float, alpha: Float = 1.0) {
+        self.red = red
+        self.green = green
+        self.blue = blue
+        self.alpha = alpha
+    }
+
+    public static let white = PrimitiveColor(red: 1, green: 1, blue: 1)
+    public static let black = PrimitiveColor(red: 0, green: 0, blue: 0)
+    public static let red = PrimitiveColor(red: 1, green: 0, blue: 0)
+    public static let green = PrimitiveColor(red: 0, green: 1, blue: 0)
+    public static let blue = PrimitiveColor(red: 0, green: 0, blue: 1)
+    public static let yellow = PrimitiveColor(red: 1, green: 1, blue: 0)
+    public static let cyan = PrimitiveColor(red: 0, green: 1, blue: 1)
+    public static let magenta = PrimitiveColor(red: 1, green: 0, blue: 1)
+    public static let orange = PrimitiveColor(red: 1, green: 0.5, blue: 0)
+    public static let purple = PrimitiveColor(red: 0.5, green: 0, blue: 0.5)
+    public static let gray = PrimitiveColor(red: 0.5, green: 0.5, blue: 0.5)
+    public static let gold = PrimitiveColor(red: 1, green: 0.84, blue: 0)
+}
+
+/// Transform data for an entity.
+public struct EntityTransform: Sendable {
+    public var position: SimVec3
+    public var rotation: SimAngle
+    public var scale: SimVec3
+
+    public init(
+        position: SimVec3 = .zero,
+        rotation: SimAngle = .zero,
+        scale: SimVec3 = .one
+    ) {
+        self.position = position
+        self.rotation = rotation
+        self.scale = scale
+    }
+}
+
+/// Collected modifiers for an entity.
+/// Each modifier category is optional; missing means default/disabled.
+public struct EntityModifiers: Sendable, Equatable {
+    // Visual - basic
+    public var material: MaterialDescriptor?
+    public var opacity: Float?
+
+    // Visual - extended (Phase 10.5)
+    public var visual: VisualModifiers?
+
+    // Simulation (Phase 10.2)
+    public var simulation: SimulationModifiers?
+
+    // Input (Phase 10.3)
+    public var input: InputModifiers?
+
+    // Network (Phase 10.4)
+    public var network: NetworkModifiers?
+
+    // Lifecycle (Phase 10.6)
+    public var lifecycle: LifecycleModifiers?
+
+    public init() {}
+}
+
+/// Material configuration for rendering.
+public enum MaterialDescriptor: Sendable, Equatable {
+    case color(PrimitiveColor)
+    case grid
+    // Future: .pbr, .unlit, .texture
+}
+
+/// Scene-level configuration extracted from modifiers.
+public struct SceneConfiguration: Sendable {
+    public var tickRate: UInt16 = 60
+    public var authority: EngineAuthorityMode = .singlePlayer
+    public var interpolationDelay: UInt16 = 2
+    public var camera: CameraConfiguration = .thirdPerson()
+
+    public init() {}
+}
+
+// MARK: - Camera Configuration
+
+/// Camera mode presets for common game camera behaviors.
+public enum CameraMode: Sendable, Equatable {
+    /// Third-person camera that orbits the player. Camera yaw controls player direction.
+    /// Default for most action games.
+    case thirdPerson(distance: Float = 5.0, height: Float = 2.0)
+
+    /// First-person camera attached to the player's head position.
+    case firstPerson(eyeHeight: Float = 1.6)
+
+    /// Orbit camera that circles around a target. Good for inspection/editor views.
+    case orbit(distance: Float = 3.0, elevation: Float = 1.0)
+
+    /// Free-flying camera not attached to any entity. Good for spectator mode.
+    case freeFly
+
+    /// Fixed camera at a specific position looking at a target.
+    case fixed(position: SimVec3, lookAt: SimVec3)
+
+    /// Side-scrolling 2D-style camera that follows player on X/Y plane.
+    case sideScroll(distance: Float = 10.0, offset: SimVec3 = .zero)
+}
+
+/// Configuration for camera behavior and controls.
+public struct CameraConfiguration: Sendable, Equatable {
+    /// The camera mode preset.
+    public var mode: CameraMode
+
+    /// How quickly the camera catches up to target (0 = instant, 1 = very slow).
+    public var smoothing: Float
+
+    /// Whether player movement is relative to camera direction.
+    /// When true (default for thirdPerson), WASD moves relative to where camera faces.
+    public var cameraRelativeMovement: Bool
+
+    /// Sensitivity for look input (mouse/right stick).
+    public var lookSensitivity: Float
+
+    /// Whether to invert Y-axis for look input.
+    public var invertY: Bool
+
+    /// Pitch limits in radians (min, max). Prevents camera from flipping.
+    public var pitchLimits: (min: Float, max: Float)
+
+    public init(
+        mode: CameraMode = .thirdPerson(),
+        smoothing: Float = 0.15,
+        cameraRelativeMovement: Bool = true,
+        lookSensitivity: Float = 0.003,
+        invertY: Bool = false,
+        pitchLimits: (min: Float, max: Float) = (-1.4, 0.2)
+    ) {
+        self.mode = mode
+        self.smoothing = smoothing
+        self.cameraRelativeMovement = cameraRelativeMovement
+        self.lookSensitivity = lookSensitivity
+        self.invertY = invertY
+        self.pitchLimits = pitchLimits
+    }
+
+    // MARK: - Convenience Constructors
+
+    /// Standard third-person camera setup. Camera yaw affects player movement direction.
+    public static func thirdPerson(
+        distance: Float = 5.0,
+        height: Float = 2.0,
+        smoothing: Float = 0.15
+    ) -> CameraConfiguration {
+        CameraConfiguration(
+            mode: .thirdPerson(distance: distance, height: height),
+            smoothing: smoothing,
+            cameraRelativeMovement: true
+        )
+    }
+
+    /// First-person camera attached to player.
+    public static func firstPerson(
+        eyeHeight: Float = 1.6,
+        lookSensitivity: Float = 0.002
+    ) -> CameraConfiguration {
+        CameraConfiguration(
+            mode: .firstPerson(eyeHeight: eyeHeight),
+            smoothing: 0,
+            cameraRelativeMovement: true,
+            lookSensitivity: lookSensitivity
+        )
+    }
+
+    /// Orbit camera for inspection/editor views.
+    public static func orbit(
+        distance: Float = 3.0,
+        elevation: Float = 1.0
+    ) -> CameraConfiguration {
+        CameraConfiguration(
+            mode: .orbit(distance: distance, elevation: elevation),
+            smoothing: 0.18,
+            cameraRelativeMovement: false
+        )
+    }
+
+    /// Free-flying spectator camera.
+    public static func freeFly() -> CameraConfiguration {
+        CameraConfiguration(
+            mode: .freeFly,
+            smoothing: 0.1,
+            cameraRelativeMovement: false
+        )
+    }
+
+    /// Side-scrolling 2D camera.
+    public static func sideScroll(
+        distance: Float = 10.0,
+        offset: SimVec3 = .zero
+    ) -> CameraConfiguration {
+        CameraConfiguration(
+            mode: .sideScroll(distance: distance, offset: offset),
+            smoothing: 0.12,
+            cameraRelativeMovement: false
+        )
+    }
+
+    // MARK: - Equatable
+
+    public static func == (lhs: CameraConfiguration, rhs: CameraConfiguration) -> Bool {
+        lhs.mode == rhs.mode &&
+        lhs.smoothing == rhs.smoothing &&
+        lhs.cameraRelativeMovement == rhs.cameraRelativeMovement &&
+        lhs.lookSensitivity == rhs.lookSensitivity &&
+        lhs.invertY == rhs.invertY &&
+        lhs.pitchLimits.min == rhs.pitchLimits.min &&
+        lhs.pitchLimits.max == rhs.pitchLimits.max
+    }
+}
