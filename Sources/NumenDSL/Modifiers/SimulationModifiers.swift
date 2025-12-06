@@ -1,0 +1,220 @@
+import Foundation
+import NumenCore
+
+/// Configuration for simulation behavior of an entity.
+/// Applied via `.simulatable()` and related modifiers.
+public struct SimulationModifiers: Sendable, Equatable {
+    /// Whether this entity participates in the deterministic simulation.
+    public var isSimulated: Bool = false
+
+    /// Initial velocity when spawned.
+    public var initialVelocity: SimVec3 = .zero
+
+    /// Mass affects physics interactions (future use).
+    public var mass: Float = 1.0
+
+    /// Collision shape for physics.
+    public var collider: ColliderShape?
+
+    /// Whether the collider is a trigger (no physics response, just events).
+    public var isTrigger: Bool = false
+
+    /// Maximum movement speed (overrides world default if set).
+    public var maxSpeed: Float?
+
+    /// Acceleration rate for movement.
+    public var acceleration: Float?
+
+    /// Velocity damping (0 = no damping, 1 = full damping per second).
+    public var drag: Float = 0
+
+    /// Bounciness (0 = no bounce, 1 = perfect bounce).
+    public var restitution: Float = 0.3
+
+    /// Surface friction (0 = frictionless, 1 = high friction).
+    public var friction: Float = 0.5
+
+    /// Gravity scale multiplier for this entity.
+    /// 1.0 = normal gravity, 0 = floating/zero-g, negative = anti-gravity.
+    public var gravityScale: Float = 1.0
+
+    /// Per-entity tick callback identifier (for runtime to look up).
+    /// The actual closure is stored separately due to Sendable constraints.
+    public var tickCallbackID: TickCallbackID?
+
+    public init() {}
+}
+
+/// Collision shape types for entities.
+public enum ColliderShape: Sendable, Equatable {
+    /// Sphere collider with given radius.
+    case sphere(radius: Float)
+
+    /// Box collider with uniform size.
+    case box(size: Float)
+
+    /// Box collider with separate dimensions.
+    case box3D(width: Float, height: Float, depth: Float)
+
+    /// Capsule collider (vertical).
+    case capsule(radius: Float, height: Float)
+
+    /// Derive collider from the entity's primitive geometry.
+    case automatic
+}
+
+/// Identifier for tick callbacks, used to look up closures at runtime.
+public struct TickCallbackID: Sendable, Equatable, Hashable {
+    public let rawValue: UInt64
+
+    public init(rawValue: UInt64) {
+        self.rawValue = rawValue
+    }
+}
+
+/// Counter for generating unique tick callback IDs.
+private let tickCallbackIDCounter = TickCallbackIDCounter()
+
+private final class TickCallbackIDCounter: @unchecked Sendable {
+    private var _value: UInt64 = 1
+    private let lock = NSLock()
+
+    func next() -> TickCallbackID {
+        lock.lock()
+        defer { lock.unlock() }
+        let id = _value
+        _value += 1
+        return TickCallbackID(rawValue: id)
+    }
+}
+
+func generateTickCallbackID() -> TickCallbackID {
+    tickCallbackIDCounter.next()
+}
+
+// MARK: - Entity Simulation Modifiers
+
+extension EntityModifiable {
+    /// Opt this entity into the deterministic simulation.
+    /// Without this modifier, the entity is visual-only.
+    public func simulatable() -> Self {
+        withDescriptor { descriptor in
+            if descriptor.modifiers.simulation == nil {
+                descriptor.modifiers.simulation = SimulationModifiers()
+            }
+            descriptor.modifiers.simulation?.isSimulated = true
+        }
+    }
+
+    /// Set the initial velocity when the entity spawns.
+    public func velocity(_ velocity: SimVec3) -> Self {
+        withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.initialVelocity = velocity
+        }
+    }
+
+    /// Set velocity using components.
+    public func velocity(x: Float = 0, y: Float = 0, z: Float = 0) -> Self {
+        velocity(SimVec3(x: x, y: y, z: z))
+    }
+
+    /// Set the mass of the entity (affects physics interactions).
+    public func mass(_ mass: Float) -> Self {
+        withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.mass = max(0.001, mass)
+        }
+    }
+
+    /// Add a collision shape to the entity.
+    public func collider(_ shape: ColliderShape, isTrigger: Bool = false) -> Self {
+        withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.collider = shape
+            descriptor.modifiers.simulation?.isTrigger = isTrigger
+        }
+    }
+
+    /// Set maximum movement speed for this entity.
+    public func speed(_ maxSpeed: Float) -> Self {
+        withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.maxSpeed = max(0, maxSpeed)
+        }
+    }
+
+    /// Set acceleration rate for movement.
+    public func acceleration(_ acceleration: Float) -> Self {
+        withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.acceleration = max(0, acceleration)
+        }
+    }
+
+    /// Set velocity damping (drag).
+    /// 0 = no drag, higher values = more drag.
+    public func drag(_ drag: Float) -> Self {
+        withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.drag = SimMath.clamp01(drag)
+        }
+    }
+
+    /// Set bounciness (restitution) for collisions.
+    /// 0 = no bounce, 1 = perfect bounce.
+    public func restitution(_ restitution: Float) -> Self {
+        withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.restitution = SimMath.clamp01(restitution)
+        }
+    }
+
+    /// Set surface friction for collisions.
+    /// 0 = frictionless (ice), 1 = high friction (rubber).
+    public func friction(_ friction: Float) -> Self {
+        withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.friction = SimMath.clamp01(friction)
+        }
+    }
+
+    /// Set gravity scale for this entity.
+    /// 1.0 = normal gravity, 0 = floating/zero-g, negative = anti-gravity.
+    public func gravityScale(_ scale: Float) -> Self {
+        withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.gravityScale = scale
+        }
+    }
+}
+
+/// Ensure simulation modifiers exist on the descriptor.
+private func ensureSimulation(_ descriptor: inout EntityDescriptor) {
+    if descriptor.modifiers.simulation == nil {
+        descriptor.modifiers.simulation = SimulationModifiers()
+        descriptor.modifiers.simulation?.isSimulated = true
+    }
+}
+
+// MARK: - Tick Callback Modifier
+
+extension EntityModifiable {
+    /// Register a callback to run every simulation tick for this entity.
+    ///
+    /// Usage:
+    /// ```swift
+    /// Sphere(radius: 0.2, color: .blue)
+    ///     .simulatable()
+    ///     .onTick { context in
+    ///         print("Entity \(context.entityID) at tick \(context.tick)")
+    ///     }
+    /// ```
+    public func onTick(_ callback: @escaping @Sendable (EntityTickContext) -> Void) -> Self {
+        let callbackID = TickCallbackRegistry.shared.register(callback)
+        return withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.tickCallbackID = callbackID
+        }
+    }
+}

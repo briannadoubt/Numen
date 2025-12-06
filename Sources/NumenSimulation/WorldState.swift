@@ -222,12 +222,17 @@ public extension WorldState {
         public var snapshotVersion: UInt32
         public var input: InputApplication.Parameters
 
+        /// Global gravity vector applied to all dynamic entities.
+        /// Default is Earth gravity: (0, -9.81, 0).
+        public var gravity: SimVec3
+
         public init(
             fixedTimeStep: SimTime = Parameters.defaultFixedTimeStep,
             randomSeed: UInt64 = 0,
             maxEntityCount: Int = 2_048,
             snapshotVersion: UInt32 = WorldSnapshot.initialVersion,
-            input: InputApplication.Parameters = .standard
+            input: InputApplication.Parameters = .standard,
+            gravity: SimVec3 = SimVec3(x: 0, y: -9.81, z: 0)
         ) {
             precondition(maxEntityCount > 0, "WorldState requires at least one entity slot")
             self.fixedTimeStep = fixedTimeStep
@@ -235,6 +240,7 @@ public extension WorldState {
             self.maxEntityCount = maxEntityCount
             self.snapshotVersion = snapshotVersion
             self.input = input
+            self.gravity = gravity
         }
 
         public static let defaultFixedTimeStep = SimTime.seconds(1.0 / 60.0)
@@ -329,7 +335,8 @@ public extension WorldState.Parameters {
             randomSeed: randomSeed,
             maxEntityCount: maxEntityCount,
             snapshotVersion: snapshotVersion,
-            input: input
+            input: input,
+            gravity: configuration.gravity
         )
     }
 }

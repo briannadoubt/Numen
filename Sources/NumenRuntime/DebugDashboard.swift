@@ -344,8 +344,15 @@ public actor DebugDashboardRecorder {
     }
 
     private func publish() {
-        for continuation in listeners.values {
-            continuation.yield(state)
+        var terminated: [UUID] = []
+        for (id, continuation) in listeners {
+            if case .terminated = continuation.yield(state) {
+                terminated.append(id)
+            }
+        }
+
+        for id in terminated {
+            listeners.removeValue(forKey: id)
         }
     }
 }

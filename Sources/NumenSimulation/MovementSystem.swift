@@ -1,3 +1,4 @@
+import Foundation
 import NumenCore
 
 /// Deterministic movement integration and collision resolution for dynamic entities living inside a
@@ -18,13 +19,14 @@ public struct MovementSystem: Sendable {
         guard deltaSeconds > 0 else { return }
 
         let movementParameters = world.parameters.input
+        let gravity = world.parameters.gravity
         var motions: [Motion] = []
         motions.reserveCapacity(world.entityCount)
 
         for entity in world.orderedEntities {
             var state = entity.entityState
             guard state.flags.contains(.isDynamic) else { continue }
-            integrate(&state, deltaSeconds: deltaSeconds, parameters: movementParameters)
+            integrate(&state, deltaSeconds: deltaSeconds, gravity: gravity, parameters: movementParameters)
             motions.append(Motion(entityID: entity.id, state: state))
         }
 
@@ -40,15 +42,37 @@ public struct MovementSystem: Sendable {
 }
 
 private extension MovementSystem {
+    /// Key for per-entity gravity scale attribute.
+    static let gravityScaleKey = EntityState.AttributeKey(rawValue: "physics.gravityScale")
+
     func integrate(
         _ state: inout EntityState,
         deltaSeconds: Float,
+        gravity: SimVec3,
         parameters: InputApplication.Parameters
     ) {
         var kinematics = state.kinematics
-        let damping = SimMath.clamp(kinematics.damping, min: 0, max: 1)
-        var velocity = kinematics.linearVelocity * (1 - damping)
+
+        // Get per-entity gravity scale (default 1.0 if not set)
+        let gravityScale = state.attributes.value(for: Self.gravityScaleKey)?.current ?? 1.0
+
+        // Apply gravity first (gravity is acceleration, not force - mass-independent)
+        // velocity += gravity * gravityScale * deltaTime
+        var velocity = kinematics.linearVelocity + gravity * gravityScale * deltaSeconds
+
+        // Apply user-defined acceleration
         velocity = velocity + kinematics.linearAcceleration * deltaSeconds
+
+        // Apply time-based damping (exponential decay)
+        // damping is the decay rate per second, so we compute the per-frame multiplier
+        let damping = SimMath.clamp(kinematics.damping, min: 0, max: 1)
+        if damping > 0 {
+            // Using exponential decay: v = v * e^(-damping * dt)
+            // For small damping values, approximate as: v = v * (1 - damping * dt)
+            // But for proper framerate independence, use pow
+            let dampingFactor = Foundation.pow(1.0 - damping, deltaSeconds * 60.0)
+            velocity = velocity * dampingFactor
+        }
 
         let maxSpeed = kinematics.maxSpeedOverride ?? parameters.maxSpeed
         if maxSpeed > 0 {

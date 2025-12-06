@@ -21,6 +21,10 @@ let package = Package(
             targets: ["Numen"]
         ),
         .library(
+            name: "NumenDSL",
+            targets: ["NumenDSL"]
+        ),
+        .library(
             name: "NumenNetworkVapor",
             targets: ["NumenNetworkVapor"]
         ),
@@ -112,6 +116,16 @@ let package = Package(
             exclude: ["README.md"],
             swiftSettings: warningsAsErrors
         ),
+        .target(
+            name: "NumenDSL",
+            dependencies: [
+                "NumenCore",
+                "NumenSimulation",
+                "NumenRuntime",
+                "NumenRealityKit"
+            ],
+            swiftSettings: warningsAsErrors
+        ),
         .executableTarget(
             name: "NumenServer",
             dependencies: [
@@ -173,6 +187,11 @@ let package = Package(
         .testTarget(
             name: "NumenIntegrationTests",
             dependencies: ["Numen"],
+            swiftSettings: warningsAsErrors
+        ),
+        .testTarget(
+            name: "NumenDSLTests",
+            dependencies: ["NumenDSL"],
             swiftSettings: warningsAsErrors
         ),
     ],
