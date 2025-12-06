@@ -372,7 +372,7 @@ private struct RecordedCommandLog: Decodable {
     private func makeCollisionSpace() -> CollisionSpace {
         CollisionSpace(
             worldBounds: worldBounds?.axisBounds,
-            staticSolids: staticSolids?.map(\.axisBounds) ?? []
+            staticSolids: staticSolids?.map { StaticSolid(bounds: $0.axisBounds) } ?? []
         )
     }
 

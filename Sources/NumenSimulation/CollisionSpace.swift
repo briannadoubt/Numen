@@ -135,28 +135,59 @@ public struct AxisAlignedBounds: Sendable, Codable, Equatable {
     }
 }
 
+/// A static solid with collision bounds and physics properties.
+@frozen
+public struct StaticSolid: Sendable, Codable, Equatable {
+    public var bounds: AxisAlignedBounds
+    public var restitution: Float
+
+    /// Default restitution for static solids.
+    public static let defaultRestitution: Float = 0.5
+
+    public init(bounds: AxisAlignedBounds, restitution: Float = Self.defaultRestitution) {
+        self.bounds = bounds
+        self.restitution = max(0, restitution)
+    }
+}
+
 /// Describes the static collision data owned by a `WorldState`. Dynamic entity bounds are derived from
 /// `EntityState.Collision` entries at runtime.
 @frozen
 public struct CollisionSpace: Sendable, Equatable {
     public var worldBounds: AxisAlignedBounds?
-    public var staticSolids: [AxisAlignedBounds]
+    public var worldBoundsRestitution: Float
+    public var staticSolids: [StaticSolid]
 
-    public init(worldBounds: AxisAlignedBounds? = nil, staticSolids: [AxisAlignedBounds] = []) {
+    /// Default restitution for world bounds.
+    public static let defaultWorldBoundsRestitution: Float = 0.5
+
+    public init(
+        worldBounds: AxisAlignedBounds? = nil,
+        worldBoundsRestitution: Float = Self.defaultWorldBoundsRestitution,
+        staticSolids: [StaticSolid] = []
+    ) {
         self.worldBounds = worldBounds
+        self.worldBoundsRestitution = max(0, worldBoundsRestitution)
         self.staticSolids = staticSolids
     }
 
-    public mutating func setWorldBounds(_ bounds: AxisAlignedBounds?) {
+    public mutating func setWorldBounds(_ bounds: AxisAlignedBounds?, restitution: Float? = nil) {
         worldBounds = bounds
+        if let restitution {
+            worldBoundsRestitution = max(0, restitution)
+        }
     }
 
-    public mutating func setStaticSolids(_ solids: [AxisAlignedBounds]) {
+    public mutating func setStaticSolids(_ solids: [StaticSolid]) {
         staticSolids = solids
     }
 
-    public mutating func addStaticSolid(_ solid: AxisAlignedBounds) {
+    public mutating func addStaticSolid(_ solid: StaticSolid) {
         staticSolids.append(solid)
+    }
+
+    public mutating func addStaticSolid(_ bounds: AxisAlignedBounds, restitution: Float = StaticSolid.defaultRestitution) {
+        staticSolids.append(StaticSolid(bounds: bounds, restitution: restitution))
     }
 
     public mutating func removeAllStaticSolids(keepingCapacity: Bool = true) {

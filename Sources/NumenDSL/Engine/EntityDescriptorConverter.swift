@@ -48,9 +48,9 @@ public struct EntityDescriptorConverter {
                     for: EntityState.AttributeKey(rawValue: "physics.mass")
                 )
             }
-            if sim.restitution != 0.3 {
+            if sim.restitution != 0.0 {
                 state.attributes.upsertValue(
-                    EntityState.AttributeValue(current: sim.restitution, minimum: 0, maximum: 1),
+                    EntityState.AttributeValue(current: sim.restitution, minimum: 0, maximum: 10),
                     for: EntityState.AttributeKey(rawValue: "physics.restitution")
                 )
             }

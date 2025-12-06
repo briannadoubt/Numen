@@ -138,7 +138,7 @@ import Testing
 }
 
 @Test func entitiesRespectWorldBounds() async throws {
-    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1)))
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1), gravity: .zero))
     world.collisionSpace.worldBounds = AxisAlignedBounds(center: .zero, halfExtents: SimVec3(x: 2, y: 2, z: 2))
 
     let entityID: EntityID = 9
@@ -159,7 +159,7 @@ import Testing
 }
 
 @Test func worldBoundsClampNegativeEdge() async throws {
-    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1)))
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1), gravity: .zero))
     world.collisionSpace.worldBounds = AxisAlignedBounds(center: .zero, halfExtents: SimVec3(x: 2, y: 2, z: 2))
 
     let entityID: EntityID = 10
@@ -180,7 +180,7 @@ import Testing
 }
 
 @Test func worldBoundsAllowExactEdgeResting() async throws {
-    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1)))
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1), gravity: .zero))
     world.collisionSpace.worldBounds = AxisAlignedBounds(center: .zero, halfExtents: SimVec3(x: 2, y: 2, z: 2))
 
     let entityID: EntityID = 12
@@ -200,7 +200,7 @@ import Testing
 }
 
 @Test func worldBoundsClampCorners() async throws {
-    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1)))
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1), gravity: .zero))
     world.collisionSpace.worldBounds = AxisAlignedBounds(center: .zero, halfExtents: SimVec3(x: 2, y: 2, z: 2))
 
     let entityID: EntityID = 14
@@ -470,6 +470,233 @@ import Testing
     let updatedB = try #require(worldB.entity(withID: entityID)?.entityState)
 
     #expect(updatedA == updatedB)
+}
+
+// MARK: - Restitution Tests
+
+@Test func zeroRestitutionStopsOnImpact() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), gravity: .zero))
+    // Set world bounds with default restitution (0.5)
+    world.collisionSpace.setWorldBounds(
+        AxisAlignedBounds(center: .zero, halfExtents: SimVec3(x: 10, y: 10, z: 10)),
+        restitution: 0.5
+    )
+
+    let entityID: EntityID = 200
+    // Entity with zero restitution moving toward wall
+    var entity = spawnDynamicEntity(
+        id: entityID,
+        position: SimVec3(x: 9, y: 0, z: 0),
+        velocity: SimVec3(x: 20, y: 0, z: 0)
+    )
+    entity.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 0, minimum: 0, maximum: 10),
+        for: EntityState.AttributeKey(rawValue: "physics.restitution")
+    )
+    world.upsert(entity: entity)
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    // Combined restitution = sqrt(0 * 0.5) = 0, so velocity should be 0
+    #expect(abs(updated.kinematics.linearVelocity.x) < tolerance)
+}
+
+@Test func perfectRestitutionPreservesSpeed() async throws {
+    // Use input parameters with high maxSpeed to avoid velocity clamping
+    let inputParams = InputApplication.Parameters(movementAcceleration: 0, maxSpeed: 100, velocityDamping: 0)
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), input: inputParams, gravity: .zero))
+    world.collisionSpace.setWorldBounds(
+        AxisAlignedBounds(center: .zero, halfExtents: SimVec3(x: 10, y: 10, z: 10)),
+        restitution: 1.0
+    )
+
+    let entityID: EntityID = 201
+    let initialVelocity = SimVec3(x: 20, y: 0, z: 0)
+    var entity = spawnDynamicEntity(
+        id: entityID,
+        position: SimVec3(x: 9, y: 0, z: 0),
+        velocity: initialVelocity
+    )
+    entity.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 1.0, minimum: 0, maximum: 10),
+        for: EntityState.AttributeKey(rawValue: "physics.restitution")
+    )
+    world.upsert(entity: entity)
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    // Combined restitution = sqrt(1 * 1) = 1, velocity should reverse with same magnitude
+    // After hitting wall, velocity should be reflected
+    #expect(updated.kinematics.linearVelocity.x < 0)
+    #expect(abs(abs(updated.kinematics.linearVelocity.x) - abs(initialVelocity.x)) < tolerance)
+}
+
+@Test func combinedRestitutionUsesGeometricMean() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), gravity: .zero))
+    // Static solid with restitution 0.5 - solid left edge at 4.5
+    world.collisionSpace.addStaticSolid(
+        AxisAlignedBounds(center: SimVec3(x: 5, y: 0, z: 0), halfExtents: SimVec3(x: 0.5, y: 2, z: 2)),
+        restitution: 0.5
+    )
+
+    let entityID: EntityID = 202
+    let initialSpeed: Float = 10.0
+    // Entity with restitution 0.5, starting closer to ensure penetration
+    // Entity at x=4, after 0.1s with v=10 -> x=5 (center overlaps solid)
+    var entity = spawnDynamicEntity(
+        id: entityID,
+        position: SimVec3(x: 4, y: 0, z: 0),
+        velocity: SimVec3(x: initialSpeed, y: 0, z: 0)
+    )
+    entity.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 0.5, minimum: 0, maximum: 10),
+        for: EntityState.AttributeKey(rawValue: "physics.restitution")
+    )
+    world.upsert(entity: entity)
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    // Combined restitution = sqrt(0.5 * 0.5) = 0.5
+    // Reflected velocity = -initial * combined = -10 * 0.5 = -5
+    #expect(updated.kinematics.linearVelocity.x < 0)
+    #expect(abs(abs(updated.kinematics.linearVelocity.x) - initialSpeed * 0.5) < tolerance)
+}
+
+@Test func superBouncyRestitutionAddsEnergy() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), gravity: .zero))
+    world.collisionSpace.setWorldBounds(
+        AxisAlignedBounds(center: .zero, halfExtents: SimVec3(x: 10, y: 10, z: 10)),
+        restitution: 1.5  // Super bouncy wall
+    )
+
+    let entityID: EntityID = 203
+    let initialSpeed: Float = 10.0
+    var entity = spawnDynamicEntity(
+        id: entityID,
+        position: SimVec3(x: 9, y: 0, z: 0),
+        velocity: SimVec3(x: initialSpeed, y: 0, z: 0)
+    )
+    entity.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 1.5, minimum: 0, maximum: 10),
+        for: EntityState.AttributeKey(rawValue: "physics.restitution")
+    )
+    world.upsert(entity: entity)
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    // Combined restitution = sqrt(1.5 * 1.5) = 1.5, so velocity > initial
+    #expect(abs(updated.kinematics.linearVelocity.x) > initialSpeed)
+}
+
+@Test func dynamicEntityCollisionUsesRestitution() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), gravity: .zero))
+
+    // Two entities with different restitution values colliding
+    var entity1 = spawnDynamicEntity(
+        id: 204,
+        position: SimVec3(x: -1, y: 0, z: 0),
+        velocity: SimVec3(x: 10, y: 0, z: 0)
+    )
+    entity1.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 0.8, minimum: 0, maximum: 10),
+        for: EntityState.AttributeKey(rawValue: "physics.restitution")
+    )
+    world.upsert(entity: entity1)
+
+    var entity2 = spawnDynamicEntity(
+        id: 205,
+        position: SimVec3(x: 1, y: 0, z: 0),
+        velocity: SimVec3(x: -10, y: 0, z: 0)
+    )
+    entity2.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 0.8, minimum: 0, maximum: 10),
+        for: EntityState.AttributeKey(rawValue: "physics.restitution")
+    )
+    world.upsert(entity: entity2)
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated1 = try #require(world.entity(withID: 204)?.entityState)
+    let updated2 = try #require(world.entity(withID: 205)?.entityState)
+
+    // After collision, entities should bounce apart
+    // Combined restitution = sqrt(0.8 * 0.8) = 0.8
+    #expect(updated1.kinematics.linearVelocity.x < 0)  // Bounced back
+    #expect(updated2.kinematics.linearVelocity.x > 0)  // Bounced back
+}
+
+@Test func restitutionBouncesAreDeterministic() async throws {
+    func runSimulation() -> EntityState {
+        var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.016), gravity: SimVec3(x: 0, y: -10, z: 0)))
+        world.collisionSpace.setWorldBounds(
+            AxisAlignedBounds(center: .zero, halfExtents: SimVec3(x: 10, y: 10, z: 10)),
+            restitution: 0.8
+        )
+
+        var entity = spawnDynamicEntity(
+            id: 206,
+            position: SimVec3(x: 0, y: 5, z: 0),
+            velocity: .zero
+        )
+        entity.entityState.attributes.upsertValue(
+            EntityState.AttributeValue(current: 0.9, minimum: 0, maximum: 10),
+            for: EntityState.AttributeKey(rawValue: "physics.restitution")
+        )
+        world.upsert(entity: entity)
+
+        var system = MovementSystem()
+        // Simulate 5 seconds (many bounces)
+        for _ in 0..<(5 * 60) {
+            system.step(world: &world)
+            world.advanceTick()
+        }
+
+        return world.entity(withID: 206)!.entityState
+    }
+
+    let result1 = runSimulation()
+    let result2 = runSimulation()
+
+    #expect(result1 == result2)
+}
+
+@Test func wallBouncePreservesTangentialVelocity() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), gravity: .zero))
+    world.collisionSpace.setWorldBounds(
+        AxisAlignedBounds(center: .zero, halfExtents: SimVec3(x: 10, y: 10, z: 10)),
+        restitution: 1.0
+    )
+
+    let entityID: EntityID = 207
+    // Entity moving diagonally toward wall
+    var entity = spawnDynamicEntity(
+        id: entityID,
+        position: SimVec3(x: 9, y: 0, z: 0),
+        velocity: SimVec3(x: 20, y: 5, z: 0)  // Moving right and up
+    )
+    entity.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 1.0, minimum: 0, maximum: 10),
+        for: EntityState.AttributeKey(rawValue: "physics.restitution")
+    )
+    world.upsert(entity: entity)
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    // X velocity should be reversed (wall is perpendicular to X)
+    #expect(updated.kinematics.linearVelocity.x < 0)
+    // Y velocity should be preserved (tangential to collision)
+    #expect(abs(updated.kinematics.linearVelocity.y - 5) < tolerance)
 }
 
 // MARK: - Helpers

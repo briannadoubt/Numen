@@ -94,7 +94,11 @@ private extension MovementSystem {
         for _ in 0..<maxCollisionResolutionPasses {
             var resolvedAny = false
             if let worldBounds = space.worldBounds {
-                resolvedAny = clampToWorldBounds(&motions, worldBounds: worldBounds) || resolvedAny
+                resolvedAny = clampToWorldBounds(
+                    &motions,
+                    worldBounds: worldBounds,
+                    boundsRestitution: space.worldBoundsRestitution
+                ) || resolvedAny
             }
             if !space.staticSolids.isEmpty {
                 resolvedAny = resolveStaticSolids(&motions, solids: space.staticSolids) || resolvedAny
@@ -104,7 +108,11 @@ private extension MovementSystem {
         }
     }
 
-    func clampToWorldBounds(_ motions: inout [Motion], worldBounds: AxisAlignedBounds) -> Bool {
+    func clampToWorldBounds(
+        _ motions: inout [Motion],
+        worldBounds: AxisAlignedBounds,
+        boundsRestitution: Float
+    ) -> Bool {
         let tolerance = SimMath.defaultTolerance
         var resolved = false
 
@@ -142,7 +150,13 @@ private extension MovementSystem {
 
             if abs(translation.x) > tolerance || abs(translation.y) > tolerance || abs(translation.z) > tolerance {
                 motions[index].translate(by: translation)
-                cancelVelocity(&motions[index].state.kinematics.linearVelocity, translation: translation)
+                let entityRestitution = motions[index].restitution
+                let combinedRestitution = combineRestitution(entityRestitution, boundsRestitution)
+                reflectVelocity(
+                    &motions[index].state.kinematics.linearVelocity,
+                    separation: translation,
+                    restitution: combinedRestitution
+                )
                 bounds = motions[index].bounds ?? bounds
                 resolved = true
             }
@@ -151,14 +165,20 @@ private extension MovementSystem {
         return resolved
     }
 
-    func resolveStaticSolids(_ motions: inout [Motion], solids: [AxisAlignedBounds]) -> Bool {
+    func resolveStaticSolids(_ motions: inout [Motion], solids: [StaticSolid]) -> Bool {
         var resolved = false
         for index in motions.indices {
             guard motions[index].bounds != nil else { continue }
             for solid in solids {
-                while let separation = motions[index].bounds?.separationVector(from: solid) {
+                while let separation = motions[index].bounds?.separationVector(from: solid.bounds) {
                     motions[index].translate(by: separation)
-                    cancelVelocity(&motions[index].state.kinematics.linearVelocity, translation: separation)
+                    let entityRestitution = motions[index].restitution
+                    let combinedRestitution = combineRestitution(entityRestitution, solid.restitution)
+                    reflectVelocity(
+                        &motions[index].state.kinematics.linearVelocity,
+                        separation: separation,
+                        restitution: combinedRestitution
+                    )
                     resolved = true
                 }
             }
@@ -182,8 +202,21 @@ private extension MovementSystem {
                 let halfSeparation = separation * 0.5
                 motions[lhsIndex].translate(by: halfSeparation)
                 motions[rhsIndex].translate(by: halfSeparation * -1)
-                cancelVelocity(&motions[lhsIndex].state.kinematics.linearVelocity, translation: halfSeparation)
-                cancelVelocity(&motions[rhsIndex].state.kinematics.linearVelocity, translation: halfSeparation)
+
+                let lhsRestitution = motions[lhsIndex].restitution
+                let rhsRestitution = motions[rhsIndex].restitution
+                let combinedRestitution = combineRestitution(lhsRestitution, rhsRestitution)
+
+                reflectVelocity(
+                    &motions[lhsIndex].state.kinematics.linearVelocity,
+                    separation: halfSeparation,
+                    restitution: combinedRestitution
+                )
+                reflectVelocity(
+                    &motions[rhsIndex].state.kinematics.linearVelocity,
+                    separation: halfSeparation * -1,
+                    restitution: combinedRestitution
+                )
                 resolved = true
             }
         }
@@ -191,18 +224,56 @@ private extension MovementSystem {
         return resolved
     }
 
-    func cancelVelocity(_ velocity: inout SimVec3, translation: SimVec3) {
+    /// Combines two restitution values using geometric mean: sqrt(a * b)
+    func combineRestitution(_ a: Float, _ b: Float) -> Float {
+        Foundation.sqrt(a * b)
+    }
+
+    /// Reflects velocity along the collision normal, scaled by restitution.
+    /// The separation vector points in the direction we moved out of collision,
+    /// which is the collision normal direction.
+    func reflectVelocity(_ velocity: inout SimVec3, separation: SimVec3, restitution: Float) {
         let tolerance = SimMath.defaultTolerance
-        if abs(translation.x) > tolerance { velocity.x = 0 }
-        if abs(translation.y) > tolerance { velocity.y = 0 }
-        if abs(translation.z) > tolerance { velocity.z = 0 }
+        let separationLength = separation.length
+        guard separationLength > tolerance else { return }
+
+        // Collision normal is the normalized separation vector
+        let normal = separation * (1.0 / separationLength)
+
+        // Decompose velocity into normal and tangential components
+        // v_normal = dot(v, n) * n
+        let vDotN = velocity.x * normal.x + velocity.y * normal.y + velocity.z * normal.z
+
+        // Skip if velocity has no component in the collision direction
+        // (entity moving purely tangentially or already stationary in that axis)
+        guard abs(vDotN) > tolerance else { return }
+
+        let vNormal = normal * vDotN
+        let vTangent = velocity - vNormal
+
+        // Reflect normal component: v_normal_new = -v_normal * restitution
+        // This works for both cases:
+        // - vDotN < 0: moving into surface -> reflects to positive (bounce away)
+        // - vDotN > 0: tunneled through -> reflects to negative (corrects direction)
+        let vNormalNew = vNormal * -restitution
+
+        // Result: v_new = v_normal_new + v_tangent
+        velocity = vNormalNew + vTangent
     }
 }
 
 private struct Motion {
+    /// Key for per-entity restitution (bounciness) attribute.
+    private static let restitutionKey = EntityState.AttributeKey(rawValue: "physics.restitution")
+
     let entityID: EntityID
     var state: EntityState
     var bounds: AxisAlignedBounds?
+
+    /// Entity's restitution value (default 0.0 if not set).
+    var restitution: Float {
+        state.attributes.value(for: Self.restitutionKey)?.current ?? 0.0
+    }
 
     init(entityID: EntityID, state: EntityState) {
         self.entityID = entityID

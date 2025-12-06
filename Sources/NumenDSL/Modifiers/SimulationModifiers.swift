@@ -28,8 +28,8 @@ public struct SimulationModifiers: Sendable, Equatable {
     /// Velocity damping (0 = no damping, 1 = full damping per second).
     public var drag: Float = 0
 
-    /// Bounciness (0 = no bounce, 1 = perfect bounce).
-    public var restitution: Float = 0.3
+    /// Bounciness (0 = no bounce, 1 = perfect bounce, > 1 = super-bouncy).
+    public var restitution: Float = 0.0
 
     /// Surface friction (0 = frictionless, 1 = high friction).
     public var friction: Float = 0.5
@@ -162,11 +162,11 @@ extension EntityModifiable {
     }
 
     /// Set bounciness (restitution) for collisions.
-    /// 0 = no bounce, 1 = perfect bounce.
+    /// 0 = no bounce, 1 = perfect bounce, > 1 = super-bouncy (adds energy).
     public func restitution(_ restitution: Float) -> Self {
         withDescriptor { descriptor in
             ensureSimulation(&descriptor)
-            descriptor.modifiers.simulation?.restitution = SimMath.clamp01(restitution)
+            descriptor.modifiers.simulation?.restitution = max(0, restitution)
         }
     }
 
