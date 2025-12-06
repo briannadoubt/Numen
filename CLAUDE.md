@@ -2,6 +2,10 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Related Projects
+
+- **NumenDemo** (`/Users/bri/dev/NumenDemo`): Example game app that demonstrates Numen engine features. Update this when adding new engine capabilities to ensure features are properly integrated and tested in a real game context.
+
 ## Build Commands
 
 ```bash

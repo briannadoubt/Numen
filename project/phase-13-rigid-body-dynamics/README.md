@@ -80,6 +80,7 @@ Planning.
 2. **Stability over accuracy**: Games need stable stacks, not scientific precision
 3. **Performance budgeted**: Clear perf characteristics, configurable quality
 4. **Opt-in complexity**: Simple games don't pay for advanced features
+5. **Demo integration**: Each feature must be demonstrated in NumenDemo app
 
 **Architecture Notes**
 - Physics solver in NumenSimulation
@@ -94,6 +95,7 @@ Planning.
 - Hinged doors swing naturally
 - Ragdoll falls and settles
 - 100 active bodies at 60 Hz
+- NumenDemo includes physics playground scene
 
 **Dependencies**
 - Phase 11: Restitution, friction, collision events

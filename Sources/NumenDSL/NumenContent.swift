@@ -161,7 +161,41 @@ public struct SceneConfiguration: Sendable {
     /// Default is Earth gravity: (0, -9.81, 0).
     public var gravity: SimVec3 = SimVec3(x: 0, y: -9.81, z: 0)
 
+    /// World bounds for collision. Entities are constrained within these bounds.
+    public var worldBounds: WorldBoundsConfiguration?
+
     public init() {}
+}
+
+/// Configuration for world collision bounds.
+public struct WorldBoundsConfiguration: Sendable, Equatable {
+    /// Center of the world bounds.
+    public var center: SimVec3
+
+    /// Half-extents of the world bounds (distance from center to edge).
+    public var halfExtents: SimVec3
+
+    public init(center: SimVec3 = .zero, halfExtents: SimVec3) {
+        self.center = center
+        self.halfExtents = halfExtents
+    }
+
+    /// Create world bounds as a box centered at origin.
+    public static func box(size: Float) -> WorldBoundsConfiguration {
+        WorldBoundsConfiguration(
+            center: .zero,
+            halfExtents: SimVec3(x: size / 2, y: size / 2, z: size / 2)
+        )
+    }
+
+    /// Create world bounds as a play area with floor at y=0.
+    /// Entities cannot fall below the floor or leave the arena.
+    public static func arena(width: Float, depth: Float, height: Float = 100) -> WorldBoundsConfiguration {
+        WorldBoundsConfiguration(
+            center: SimVec3(x: 0, y: height / 2, z: 0),
+            halfExtents: SimVec3(x: width / 2, y: height / 2, z: depth / 2)
+        )
+    }
 }
 
 // MARK: - Camera Configuration

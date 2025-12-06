@@ -138,6 +138,22 @@ public struct NumenScene: Sendable {
         gravity(SimVec3(x: x, y: y, z: z))
     }
 
+    /// Set the world bounds for collision.
+    /// Entities are constrained to stay within these bounds.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene {
+    ///     // entities...
+    /// }
+    /// .worldBounds(.arena(width: 20, depth: 20)) // 20x20 arena with floor at y=0
+    /// ```
+    public func worldBounds(_ bounds: WorldBoundsConfiguration) -> NumenScene {
+        var modified = sceneModifiers
+        modified.worldBounds = bounds
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
     // MARK: - Compilation
 
     /// Compile the scene into a collected representation.
@@ -150,6 +166,7 @@ public struct NumenScene: Sendable {
         collector.configuration.interpolationDelay = sceneModifiers.interpolationDelay
         collector.configuration.camera = sceneModifiers.camera
         collector.configuration.gravity = sceneModifiers.gravity
+        collector.configuration.worldBounds = sceneModifiers.worldBounds
 
         // Collect all entities from content group
         contentGroup.collect(into: &collector)
@@ -187,6 +204,7 @@ private struct SceneModifiers: Sendable {
     var interpolationDelay: UInt16 = 2
     var camera: CameraConfiguration = .thirdPerson()
     var gravity: SimVec3 = SimVec3(x: 0, y: -9.81, z: 0)
+    var worldBounds: WorldBoundsConfiguration?
     var sceneTickCallbackID: SceneTickCallbackID?
 }
 

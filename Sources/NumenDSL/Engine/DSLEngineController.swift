@@ -85,11 +85,27 @@ public final class DSLEngineController: @unchecked Sendable {
         // Copy to immutable for Sendable closure
         let entitiesToRegister = entities
 
+        // Convert world bounds configuration to AxisAlignedBounds if set
+        let worldBounds: AxisAlignedBounds?
+        if let boundsConfig = compiledScene.configuration.worldBounds {
+            worldBounds = AxisAlignedBounds(
+                center: boundsConfig.center,
+                halfExtents: boundsConfig.halfExtents
+            )
+        } else {
+            worldBounds = nil
+        }
+
         // Register simulatable entities with the world AFTER start()
         // (start() resets the world state, so we must add entities after)
         await newEngine.updateWorldForTesting { @Sendable world in
             for entity in entitiesToRegister {
                 world.upsert(entity: entity)
+            }
+
+            // Set up collision space bounds
+            if let bounds = worldBounds {
+                world.collisionSpace.worldBounds = bounds
             }
         }
     }

@@ -45,6 +45,7 @@ Planning.
 2. **Build on existing**: Wire up properties already defined in DSL
 3. **Events through WorldState**: Use existing `pendingEvents` system
 4. **Backwards compatible**: Don't break existing movement code
+5. **Demo integration**: Each feature must be demonstrated in NumenDemo app
 
 **Architecture Notes**
 - Physics properties stored in entity attributes for network sync
@@ -57,6 +58,7 @@ Planning.
 - Friction affects sliding behavior
 - Triggers fire events without physical response
 - All physics deterministic across runs
+- NumenDemo showcases all physics features
 
 **Roadmap Context**
 This is the first of three physics phases:

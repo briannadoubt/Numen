@@ -64,6 +64,7 @@ Planning.
 2. **Physics-integrated**: Respects gravity, collision, ground state from Phase 11
 3. **Network-aware**: Animation state syncs for multiplayer
 4. **Deterministic**: Same inputs produce same animation state
+5. **Demo integration**: Each feature must be demonstrated in NumenDemo app
 
 **Architecture Notes**
 - Character controller lives in NumenSimulation (no RealityKit dependency)
@@ -76,6 +77,7 @@ Planning.
 - Jumping and platforming feel responsive
 - Animations blend smoothly during gameplay
 - Works correctly in multiplayer with prediction
+- NumenDemo player has animated character model
 
 **Dependencies**
 - Phase 11: Ground detection, collision events, friction
