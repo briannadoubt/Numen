@@ -17,6 +17,9 @@ make ACTION=test
 # Run tests for a specific module
 make ACTION=test TARGET=NumenSimulationTests
 
+# Run a single test (use --filter with test class or method name)
+swift test --filter DeterminismTests/testReplayProducesSameResult
+
 # Run tests via xcodebuild with test plan (used by CI)
 make ACTION=test-xcode PLAN=Numen
 
@@ -45,6 +48,8 @@ NumenNetwork (protocol, packets, transport abstraction)
     ↓
 NumenRuntime (NumenEngine actor - orchestrates simulation, networking, rendering)
     ↓
+NumenDSL (declarative scene builder, modifiers, lifecycle events)
+    ↓
 NumenRealityKit (visualization layer, no game logic)
 ```
 
@@ -68,7 +73,7 @@ Additional targets:
 ## Test Structure
 
 Test targets mirror source modules:
-- `NumenCoreTests`, `NumenSimulationTests`, `NumenNetworkTests`, `NumenRuntimeTests`, `NumenRealityKitTests`
+- `NumenCoreTests`, `NumenSimulationTests`, `NumenNetworkTests`, `NumenRuntimeTests`, `NumenRealityKitTests`, `NumenDSLTests`
 - `NumenServerTests`, `NumenServerHarness` - server-specific tests
 - `NumenNetworkVaporTests` - Vapor transport tests
 - `NumenIntegrationTests` - cross-module integration tests
@@ -80,3 +85,12 @@ Golden packet files for network serialization tests are in `Tests/NumenNetworkTe
 - **Axis** (private): Input normalization framework (`AxisCore` for input schema)
 - **swift-log**: Logging facade
 - **Vapor**: HTTP/WebSocket server (NumenNetworkVapor only)
+
+## Module Boundaries
+
+These constraints are enforced to maintain separation of concerns:
+- **NumenCore**: No RealityKit, no networking implementation, no simulation logic
+- **NumenSimulation**: No RealityKit or platform frameworks (pure deterministic logic)
+- **NumenNetwork**: No simulation stepping, no rendering
+- **NumenRuntime**: No direct RealityKit (only via renderer callbacks)
+- **NumenRealityKit**: No game logic, no authority decisions

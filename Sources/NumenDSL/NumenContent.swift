@@ -157,6 +157,10 @@ public struct SceneConfiguration: Sendable {
     public var interpolationDelay: UInt16 = 2
     public var camera: CameraConfiguration = .thirdPerson()
 
+    /// Global gravity vector for the scene.
+    /// Default is Earth gravity: (0, -9.81, 0).
+    public var gravity: SimVec3 = SimVec3(x: 0, y: -9.81, z: 0)
+
     public init() {}
 }
 

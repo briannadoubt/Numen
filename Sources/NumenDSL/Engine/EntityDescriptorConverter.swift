@@ -66,6 +66,12 @@ public struct EntityDescriptorConverter {
                     for: EntityState.AttributeKey(rawValue: "physics.acceleration")
                 )
             }
+            if sim.gravityScale != 1.0 {
+                state.attributes.upsertValue(
+                    EntityState.AttributeValue(current: sim.gravityScale, minimum: -100, maximum: 100),
+                    for: EntityState.AttributeKey(rawValue: "physics.gravityScale")
+                )
+            }
         } else {
             // Visual-only entity
             state.flags = [.isVisible]

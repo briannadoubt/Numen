@@ -108,6 +108,36 @@ public struct NumenScene: Sendable {
         return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
     }
 
+    /// Set the gravity vector for the scene.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene {
+    ///     // entities...
+    /// }
+    /// .gravity(SimVec3(x: 0, y: -9.81, z: 0)) // Earth gravity (default)
+    /// .gravity(.zero) // Zero gravity
+    /// ```
+    public func gravity(_ gravity: SimVec3) -> NumenScene {
+        var modified = sceneModifiers
+        modified.gravity = gravity
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Set the gravity vector for the scene using components.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene {
+    ///     // entities...
+    /// }
+    /// .gravity(y: -9.81) // Earth gravity
+    /// .gravity(x: 0, y: -20, z: 0) // Strong gravity
+    /// ```
+    public func gravity(x: Float = 0, y: Float = -9.81, z: Float = 0) -> NumenScene {
+        gravity(SimVec3(x: x, y: y, z: z))
+    }
+
     // MARK: - Compilation
 
     /// Compile the scene into a collected representation.
@@ -119,6 +149,7 @@ public struct NumenScene: Sendable {
         collector.configuration.authority = sceneModifiers.authority
         collector.configuration.interpolationDelay = sceneModifiers.interpolationDelay
         collector.configuration.camera = sceneModifiers.camera
+        collector.configuration.gravity = sceneModifiers.gravity
 
         // Collect all entities from content group
         contentGroup.collect(into: &collector)
@@ -139,7 +170,8 @@ public struct NumenScene: Sendable {
         return EngineConfiguration(
             simulation: SimulationConfiguration(
                 ticksPerSecond: compiled.configuration.tickRate,
-                interpolationDelayTicks: compiled.configuration.interpolationDelay
+                interpolationDelayTicks: compiled.configuration.interpolationDelay,
+                gravity: compiled.configuration.gravity
             ),
             networking: NetworkConfiguration(
                 authorityMode: compiled.configuration.authority
@@ -154,6 +186,7 @@ private struct SceneModifiers: Sendable {
     var authority: EngineAuthorityMode = .singlePlayer
     var interpolationDelay: UInt16 = 2
     var camera: CameraConfiguration = .thirdPerson()
+    var gravity: SimVec3 = SimVec3(x: 0, y: -9.81, z: 0)
     var sceneTickCallbackID: SceneTickCallbackID?
 }
 

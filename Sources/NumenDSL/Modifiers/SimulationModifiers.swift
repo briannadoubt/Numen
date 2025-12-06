@@ -34,6 +34,10 @@ public struct SimulationModifiers: Sendable, Equatable {
     /// Surface friction (0 = frictionless, 1 = high friction).
     public var friction: Float = 0.5
 
+    /// Gravity scale multiplier for this entity.
+    /// 1.0 = normal gravity, 0 = floating/zero-g, negative = anti-gravity.
+    public var gravityScale: Float = 1.0
+
     /// Per-entity tick callback identifier (for runtime to look up).
     /// The actual closure is stored separately due to Sendable constraints.
     public var tickCallbackID: TickCallbackID?
@@ -172,6 +176,15 @@ extension EntityModifiable {
         withDescriptor { descriptor in
             ensureSimulation(&descriptor)
             descriptor.modifiers.simulation?.friction = SimMath.clamp01(friction)
+        }
+    }
+
+    /// Set gravity scale for this entity.
+    /// 1.0 = normal gravity, 0 = floating/zero-g, negative = anti-gravity.
+    public func gravityScale(_ scale: Float) -> Self {
+        withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.gravityScale = scale
         }
     }
 }
