@@ -19,6 +19,7 @@ public struct FixedTimeStepStepper: Sendable {
 
     private var fixedDelta: SimTime
     private var tickBudget: Int
+    private var movementSystem: MovementSystem
 
     public init(
         configuration: SimulationConfiguration,
@@ -31,6 +32,7 @@ public struct FixedTimeStepStepper: Sendable {
         self.fixedDelta = configuration.fixedTimeStep
         self.tickBudget = Self.tickBudget(for: configuration)
         self.metrics = Metrics()
+        self.movementSystem = MovementSystem()
     }
 
     /// Advances the simulation using the supplied host `deltaTime`. The method processes zero or more
@@ -47,6 +49,8 @@ public struct FixedTimeStepStepper: Sendable {
 
         while lag.rawValue >= fixedDelta.rawValue && processedTicks < tickBudget {
             lag = SimTime(rawValue: lag.rawValue &- fixedDelta.rawValue)
+            // Run physics/movement before advancing the tick
+            movementSystem.step(world: &worldState, deltaTime: fixedDelta)
             worldState.advanceTick(timeDelta: fixedDelta)
             processedTicks += 1
 

@@ -99,7 +99,7 @@ import Testing
 }
 
 @Test func chainedEntitiesResolveTransitively() async throws {
-    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1)))
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1), gravity: .zero))
     world.upsert(entity: spawnDynamicEntity(id: 1, position: SimVec3(x: -0.75, y: 0, z: 0), velocity: SimVec3(x: 1, y: 0, z: 0)))
     world.upsert(entity: spawnDynamicEntity(id: 2, position: .zero, velocity: .zero))
     world.upsert(entity: spawnDynamicEntity(id: 3, position: SimVec3(x: 0.75, y: 0, z: 0), velocity: SimVec3(x: -1, y: 0, z: 0)))
@@ -223,7 +223,7 @@ import Testing
 }
 
 @Test func staticSolidsResolveOverlaps() async throws {
-    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1)))
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1), gravity: .zero))
     world.collisionSpace.addStaticSolid(AxisAlignedBounds(center: .zero, halfExtents: SimVec3(x: 0.5, y: 0.5, z: 0.5)))
 
     let entityID: EntityID = 11
@@ -244,7 +244,7 @@ import Testing
 }
 
 @Test func staticSolidsResolveSequentialOverlaps() async throws {
-    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1)))
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1), gravity: .zero))
     world.collisionSpace.addStaticSolid(AxisAlignedBounds(center: SimVec3(x: 0, y: 0, z: 0), halfExtents: SimVec3(x: 0.3, y: 0.5, z: 0.5)))
     world.collisionSpace.addStaticSolid(AxisAlignedBounds(center: SimVec3(x: 0.5, y: 0, z: 0), halfExtents: SimVec3(x: 0.3, y: 0.5, z: 0.5)))
 
@@ -324,6 +324,152 @@ import Testing
     let updated = try #require(world.entity(withID: 77)?.entityState)
     #expect(abs(updated.kinematics.linearVelocity.z - 1.5) < tolerance)
     #expect(abs(updated.transform.position.z - 1.5) < tolerance)
+}
+
+// MARK: - Gravity Tests
+
+@Test func gravityAppliesDownwardVelocity() async throws {
+    let gravity = SimVec3(x: 0, y: -10, z: 0)
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1), gravity: gravity))
+
+    let entityID: EntityID = 100
+    world.upsert(entity: spawnDynamicEntity(id: entityID, position: SimVec3(x: 0, y: 10, z: 0), velocity: .zero))
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    // After 1 second at -10 m/s^2 gravity: velocity = -10, position change = -10
+    #expect(abs(updated.kinematics.linearVelocity.y - (-10)) < tolerance)
+    #expect(abs(updated.transform.position.y - 0) < tolerance) // 10 - 10 = 0
+}
+
+@Test func gravityScaleZeroFloatsEntity() async throws {
+    let gravity = SimVec3(x: 0, y: -10, z: 0)
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1), gravity: gravity))
+
+    let entityID: EntityID = 101
+    var entity = spawnDynamicEntity(id: entityID, position: SimVec3(x: 0, y: 5, z: 0), velocity: .zero)
+    // Set gravityScale to 0 via attribute
+    entity.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 0, minimum: -100, maximum: 100),
+        for: EntityState.AttributeKey(rawValue: "physics.gravityScale")
+    )
+    world.upsert(entity: entity)
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    // With gravityScale 0, entity should stay at its position
+    #expect(abs(updated.kinematics.linearVelocity.y) < tolerance)
+    #expect(abs(updated.transform.position.y - 5) < tolerance)
+}
+
+@Test func negativeGravityScaleCausesAntiGravity() async throws {
+    let gravity = SimVec3(x: 0, y: -10, z: 0)
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1), gravity: gravity))
+
+    let entityID: EntityID = 102
+    var entity = spawnDynamicEntity(id: entityID, position: SimVec3(x: 0, y: 0, z: 0), velocity: .zero)
+    // Set gravityScale to -1 via attribute (anti-gravity)
+    entity.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: -1, minimum: -100, maximum: 100),
+        for: EntityState.AttributeKey(rawValue: "physics.gravityScale")
+    )
+    world.upsert(entity: entity)
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    // With gravityScale -1, entity should move upward (opposite of gravity)
+    #expect(abs(updated.kinematics.linearVelocity.y - 10) < tolerance)
+    #expect(abs(updated.transform.position.y - 10) < tolerance)
+}
+
+@Test func gravityScaleHalfReducesGravity() async throws {
+    let gravity = SimVec3(x: 0, y: -10, z: 0)
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1), gravity: gravity))
+
+    let entityID: EntityID = 103
+    var entity = spawnDynamicEntity(id: entityID, position: SimVec3(x: 0, y: 10, z: 0), velocity: .zero)
+    // Set gravityScale to 0.5 via attribute
+    entity.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 0.5, minimum: -100, maximum: 100),
+        for: EntityState.AttributeKey(rawValue: "physics.gravityScale")
+    )
+    world.upsert(entity: entity)
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    // With gravityScale 0.5, effective gravity is -5 m/s^2
+    #expect(abs(updated.kinematics.linearVelocity.y - (-5)) < tolerance)
+    #expect(abs(updated.transform.position.y - 5) < tolerance) // 10 - 5 = 5
+}
+
+@Test func customGravityDirectionWorks() async throws {
+    // Horizontal gravity (like a strong wind or rotating station)
+    let gravity = SimVec3(x: 5, y: 0, z: 0)
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1), gravity: gravity))
+
+    let entityID: EntityID = 104
+    world.upsert(entity: spawnDynamicEntity(id: entityID, position: .zero, velocity: .zero))
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    // Entity should accelerate in the +X direction
+    #expect(abs(updated.kinematics.linearVelocity.x - 5) < tolerance)
+    #expect(abs(updated.transform.position.x - 5) < tolerance)
+    // Y and Z should be unaffected
+    #expect(abs(updated.kinematics.linearVelocity.y) < tolerance)
+    #expect(abs(updated.kinematics.linearVelocity.z) < tolerance)
+}
+
+@Test func zeroGravityEnvironmentNoFalling() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1), gravity: .zero))
+
+    let entityID: EntityID = 105
+    world.upsert(entity: spawnDynamicEntity(id: entityID, position: SimVec3(x: 0, y: 5, z: 0), velocity: .zero))
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    // With zero gravity, entity should stay in place
+    #expect(abs(updated.kinematics.linearVelocity.y) < tolerance)
+    #expect(abs(updated.transform.position.y - 5) < tolerance)
+}
+
+@Test func gravityIsDeterministicAcrossRuns() async throws {
+    let gravity = SimVec3(x: 0, y: -9.81, z: 0)
+
+    var worldA = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.016), gravity: gravity))
+    var worldB = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.016), gravity: gravity))
+
+    let entityID: EntityID = 106
+    worldA.upsert(entity: spawnDynamicEntity(id: entityID, position: SimVec3(x: 0, y: 10, z: 0), velocity: .zero))
+    worldB.upsert(entity: spawnDynamicEntity(id: entityID, position: SimVec3(x: 0, y: 10, z: 0), velocity: .zero))
+
+    var systemA = MovementSystem()
+    var systemB = MovementSystem()
+
+    // Run multiple ticks
+    for _ in 0..<60 {
+        systemA.step(world: &worldA)
+        systemB.step(world: &worldB)
+        worldA.advanceTick()
+        worldB.advanceTick()
+    }
+
+    let updatedA = try #require(worldA.entity(withID: entityID)?.entityState)
+    let updatedB = try #require(worldB.entity(withID: entityID)?.entityState)
+
+    #expect(updatedA == updatedB)
 }
 
 // MARK: - Helpers

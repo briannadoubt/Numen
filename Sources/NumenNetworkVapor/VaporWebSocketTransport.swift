@@ -26,6 +26,7 @@ public actor VaporWebSocketTransport: NetworkTransport {
     private var running: ServerHandle?
     private var webSocket: WebSocketConnection?
     private var eventLoopGroup: EventLoopGroup?
+    private var hasShutDownApplication = false
 
     // Simple backpressure control
     private let sendSemaphore = AsyncSemaphore(value: 32)
@@ -66,7 +67,7 @@ public actor VaporWebSocketTransport: NetworkTransport {
         case .disconnected where reason == nil:
             return
         default:
-            await transition(to: .disconnecting(reason: reason))
+        await transition(to: .disconnecting(reason: reason))
         }
 
         if let ws = webSocket {
@@ -79,6 +80,12 @@ public actor VaporWebSocketTransport: NetworkTransport {
         }
         running = nil
 
+        if let app = application, hasShutDownApplication == false {
+            hasShutDownApplication = true
+            if app.didShutdown == false {
+                app.shutdown()
+            }
+        }
         application = nil
 
         if let group = eventLoopGroup {
@@ -140,6 +147,7 @@ public actor VaporWebSocketTransport: NetworkTransport {
     private func startServer(host: String, port: Int, path: String) async {
         let app = Application(.production)
         application = app
+        hasShutDownApplication = false
         do {
             if let tls = try security.tls.makeServerTLSConfiguration() {
                 app.http.server.configuration.tlsConfiguration = tls
@@ -160,6 +168,7 @@ public actor VaporWebSocketTransport: NetworkTransport {
             self.running = running
         } catch {
             app.shutdown()
+            hasShutDownApplication = true
             application = nil
             if let tlsError = error as? VaporWebSocketTLSConfiguration.TLSConfigurationError {
                 await transition(to: .disconnected(reason: .tlsFailure(description: "tls configuration failed: \(tlsError)")))

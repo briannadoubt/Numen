@@ -17,22 +17,46 @@ public struct SimulationConfiguration: Sendable, Codable, Equatable {
     public var maxStepBatchesPerFrame: UInt8
     public var jitterBufferTicks: UInt8
 
+    /// Global gravity vector applied to all dynamic entities.
+    /// Default is Earth gravity: (0, -9.81, 0).
+    /// Set to .zero for zero-gravity environments.
+    public var gravity: SimVec3
+
     public init(
         ticksPerSecond: UInt16 = 60,
         interpolationDelayTicks: UInt16 = 2,
         maxStepBatchesPerFrame: UInt8 = 2,
-        jitterBufferTicks: UInt8 = 4
+        jitterBufferTicks: UInt8 = 4,
+        gravity: SimVec3 = SimVec3(x: 0, y: -9.81, z: 0)
     ) {
         precondition(ticksPerSecond > 0, "ticksPerSecond must be greater than zero")
         self.ticksPerSecond = ticksPerSecond
         self.interpolationDelayTicks = interpolationDelayTicks
         self.maxStepBatchesPerFrame = maxStepBatchesPerFrame
         self.jitterBufferTicks = jitterBufferTicks
+        self.gravity = gravity
     }
 
     /// Duration of a single deterministic simulation step expressed in microseconds.
     public var fixedTimeStep: SimTime {
         SimTime.seconds(1.0 / Double(ticksPerSecond))
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case ticksPerSecond
+        case interpolationDelayTicks
+        case maxStepBatchesPerFrame
+        case jitterBufferTicks
+        case gravity
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        ticksPerSecond = try container.decode(UInt16.self, forKey: .ticksPerSecond)
+        interpolationDelayTicks = try container.decode(UInt16.self, forKey: .interpolationDelayTicks)
+        maxStepBatchesPerFrame = try container.decode(UInt8.self, forKey: .maxStepBatchesPerFrame)
+        jitterBufferTicks = try container.decode(UInt8.self, forKey: .jitterBufferTicks)
+        gravity = try container.decodeIfPresent(SimVec3.self, forKey: .gravity) ?? SimVec3(x: 0, y: -9.81, z: 0)
     }
 }
 

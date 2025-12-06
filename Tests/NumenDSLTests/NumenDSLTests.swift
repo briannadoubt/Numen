@@ -1,0 +1,1823 @@
+import Foundation
+import Testing
+@testable import NumenDSL
+import NumenCore
+import NumenSimulation
+
+/// Thread-safe wrapper for mutable values in Sendable closures.
+final class LockedValue<T>: @unchecked Sendable {
+    private var value: T
+    private let lock = NSLock()
+
+    init(_ value: T) {
+        self.value = value
+    }
+
+    func get() -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func set(_ newValue: T) {
+        lock.lock()
+        defer { lock.unlock() }
+        value = newValue
+    }
+}
+
+@Suite("NumenDSL Core Tests")
+struct NumenDSLTests {
+
+    @Test("Scene compiles with basic primitives")
+    func sceneCompilesWithPrimitives() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+            Box(size: 0.5, color: .red)
+            Ground(size: 10)
+        }
+
+        let compiled = scene.compile()
+
+        #expect(compiled.entities.count == 3)
+        #expect(compiled.configuration.tickRate == 60) // default
+    }
+
+    @Test("Scene modifiers apply correctly")
+    func sceneModifiersApply() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .tickRate(30)
+        .authority(.hostAuthority)
+
+        let compiled = scene.compile()
+
+        #expect(compiled.configuration.tickRate == 30)
+        #expect(compiled.configuration.authority == .hostAuthority)
+    }
+
+    @Test("Position modifier sets transform")
+    func positionModifierSetsTransform() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .position(x: 1, y: 2, z: 3)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.transform.position.x == 1)
+        #expect(entity.transform.position.y == 2)
+        #expect(entity.transform.position.z == 3)
+    }
+
+    @Test("Scale modifier sets transform")
+    func scaleModifierSetsTransform() {
+        let scene = NumenScene {
+            Box(size: 1, color: .red)
+                .scale(2.0)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.transform.scale.x == 2)
+        #expect(entity.transform.scale.y == 2)
+        #expect(entity.transform.scale.z == 2)
+    }
+
+    @Test("Multiple modifiers chain correctly")
+    func multipleModifiersChain() {
+        let scene = NumenScene {
+            Sphere(radius: 0.5, color: .white)
+                .position(y: 1)
+                .scale(0.5)
+                .color(.green)
+                .opacity(0.8)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.transform.position.y == 1)
+        #expect(entity.transform.scale.x == 0.5)
+        #expect(entity.modifiers.opacity == 0.8)
+
+        if case .color(let color) = entity.modifiers.material {
+            #expect(color.green == 1.0)
+        } else {
+            Issue.record("Expected color material")
+        }
+    }
+
+    @Test("Empty scene compiles")
+    func emptySceneCompiles() {
+        let scene = NumenScene {
+            // Empty
+        }
+
+        let compiled = scene.compile()
+        #expect(compiled.entities.isEmpty)
+    }
+
+    @Test("Box with dimensions creates correct primitive")
+    func boxWithDimensionsWorks() {
+        let scene = NumenScene {
+            Box(width: 1, height: 2, depth: 3, color: .blue)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        if case .box3D(let w, let h, let d, _) = entity.primitive {
+            #expect(w == 1)
+            #expect(h == 2)
+            #expect(d == 3)
+        } else {
+            Issue.record("Expected box3D primitive")
+        }
+    }
+
+    @Test("Model primitive stores name")
+    func modelStoresName() {
+        let scene = NumenScene {
+            Model(named: "spaceship")
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        if case .model(let name) = entity.primitive {
+            #expect(name == "spaceship")
+        } else {
+            Issue.record("Expected model primitive")
+        }
+    }
+
+    @Test("Engine configuration builds correctly")
+    func engineConfigurationBuilds() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .tickRate(120)
+        .authority(.dedicatedServer)
+        .interpolationDelay(4)
+
+        let config = scene.buildConfiguration()
+
+        #expect(config.simulation.ticksPerSecond == 120)
+        #expect(config.networking.authorityMode == .dedicatedServer)
+        #expect(config.simulation.interpolationDelayTicks == 4)
+    }
+}
+
+@Suite("Result Builder Tests")
+struct ResultBuilderTests {
+
+    @Test("Conditional content with if")
+    func conditionalWithIf() {
+        let showSphere = true
+
+        let scene = NumenScene {
+            if showSphere {
+                Sphere(radius: 0.2, color: .blue)
+            }
+        }
+
+        let compiled = scene.compile()
+        #expect(compiled.entities.count == 1)
+    }
+
+    @Test("Conditional content with if-else")
+    func conditionalWithIfElse() {
+        let useSphere = false
+
+        let scene = NumenScene {
+            if useSphere {
+                Sphere(radius: 0.2, color: .blue)
+            } else {
+                Box(size: 0.5, color: .red)
+            }
+        }
+
+        let compiled = scene.compile()
+        #expect(compiled.entities.count == 1)
+
+        if case .box(_, _) = compiled.entities.first!.primitive {
+            // Expected
+        } else {
+            Issue.record("Expected box primitive")
+        }
+    }
+}
+
+@Suite("Simulation Modifier Tests")
+struct SimulationModifierTests {
+
+    @Test(".simulatable() enables simulation")
+    func simulatableEnablesSimulation() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.simulation != nil)
+        #expect(entity.modifiers.simulation?.isSimulated == true)
+    }
+
+    @Test(".velocity() sets initial velocity")
+    func velocitySetsInitialVelocity() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .velocity(x: 1, y: 2, z: 3)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+        let sim = entity.modifiers.simulation!
+
+        #expect(sim.initialVelocity.x == 1)
+        #expect(sim.initialVelocity.y == 2)
+        #expect(sim.initialVelocity.z == 3)
+    }
+
+    @Test(".mass() sets entity mass")
+    func massSetsEntityMass() {
+        let scene = NumenScene {
+            Box(size: 1, color: .red)
+                .simulatable()
+                .mass(5.0)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.simulation?.mass == 5.0)
+    }
+
+    @Test(".collider() sets collision shape")
+    func colliderSetsCollisionShape() {
+        let scene = NumenScene {
+            Sphere(radius: 0.5, color: .blue)
+                .simulatable()
+                .collider(.sphere(radius: 0.5))
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        if case .sphere(let radius) = entity.modifiers.simulation?.collider {
+            #expect(radius == 0.5)
+        } else {
+            Issue.record("Expected sphere collider")
+        }
+    }
+
+    @Test(".collider() with isTrigger")
+    func colliderWithTrigger() {
+        let scene = NumenScene {
+            Box(size: 1, color: .yellow)
+                .simulatable()
+                .collider(.box(size: 1), isTrigger: true)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.simulation?.isTrigger == true)
+    }
+
+    @Test(".speed() sets max speed")
+    func speedSetsMaxSpeed() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .speed(10.0)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.simulation?.maxSpeed == 10.0)
+    }
+
+    @Test(".acceleration() sets acceleration rate")
+    func accelerationSetsRate() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .acceleration(5.0)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.simulation?.acceleration == 5.0)
+    }
+
+    @Test(".drag() sets velocity damping")
+    func dragSetsDamping() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .drag(0.5)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.simulation?.drag == 0.5)
+    }
+
+    @Test(".restitution() sets bounciness")
+    func restitutionSetsBounciness() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .restitution(0.8)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.simulation?.restitution == 0.8)
+    }
+
+    @Test(".friction() sets surface friction")
+    func frictionSetsSurfaceFriction() {
+        let scene = NumenScene {
+            Box(size: 1, color: .red)
+                .simulatable()
+                .friction(0.2)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.simulation?.friction == 0.2)
+    }
+
+    @Test("Multiple simulation modifiers chain correctly")
+    func multipleSimulationModifiersChain() {
+        let scene = NumenScene {
+            Sphere(radius: 0.3, color: .green)
+                .position(y: 1)
+                .simulatable()
+                .mass(2.0)
+                .speed(8.0)
+                .collider(.sphere(radius: 0.3))
+                .drag(0.1)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+        let sim = entity.modifiers.simulation!
+
+        #expect(sim.isSimulated == true)
+        #expect(sim.mass == 2.0)
+        #expect(sim.maxSpeed == 8.0)
+        #expect(sim.drag == 0.1)
+        #expect(entity.transform.position.y == 1)
+
+        if case .sphere(let radius) = sim.collider {
+            #expect(radius == 0.3)
+        } else {
+            Issue.record("Expected sphere collider")
+        }
+    }
+
+    @Test("Entity without .simulatable() has no simulation modifiers")
+    func entityWithoutSimulatableHasNoSimulation() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .position(y: 1)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.simulation == nil)
+    }
+
+    @Test(".onTick() registers callback")
+    func onTickRegistersCallback() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .onTick { _ in
+                    // callback body
+                }
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.simulation?.tickCallbackID != nil)
+    }
+
+    @Test("Scene-level .onTick() registers callback")
+    func sceneOnTickRegistersCallback() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .onTick { _ in
+            // scene tick callback
+        }
+
+        let compiled = scene.compile()
+
+        #expect(compiled.sceneTickCallbackID != nil)
+    }
+
+    @Test("TickCallbackRegistry stores and retrieves callbacks")
+    func tickCallbackRegistryWorks() {
+        let registry = TickCallbackRegistry.shared
+
+        // Use a class to track execution since closures need to be Sendable
+        final class CallbackTracker: @unchecked Sendable {
+            var executed = false
+        }
+        let tracker = CallbackTracker()
+
+        let id = registry.register { _ in
+            tracker.executed = true
+        }
+
+        let context = EntityTickContext(
+            entityID: EntityID(rawValue: 1),
+            tick: Tick(rawValue: 1),
+            deltaTime: 1.0 / 60.0
+        )
+
+        registry.executeEntityCallbacks(context: context, callbackID: id)
+
+        #expect(tracker.executed == true)
+    }
+
+    @Test("SceneTickContext query methods return empty without provider")
+    func sceneTickContextQueriesWithoutProvider() {
+        let context = SceneTickContext(
+            tick: Tick(rawValue: 1),
+            deltaTime: 1.0 / 60.0,
+            entityCount: 5
+        )
+
+        // Without a world query provider, queries return empty/nil
+        #expect(context.entities(near: .zero, radius: 10).isEmpty)
+        #expect(context.entity(EntityID(rawValue: 1)) == nil)
+        #expect(context.raycast(from: .zero, direction: .forward) == nil)
+        #expect(context.allEntities.isEmpty)
+    }
+
+    @Test("EntityQueryResult computes distance correctly")
+    func entityQueryResultDistance() {
+        let result = EntityQueryResult(
+            id: EntityID(rawValue: 1),
+            position: SimVec3(x: 3, y: 0, z: 4)
+        )
+
+        // Distance from (3,0,4) to origin should be 5
+        let distance = result.distance(to: .zero)
+        #expect(abs(distance - 5.0) < 0.001)
+    }
+}
+
+@Suite("Input Modifier Tests")
+struct InputModifierTests {
+
+    @Test(".controllable() sets controller")
+    func controllableSetsController() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .controllable(by: .local)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.input?.controller == .local)
+    }
+
+    @Test(".onInput() registers direction callback")
+    func onInputRegistersDirectionCallback() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .controllable(by: .local)
+                .onInput(.wasd) { _ in }
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.input?.bindings.bindings.count == 1)
+        #expect(entity.modifiers.input?.bindings.bindings.first?.inputType == .wasd)
+    }
+
+    @Test(".onKey() registers key callback")
+    func onKeyRegistersKeyCallback() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .controllable(by: .local)
+                .onKey(.space) { _ in }
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.input?.bindings.bindings.count == 1)
+        if case .key(let key) = entity.modifiers.input?.bindings.bindings.first?.inputType {
+            #expect(key == .space)
+        } else {
+            Issue.record("Expected key binding")
+        }
+    }
+
+    @Test("Multiple input bindings chain correctly")
+    func multipleInputBindingsChain() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .controllable(by: .local)
+                .onInput(.wasd) { _ in }
+                .onKey(.space) { _ in }
+                .onInput(.look) { _ in }
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.input?.bindings.bindings.count == 3)
+    }
+
+    @Test("DirectionInput properties work correctly")
+    func directionInputProperties() {
+        let input = DirectionInput(x: 0.6, y: 0.8)
+
+        #expect(abs(input.magnitude - 1.0) < 0.001)
+        #expect(input.isActive == true)
+        #expect(input.asSimVec3.x == 0.6)
+        #expect(input.asSimVec3.z == 0.8)
+    }
+
+    @Test("InputCommands helpers create correct intents")
+    func inputCommandsHelpers() {
+        let direction = DirectionInput(x: 1.5, y: -0.5) // Out of range
+        let movement = InputCommands.move(direction)
+
+        // Should be clamped
+        #expect(movement.x == 1.0)
+        #expect(movement.y == -0.5)
+
+        let jump = InputCommands.jump()
+        #expect(jump.action == .jump)
+
+        let primary = InputCommands.primaryAction()
+        #expect(primary.action == .primary)
+    }
+
+    @Test("InputCallbackRegistry executes callbacks")
+    func inputCallbackRegistryExecutes() {
+        let registry = InputCallbackRegistry.shared
+
+        final class CallbackTracker: @unchecked Sendable {
+            var directionReceived: DirectionInput?
+            var keyPressed: Bool?
+        }
+        let tracker = CallbackTracker()
+
+        let directionID = registry.registerDirectionCallback { input in
+            tracker.directionReceived = input
+        }
+
+        let keyID = registry.registerKeyCallback { pressed in
+            tracker.keyPressed = pressed
+        }
+
+        registry.executeDirectionCallback(id: directionID, input: DirectionInput(x: 0.5, y: -0.5))
+        registry.executeKeyCallback(id: keyID, pressed: true)
+
+        #expect(tracker.directionReceived?.x == 0.5)
+        #expect(tracker.directionReceived?.y == -0.5)
+        #expect(tracker.keyPressed == true)
+    }
+}
+
+@Suite("Entity Descriptor Converter Tests")
+struct EntityDescriptorConverterTests {
+    @Test("Converts basic entity descriptor to EntityState")
+    func convertsBasicDescriptor() {
+        let converter = EntityDescriptorConverter()
+
+        var descriptor = EntityDescriptor(primitive: .sphere(radius: 0.5, color: .blue))
+        descriptor.transform.position = SimVec3(x: 1, y: 2, z: 3)
+
+        let state = converter.convert(descriptor)
+
+        #expect(state.id == descriptor.id)
+        #expect(state.transform.position.x == 1)
+        #expect(state.transform.position.y == 2)
+        #expect(state.transform.position.z == 3)
+    }
+
+    @Test("Converts simulatable entity with physics")
+    func convertsSimulatableEntity() {
+        let converter = EntityDescriptorConverter()
+
+        var descriptor = EntityDescriptor(primitive: .sphere(radius: 0.5, color: .blue))
+        descriptor.modifiers.simulation = SimulationModifiers()
+        descriptor.modifiers.simulation?.isSimulated = true
+        descriptor.modifiers.simulation?.initialVelocity = SimVec3(x: 1, y: 0, z: 0)
+        descriptor.modifiers.simulation?.drag = 0.5
+        descriptor.modifiers.simulation?.maxSpeed = 10
+
+        let state = converter.convert(descriptor)
+
+        #expect(state.kinematics.linearVelocity.x == 1)
+        #expect(state.kinematics.damping == 0.5)
+        #expect(state.kinematics.maxSpeedOverride == 10)
+        #expect(state.flags.contains(.isDynamic))
+    }
+
+    @Test("Converts entity with collider")
+    func convertsEntityWithCollider() {
+        let converter = EntityDescriptorConverter()
+
+        var descriptor = EntityDescriptor(primitive: .box(size: 1, color: .red))
+        descriptor.modifiers.simulation = SimulationModifiers()
+        descriptor.modifiers.simulation?.isSimulated = true
+        descriptor.modifiers.simulation?.collider = .sphere(radius: 0.5)
+
+        let state = converter.convert(descriptor)
+
+        #expect(state.collision != nil)
+        #expect(state.collision?.halfExtents.x == 0.5)
+    }
+
+    @Test("Visual-only entity has no dynamic flag")
+    func visualOnlyEntityNoDynamic() {
+        let converter = EntityDescriptorConverter()
+
+        let descriptor = EntityDescriptor(primitive: .sphere(radius: 0.5, color: .blue))
+
+        let state = converter.convert(descriptor)
+
+        #expect(!state.flags.contains(.isDynamic))
+        #expect(state.flags.contains(.isVisible))
+    }
+
+    @Test("Batch converts simulatable entities from scene")
+    func batchConvertsSimulatableEntities() {
+        let converter = EntityDescriptorConverter()
+
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+            Box(size: 0.5, color: .red)
+                // Not simulatable
+            Sphere(radius: 0.3, color: .green)
+                .simulatable()
+        }
+
+        let compiled = scene.compile()
+        let states = converter.convertSimulatableEntities(from: compiled)
+
+        #expect(states.count == 2) // Only simulatable ones
+    }
+}
+
+@Suite("Input Bridge Tests")
+struct InputBridgeTests {
+
+    @Test("InputBridge processes keyboard direction input")
+    @MainActor
+    func inputBridgeProcessesKeyboardDirection() async {
+        let bridge = InputBridge()
+
+        final class DirectionTracker: @unchecked Sendable {
+            var lastDirection: DirectionInput?
+        }
+        let tracker = DirectionTracker()
+
+        // Register a WASD callback
+        let callbackID = InputCallbackRegistry.shared.registerDirectionCallback { input in
+            tracker.lastDirection = input
+        }
+
+        let bindings = InputBindings(bindings: [
+            InputBindings.InputBinding(inputType: .wasd, callbackID: callbackID)
+        ])
+
+        bridge.registerBindings(for: EntityID(rawValue: 1), bindings: bindings, controller: .local)
+
+        // Simulate pressing W
+        bridge.handleKeyboardEvent(key: .w, pressed: true)
+
+        #expect(tracker.lastDirection?.y == 1.0)
+        #expect(tracker.lastDirection?.x == 0.0)
+    }
+
+    @Test("InputBridge generates command payload from direction")
+    @MainActor
+    func inputBridgeGeneratesCommandPayload() async {
+        let bridge = InputBridge()
+
+        // Set movement direction
+        bridge.setMovement(DirectionInput(x: 0.5, y: 0.8))
+
+        let payload = bridge.generateCommandPayload()
+
+        #expect(payload != nil)
+        // After generating, direction state should be checked but not cleared
+        // (direction persists, only actions are cleared)
+    }
+
+    @Test("InputBridge accumulates WASD direction correctly")
+    @MainActor
+    func inputBridgeAccumulatesWASDDirection() async {
+        let bridge = InputBridge()
+
+        // Press W and D simultaneously
+        bridge.handleKeyboardEvent(key: .w, pressed: true)
+        bridge.handleKeyboardEvent(key: .d, pressed: true)
+
+        // Get direction via callback
+        final class DirectionTracker: @unchecked Sendable {
+            var lastDirection: DirectionInput?
+        }
+        let tracker = DirectionTracker()
+
+        let callbackID = InputCallbackRegistry.shared.registerDirectionCallback { input in
+            tracker.lastDirection = input
+        }
+
+        let bindings = InputBindings(bindings: [
+            InputBindings.InputBinding(inputType: .wasd, callbackID: callbackID)
+        ])
+
+        bridge.registerBindings(for: EntityID(rawValue: 1), bindings: bindings, controller: .local)
+
+        // Process another key event to trigger callback with accumulated state
+        bridge.handleKeyboardEvent(key: .w, pressed: true)
+
+        // Should be normalized diagonal
+        #expect(tracker.lastDirection != nil)
+        if let dir = tracker.lastDirection {
+            let magnitude = (dir.x * dir.x + dir.y * dir.y).squareRoot()
+            #expect(abs(magnitude - 1.0) < 0.01)
+        }
+    }
+
+    @Test("InputBridge resets state correctly")
+    @MainActor
+    func inputBridgeResets() async {
+        let bridge = InputBridge()
+
+        bridge.setMovement(DirectionInput(x: 1, y: 0))
+        bridge.queueAction(.jump)
+
+        bridge.reset()
+
+        // After reset, no command should be generated
+        let payload = bridge.generateCommandPayload()
+        #expect(payload == nil)
+    }
+
+    @Test("InputBridge processes multi-key input")
+    @MainActor
+    func inputBridgeProcessesMultiKey() async {
+        let bridge = InputBridge()
+
+        final class KeysTracker: @unchecked Sendable {
+            var lastInput: KeysInput?
+        }
+        let tracker = KeysTracker()
+
+        // Register a multi-key callback for W and Space
+        let callbackID = InputCallbackRegistry.shared.registerKeysCallback { input in
+            tracker.lastInput = input
+        }
+
+        let bindings = InputBindings(bindings: [
+            InputBindings.InputBinding(inputType: .keys([.w, .space]), callbackID: callbackID)
+        ])
+
+        bridge.registerBindings(for: EntityID(rawValue: 1), bindings: bindings, controller: .local)
+
+        // Press W
+        bridge.handleKeyboardEvent(key: .w, pressed: true)
+
+        #expect(tracker.lastInput != nil)
+        #expect(tracker.lastInput?.isPressed(.w) == true)
+        #expect(tracker.lastInput?.isPressed(.space) == false)
+
+        // Press Space
+        bridge.handleKeyboardEvent(key: .space, pressed: true)
+
+        #expect(tracker.lastInput?.isPressed(.w) == true)
+        #expect(tracker.lastInput?.isPressed(.space) == true)
+
+        // Release W
+        bridge.handleKeyboardEvent(key: .w, pressed: false)
+
+        #expect(tracker.lastInput?.isPressed(.w) == false)
+        #expect(tracker.lastInput?.isPressed(.space) == true)
+    }
+
+    @Test("InputBridge processes tap gesture")
+    @MainActor
+    func inputBridgeProcessesTap() async {
+        let bridge = InputBridge()
+
+        final class TapTracker: @unchecked Sendable {
+            var lastTap: TapInput?
+        }
+        let tracker = TapTracker()
+
+        let callbackID = InputCallbackRegistry.shared.registerTapCallback { input in
+            tracker.lastTap = input
+        }
+
+        let bindings = InputBindings(bindings: [
+            InputBindings.InputBinding(inputType: .tap, callbackID: callbackID)
+        ])
+
+        bridge.registerBindings(for: EntityID(rawValue: 1), bindings: bindings, controller: .local)
+
+        bridge.processTap(location: SimVec3(x: 100, y: 0, z: 200), screenX: 100, screenY: 200)
+
+        #expect(tracker.lastTap != nil)
+        #expect(tracker.lastTap?.screenPosition.x == 100)
+        #expect(tracker.lastTap?.screenPosition.y == 200)
+    }
+
+    @Test("InputBridge processes drag gesture")
+    @MainActor
+    func inputBridgeProcessesDrag() async {
+        let bridge = InputBridge()
+
+        final class DragTracker: @unchecked Sendable {
+            var lastDrag: DragInput?
+        }
+        let tracker = DragTracker()
+
+        let callbackID = InputCallbackRegistry.shared.registerDragCallback { input in
+            tracker.lastDrag = input
+        }
+
+        let bindings = InputBindings(bindings: [
+            InputBindings.InputBinding(inputType: .drag, callbackID: callbackID)
+        ])
+
+        bridge.registerBindings(for: EntityID(rawValue: 1), bindings: bindings, controller: .local)
+
+        bridge.processDrag(
+            delta: DirectionInput(x: 50, y: -30),
+            velocity: DirectionInput(x: 100, y: -60),
+            phase: .changed
+        )
+
+        #expect(tracker.lastDrag != nil)
+        #expect(tracker.lastDrag?.delta.x == 50)
+        #expect(tracker.lastDrag?.delta.y == -30)
+        #expect(tracker.lastDrag?.phase == .changed)
+    }
+
+    @Test(".onKeys() registers multi-key callback")
+    func onKeysRegistersCallback() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .controllable(by: .local)
+                .onKeys([.w, .a, .s, .d]) { _ in }
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.input?.bindings.bindings.count == 1)
+        if case .keys(let keys) = entity.modifiers.input?.bindings.bindings.first?.inputType {
+            #expect(keys.count == 4)
+            #expect(keys.contains(.w))
+            #expect(keys.contains(.d))
+        } else {
+            Issue.record("Expected keys binding")
+        }
+    }
+
+    @Test(".onTap() registers tap callback")
+    func onTapRegistersCallback() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .onTap { _ in }
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.input?.bindings.bindings.count == 1)
+        if case .tap = entity.modifiers.input?.bindings.bindings.first?.inputType {
+            // Success
+        } else {
+            Issue.record("Expected tap binding")
+        }
+    }
+
+    @Test(".onDrag() registers drag callback")
+    func onDragRegistersCallback() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .onDrag { _ in }
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.input?.bindings.bindings.count == 1)
+        if case .drag = entity.modifiers.input?.bindings.bindings.first?.inputType {
+            // Success
+        } else {
+            Issue.record("Expected drag binding")
+        }
+    }
+}
+
+@Suite("Network Modifier Tests")
+struct NetworkModifierTests {
+
+    @Test(".networked() enables network sync")
+    func networkedEnablesSync() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .networked()
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.network?.isNetworked == true)
+    }
+
+    @Test(".authoritative() sets server authority")
+    func authoritativeSetsServerAuthority() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .networked()
+                .authoritative()
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.network?.authority == .server)
+    }
+
+    @Test(".owned(by:) sets player authority")
+    func ownedSetsPlayerAuthority() {
+        let playerID = PlayerID(rawValue: 42)
+
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .networked()
+                .owned(by: playerID)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        if case .player(let id) = entity.modifiers.network?.authority {
+            #expect(id == playerID)
+        } else {
+            Issue.record("Expected player authority")
+        }
+    }
+
+    @Test(".shared() sets shared authority")
+    func sharedSetsSharedAuthority() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .networked()
+                .shared()
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.network?.authority == .shared)
+    }
+
+    @Test(".predicted() enables client-side prediction")
+    func predictedEnablesPrediction() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .networked()
+                .predicted()
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.network?.predictionMode == .predicted)
+    }
+
+    @Test(".interpolated() enables interpolation with default delay")
+    func interpolatedEnablesInterpolation() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .networked()
+                .interpolated()
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        if case .interpolated(let delay) = entity.modifiers.network?.predictionMode {
+            #expect(delay == 0) // 0 means use scene default
+        } else {
+            Issue.record("Expected interpolated prediction mode")
+        }
+    }
+
+    @Test(".interpolated(delay:) sets custom delay")
+    func interpolatedWithCustomDelay() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .networked()
+                .interpolated(delay: 3)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        if case .interpolated(let delay) = entity.modifiers.network?.predictionMode {
+            #expect(delay == 3)
+        } else {
+            Issue.record("Expected interpolated prediction mode")
+        }
+    }
+
+    @Test(".syncRate() sets sync frequency")
+    func syncRateSetsFrequency() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .networked()
+                .syncRate(5)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.network?.syncConfig.syncRate == 5)
+    }
+
+    @Test(".relevance(distance:) sets LOD culling distance")
+    func relevanceSetsDistance() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .networked()
+                .relevance(distance: 100)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.network?.syncConfig.relevanceDistance == 100)
+    }
+
+    @Test(".reliable() marks updates as reliable")
+    func reliableSetsFlag() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .networked()
+                .reliable()
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.network?.syncConfig.isReliable == true)
+    }
+
+    @Test(".snapshotPriority() sets bandwidth priority")
+    func snapshotPrioritySetsPriority() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .networked()
+                .snapshotPriority(200)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.network?.syncConfig.priority == 200)
+    }
+
+    @Test("Multiple network modifiers chain correctly")
+    func multipleNetworkModifiersChain() {
+        let playerID = PlayerID(rawValue: 42)
+
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .networked()
+                .owned(by: playerID)
+                .predicted()
+                .syncRate(2)
+                .reliable()
+                .snapshotPriority(255)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+        let network = entity.modifiers.network!
+
+        #expect(network.isNetworked == true)
+        if case .player(let id) = network.authority {
+            #expect(id == playerID)
+        } else {
+            Issue.record("Expected player authority")
+        }
+        #expect(network.predictionMode == PredictionMode.predicted)
+        #expect(network.syncConfig.syncRate == 2)
+        #expect(network.syncConfig.isReliable == true)
+        #expect(network.syncConfig.priority == 255)
+    }
+
+    @Test("Scene network event callbacks register")
+    func sceneNetworkCallbacksRegister() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .onNetworkJoin { _ in }
+        .onNetworkLeave { _ in }
+        .onNetworkSync { }
+
+        let compiled = scene.compile()
+
+        #expect(compiled.networkCallbacks?.onJoinCallbackID != nil)
+        #expect(compiled.networkCallbacks?.onLeaveCallbackID != nil)
+        #expect(compiled.networkCallbacks?.onSyncCallbackID != nil)
+    }
+
+    @Test("Network modifiers convert to EntityState flags")
+    func networkModifiersConvertToFlags() {
+        let converter = EntityDescriptorConverter()
+
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .networked()
+                .authoritative()
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+        let state = converter.convert(entity)
+
+        #expect(state.flags.contains(.isAuthoritative))
+    }
+
+    @Test("Player-owned network entity sets controllingPlayer")
+    func playerOwnedSetsControllingPlayer() {
+        let converter = EntityDescriptorConverter()
+        let playerID = PlayerID(rawValue: 42)
+
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .networked()
+                .owned(by: playerID)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+        let state = converter.convert(entity)
+
+        #expect(state.controllingPlayer == playerID)
+        #expect(state.flags.contains(EntityState.GameplayFlags.isPlayerControlled))
+    }
+}
+
+// MARK: - Visual Modifier Tests (10.5)
+
+@Suite("Visual Modifier Tests")
+struct VisualModifierTests {
+
+    @Test(".material(pbr:) sets PBR material")
+    func pbrMaterialSets() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .white)
+                .material(pbr: .gold, roughness: 0.3, metallic: 0.9)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.visual?.pbrMaterial != nil)
+        #expect(entity.modifiers.visual?.pbrMaterial?.roughness == 0.3)
+        #expect(entity.modifiers.visual?.pbrMaterial?.metallic == 0.9)
+    }
+
+    @Test(".unlit() enables unlit material")
+    func unlitEnables() {
+        let scene = NumenScene {
+            Box(size: 0.5, color: .cyan)
+                .unlit()
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.visual?.isUnlit == true)
+    }
+
+    @Test(".texture(named:) stores texture name")
+    func textureNamedStores() {
+        let scene = NumenScene {
+            Box(size: 0.5, color: .white)
+                .texture(named: "brick_diffuse")
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.visual?.textureName == "brick_diffuse")
+    }
+
+    @Test(".animation(.rotate) adds rotation animation")
+    func rotateAnimationAdds() {
+        let scene = NumenScene {
+            Box(size: 0.5, color: .gold)
+                .animation(.rotate(speed: 1.0, axis: .y))
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.visual?.animations.count == 1)
+        if case .rotate(let speed, let axis) = entity.modifiers.visual?.animations.first {
+            #expect(speed == 1.0)
+            #expect(axis == .y)
+        } else {
+            Issue.record("Expected rotate animation")
+        }
+    }
+
+    @Test(".animation(.bob) adds bob animation")
+    func bobAnimationAdds() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .gold)
+                .animation(.bob(height: 0.2, speed: 2.0))
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.visual?.animations.count == 1)
+        if case .bob(let height, let speed) = entity.modifiers.visual?.animations.first {
+            #expect(height == 0.2)
+            #expect(speed == 2.0)
+        } else {
+            Issue.record("Expected bob animation")
+        }
+    }
+
+    @Test(".animation(.pulse) adds pulse animation")
+    func pulseAnimationAdds() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .red)
+                .animation(.pulse(scale: 1.2, speed: 0.5))
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.visual?.animations.count == 1)
+        if case .pulse(let scale, let speed) = entity.modifiers.visual?.animations.first {
+            #expect(scale == 1.2)
+            #expect(speed == 0.5)
+        } else {
+            Issue.record("Expected pulse animation")
+        }
+    }
+
+    @Test("Multiple animations can be chained")
+    func multipleAnimationsChain() {
+        let scene = NumenScene {
+            Box(size: 0.3, color: .gold)
+                .animation(.bob(height: 0.1, speed: 1.0))
+                .animation(.rotate(speed: 0.5, axis: .y))
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.visual?.animations.count == 2)
+    }
+
+    @Test(".highlight() adds highlight effect")
+    func highlightAdds() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .highlight(color: .yellow, intensity: 0.8)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.visual?.highlight != nil)
+        #expect(entity.modifiers.visual?.highlight?.color == .yellow)
+        #expect(entity.modifiers.visual?.highlight?.intensity == 0.8)
+    }
+
+    @Test(".outline() adds outline effect")
+    func outlineAdds() {
+        let scene = NumenScene {
+            Box(size: 0.5, color: .blue)
+                .outline(color: .white, width: 0.05)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.visual?.outline != nil)
+        #expect(entity.modifiers.visual?.outline?.color == .white)
+        #expect(entity.modifiers.visual?.outline?.width == 0.05)
+    }
+
+    @Test(".glow() adds glow effect")
+    func glowAdds() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .cyan)
+                .glow(color: .cyan, intensity: 1.5)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.visual?.glow != nil)
+        #expect(entity.modifiers.visual?.glow?.color == .cyan)
+        #expect(entity.modifiers.visual?.glow?.intensity == 1.5)
+    }
+
+    @Test(".visible() controls visibility")
+    func visibleControls() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .red)
+                .visible(false)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.visual?.isVisible == false)
+    }
+
+    @Test(".billboard() enables billboard mode")
+    func billboardEnables() {
+        let scene = NumenScene {
+            Box(size: 0.1, color: .white)
+                .billboard()
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.visual?.isBillboard == true)
+    }
+
+    @Test(".shadow() configures shadow")
+    func shadowConfigures() {
+        let scene = NumenScene {
+            Sphere(radius: 0.5, color: .gray)
+                .shadow(.castsOnly)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.visual?.shadow?.castsShadow == true)
+        #expect(entity.modifiers.visual?.shadow?.receivesShadow == false)
+    }
+
+    @Test(".showCollider() enables collider debug visual")
+    func showColliderEnables() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .showCollider()
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.visual?.debugVisuals.contains(.collider) == true)
+    }
+
+    @Test(".showVelocity() enables velocity debug visual")
+    func showVelocityEnables() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .showVelocity()
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.visual?.debugVisuals.contains(.velocity) == true)
+    }
+
+    @Test(".showPath() enables path debug visual")
+    func showPathEnables() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .showPath()
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.visual?.debugVisuals.contains(.path) == true)
+    }
+
+    @Test(".showLabel() enables label debug visual")
+    func showLabelEnables() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .showLabel()
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.visual?.debugVisuals.contains(.label) == true)
+    }
+
+    @Test(".debugVisuals() sets multiple debug options")
+    func debugVisualsMultiple() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .debugVisuals([.collider, .velocity, .label])
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.visual?.debugVisuals.contains(.collider) == true)
+        #expect(entity.modifiers.visual?.debugVisuals.contains(.velocity) == true)
+        #expect(entity.modifiers.visual?.debugVisuals.contains(.label) == true)
+        #expect(entity.modifiers.visual?.debugVisuals.contains(.path) == false)
+    }
+
+    @Test("Visual modifiers chain with other modifiers")
+    func visualModifiersChainWithOthers() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .position(y: 1)
+                .simulatable()
+                .material(pbr: .gold, roughness: 0.2, metallic: 0.8)
+                .animation(.rotate(speed: 1, axis: .y))
+                .highlight(color: .yellow)
+                .showCollider()
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        // Transform
+        #expect(entity.transform.position.y == 1)
+
+        // Simulation
+        #expect(entity.modifiers.simulation?.isSimulated == true)
+
+        // Visual
+        #expect(entity.modifiers.visual?.pbrMaterial != nil)
+        #expect(entity.modifiers.visual?.animations.count == 1)
+        #expect(entity.modifiers.visual?.highlight != nil)
+        #expect(entity.modifiers.visual?.debugVisuals.contains(.collider) == true)
+    }
+
+    @Test("RotationAxis.custom creates correct vector")
+    func rotationAxisCustom() {
+        let axis = RotationAxis.custom(x: 1, y: 1, z: 0)
+        let vec = axis.vector
+
+        #expect(vec.x == 1)
+        #expect(vec.y == 1)
+        #expect(vec.z == 0)
+    }
+}
+
+// MARK: - Lifecycle Modifier Tests (10.6)
+
+@Suite("Lifecycle Modifier Tests")
+struct LifecycleModifierTests {
+
+    @Test(".tag() sets entity tag")
+    func tagSetsTag() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .tag("player")
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.lifecycle?.tag == "player")
+    }
+
+    @Test(".onSpawn() registers spawn callback")
+    func onSpawnRegisters() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .onSpawn { context in
+                    // Callback is registered and can access context
+                    _ = context.entityID
+                    _ = context.position
+                }
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.lifecycle?.onSpawnCallbackID != nil)
+    }
+
+    @Test(".onDespawn() registers despawn callback")
+    func onDespawnRegisters() {
+        let scene = NumenScene {
+            Box(size: 0.5, color: .red)
+                .onDespawn { context in
+                    // Callback is registered and can access context
+                    _ = context.tick
+                    _ = context.position
+                }
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.lifecycle?.onDespawnCallbackID != nil)
+    }
+
+    @Test(".onCollision() registers collision callback")
+    func onCollisionRegisters() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .onCollision { context, info in
+                    // Callback is registered - verify it can access context and info
+                    _ = context.entityID
+                    _ = info.otherEntityID
+                }
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.lifecycle?.onCollisionCallbackID != nil)
+    }
+
+    @Test(".trigger() marks entity as trigger volume")
+    func triggerMarks() {
+        let scene = NumenScene {
+            Box(size: 1.0, color: .green)
+                .simulatable()
+                .trigger()
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.lifecycle?.isTrigger == true)
+    }
+
+    @Test(".onTriggerEnter() registers trigger callback and marks as trigger")
+    func onTriggerEnterRegisters() {
+        let scene = NumenScene {
+            Box(size: 1.0, color: .gold)
+                .simulatable()
+                .onTriggerEnter { context, info in
+                    // Callback is registered - verify it can access context and info
+                    _ = context.tick
+                    _ = info.eventType
+                }
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.lifecycle?.isTrigger == true)
+        #expect(entity.modifiers.lifecycle?.onTriggerEnterCallbackID != nil)
+    }
+
+    @Test(".onTriggerExit() registers exit callback")
+    func onTriggerExitRegisters() {
+        let scene = NumenScene {
+            Box(size: 1.0, color: .cyan)
+                .simulatable()
+                .onTriggerExit { context, info in
+                    // Callback is registered
+                    _ = context.entityID
+                    _ = info.otherEntityID
+                }
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.lifecycle?.isTrigger == true)
+        #expect(entity.modifiers.lifecycle?.onTriggerExitCallbackID != nil)
+    }
+
+    @Test("Scene .onStart() registers scene start callback")
+    func sceneOnStartRegisters() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .onStart { context in
+            // Callback is registered and can execute
+            _ = context.entityCount
+        }
+
+        let compiled = scene.compile()
+
+        #expect(compiled.lifecycleCallbacks?.onStartCallbackID != nil)
+    }
+
+    @Test("Scene .onStop() registers scene stop callback")
+    func sceneOnStopRegisters() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .onStop { context in
+            // Callback is registered and can execute
+            _ = context.tick
+        }
+
+        let compiled = scene.compile()
+
+        #expect(compiled.lifecycleCallbacks?.onStopCallbackID != nil)
+    }
+
+    @Test("EntityTagRegistry registers and finds entities")
+    func tagRegistryWorks() {
+        let registry = EntityTagRegistry.shared
+        let entityID = EntityID(rawValue: 123)
+
+        registry.register(entityID: entityID, tag: "test_player")
+
+        #expect(registry.entityID(for: "test_player") == entityID)
+        #expect(registry.tag(for: entityID) == "test_player")
+
+        registry.unregister(entityID: entityID)
+
+        #expect(registry.entityID(for: "test_player") == nil)
+        #expect(registry.tag(for: entityID) == nil)
+    }
+
+    @Test("Lifecycle modifiers chain with other modifiers")
+    func lifecycleModifiersChain() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+                .position(y: 1)
+                .simulatable()
+                .tag("player")
+                .onSpawn { _ in }
+                .onCollision { _, _ in }
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        // Transform
+        #expect(entity.transform.position.y == 1)
+
+        // Simulation
+        #expect(entity.modifiers.simulation?.isSimulated == true)
+
+        // Lifecycle
+        #expect(entity.modifiers.lifecycle?.tag == "player")
+        #expect(entity.modifiers.lifecycle?.onSpawnCallbackID != nil)
+        #expect(entity.modifiers.lifecycle?.onCollisionCallbackID != nil)
+    }
+
+    @Test("SpawnContext can spawn entities from descriptor")
+    func spawnContextSpawnsDescriptor() {
+        let spawnedID = LockedValue<EntityID?>(nil)
+
+        let context = SpawnContext(
+            spawnHandler: { descriptor in
+                spawnedID.set(descriptor.id)
+                return descriptor.id
+            },
+            despawnHandler: { _ in true }
+        )
+
+        let descriptor = EntityDescriptor(
+            primitive: .sphere(radius: 0.3, color: .red)
+        )
+
+        let result = context.spawn(descriptor)
+
+        #expect(result == descriptor.id)
+        #expect(spawnedID.get() == descriptor.id)
+    }
+
+    @Test("SpawnContext can spawn entities from content builder")
+    func spawnContextSpawnsContent() {
+        let spawnedPosition = LockedValue<Float?>(nil)
+
+        let context = SpawnContext(
+            spawnHandler: { descriptor in
+                spawnedPosition.set(descriptor.transform.position.x)
+                return descriptor.id
+            },
+            despawnHandler: { _ in true }
+        )
+
+        let sphere = Sphere(radius: 0.5, color: .gold)
+            .position(x: 5, y: 0, z: 5)
+
+        let result = context.spawn(sphere)
+
+        #expect(result != nil)
+        #expect(spawnedPosition.get() == 5)
+    }
+
+    @Test("SpawnContext can despawn by tag")
+    func spawnContextDespawnsByTag() {
+        let despawnedID = LockedValue<EntityID?>(nil)
+
+        let entityID = EntityID(rawValue: 456)
+        EntityTagRegistry.shared.register(entityID: entityID, tag: "test_coin")
+
+        let context = SpawnContext(
+            spawnHandler: { _ in nil },
+            despawnHandler: { id in
+                despawnedID.set(id)
+                return true
+            }
+        )
+
+        let result = context.despawn(tagged: "test_coin")
+
+        #expect(result == true)
+        #expect(despawnedID.get() == entityID)
+
+        // Cleanup
+        EntityTagRegistry.shared.unregister(entityID: entityID)
+    }
+
+    @Test("CollisionInfo stores all collision data")
+    func collisionInfoStores() {
+        let info = CollisionInfo(
+            otherEntityID: EntityID(rawValue: 7),
+            contactPoint: SimVec3(x: 1, y: 2, z: 3),
+            normal: SimVec3(x: 0, y: 1, z: 0),
+            penetrationDepth: 0.25,
+            otherTag: "wall"
+        )
+
+        #expect(info.otherEntityID.rawValue == 7)
+        #expect(info.contactPoint.x == 1)
+        #expect(info.normal.y == 1)
+        #expect(info.penetrationDepth == 0.25)
+        #expect(info.otherTag == "wall")
+    }
+
+    @Test("TriggerInfo stores event type correctly")
+    func triggerInfoStores() {
+        let enter = TriggerInfo(eventType: .enter, otherEntityID: EntityID(rawValue: 1))
+        let exit = TriggerInfo(eventType: .exit, otherEntityID: EntityID(rawValue: 2))
+        let stay = TriggerInfo(eventType: .stay, otherEntityID: EntityID(rawValue: 3), otherTag: "player")
+
+        #expect(enter.eventType == .enter)
+        #expect(exit.eventType == .exit)
+        #expect(stay.eventType == .stay)
+        #expect(stay.otherTag == "player")
+    }
+}

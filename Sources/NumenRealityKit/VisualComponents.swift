@@ -241,6 +241,14 @@ final class VisualEffectSystem {
     private func applyDebugOverlay(_ debug: DebugOverlayVisual?, state: WorldSnapshot.EntityState, frame: RendererFrame, to entity: Entity) {
         let overlay = overlayEntity(named: Names.debugOverlay, under: entity)
         let text = debugLabel(for: debug, state: state, frame: frame)
+
+        // Avoid recreating RealityKit meshes every frame (they accumulate in the resource cache)
+        // by only rebuilding when the label content actually changes.
+        if let existing: DebugTextComponent = overlay.components[DebugTextComponent.self], existing.text == text {
+            overlay.isEnabled = true
+            return
+        }
+
         let material: RealityKit.Material
         if #available(iOS 15.0, macOS 12.0, visionOS 1.0, *) {
             material = UnlitMaterial(color: PlatformColor.white.withAlphaComponent(0.92))
@@ -271,7 +279,6 @@ final class VisualEffectSystem {
     private func debugLabel(for debug: DebugOverlayVisual?, state: WorldSnapshot.EntityState, frame: RendererFrame) -> String {
         var parts: [String] = []
         parts.append("E#\(state.entity.rawValue)")
-        parts.append("T#\(frame.tick.rawValue)")
         if let command = debug?.command, command.isEmpty == false {
             parts.append("cmd: \(command)")
         } else if case let .manual(label?) = frame.reason {

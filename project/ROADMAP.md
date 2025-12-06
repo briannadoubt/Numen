@@ -249,6 +249,94 @@ The roadmap is divided into **phases**. Each phase can be completed independentl
 
 ---
 
+# Phase 10 — Declarative DSL & SwiftUI-Style API
+
+**Goal:** Introduce a SwiftUI-inspired declarative API layer.
+
+### Deliverables
+
+* `NumenScene` result builder as root container
+* Basic primitives: `Sphere`, `Box`, `Model`, `Ground`
+* Simulation modifiers: `.simulatable()`, `.velocity()`, `.mass()`, `.collider()`
+* Input modifiers: `.controllable()`, `.input()`
+* Network modifiers: `.networked()`, `.predicted()`, `.interpolated()`
+* Visual modifiers: `.material()`, `.color()`, `.opacity()`
+* Lifecycle events: `.onSpawn()`, `.onDespawn()`, `.onCollision()`
+* Example game rewrite using DSL
+
+### Completion Criteria
+
+* A simple game can be expressed in <50 lines of declarative code
+* Zero manual hook wiring for common use cases
+
+---
+
+# Phase 11 — Physics Essentials
+
+**Goal:** Build foundational physics capabilities on the existing movement and collision system.
+
+### Deliverables
+
+* Global gravity system with per-entity scale
+* Restitution (bounce) in collision resolution
+* Surface friction for sliding behavior
+* Collision events and trigger volumes
+* Ground detection for jump gating
+* Physics debug visualization
+
+### Completion Criteria
+
+* Entities fall with configurable gravity
+* Bouncy objects rebound realistically
+* Triggers fire events without physical response
+* All physics deterministic across runs
+
+---
+
+# Phase 12 — Character Controller & Animation
+
+**Goal:** Provide ready-to-use character movement and skeletal animation support.
+
+### Deliverables
+
+* Character controller component with ground/air states
+* Jump, double-jump, wall-jump mechanics
+* Slope handling and step climbing
+* Skeletal animation integration
+* Animation state machine
+* Blend trees and transitions
+* Root motion support
+
+### Completion Criteria
+
+* Polished character movement out of the box
+* Animations blend smoothly with physics
+* Works with networked prediction
+
+---
+
+# Phase 13 — Rigid Body Dynamics
+
+**Goal:** Full physics simulation with forces, impulses, and constraints.
+
+### Deliverables
+
+* Force and impulse accumulation system
+* Rotational dynamics (torque, angular momentum)
+* Continuous collision detection (swept volumes)
+* Physics constraints (joints, springs, limits)
+* Compound colliders
+* Physics materials system
+* Sleeping/activation for performance
+
+### Completion Criteria
+
+* Physically realistic object interactions
+* Stable stacking and constraints
+* Performance scales to 100+ active bodies
+
+---
+
 # Long-Term Vision
 
 Numen is intended to grow into a Swift-native engine that provides:
