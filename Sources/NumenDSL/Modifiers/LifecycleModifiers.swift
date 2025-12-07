@@ -85,6 +85,50 @@ public struct TriggerInfo: Sendable {
     }
 }
 
+/// Information about a grounded event (landing on a surface).
+public struct GroundedInfo: Sendable {
+    /// Normal of the surface landed on.
+    public let groundNormal: SimVec3
+    /// Entity ID of the surface (if standing on a dynamic entity).
+    public let groundEntityID: EntityID?
+    /// Tag of the ground entity, if any.
+    public let groundTag: String?
+    /// Impact velocity at the moment of landing.
+    public let impactVelocity: SimVec3
+
+    public init(
+        groundNormal: SimVec3,
+        groundEntityID: EntityID?,
+        groundTag: String? = nil,
+        impactVelocity: SimVec3
+    ) {
+        self.groundNormal = groundNormal
+        self.groundEntityID = groundEntityID
+        self.groundTag = groundTag
+        self.impactVelocity = impactVelocity
+    }
+}
+
+/// Information about an airborne event (leaving a surface).
+public struct AirborneInfo: Sendable {
+    /// Last ground normal before leaving the surface.
+    public let lastGroundNormal: SimVec3
+    /// Last ground entity before leaving (if applicable).
+    public let lastGroundEntityID: EntityID?
+    /// Tag of the last ground entity, if any.
+    public let lastGroundTag: String?
+
+    public init(
+        lastGroundNormal: SimVec3,
+        lastGroundEntityID: EntityID?,
+        lastGroundTag: String? = nil
+    ) {
+        self.lastGroundNormal = lastGroundNormal
+        self.lastGroundEntityID = lastGroundEntityID
+        self.lastGroundTag = lastGroundTag
+    }
+}
+
 // MARK: - Callback IDs
 
 /// Unique identifier for lifecycle callbacks.
@@ -121,6 +165,12 @@ public struct LifecycleModifiers: Sendable, Equatable {
     /// Callback on trigger exit.
     public var onTriggerExitCallbackID: LifecycleCallbackID?
 
+    /// Callback when entity lands on a surface.
+    public var onGroundedCallbackID: LifecycleCallbackID?
+
+    /// Callback when entity leaves a surface.
+    public var onAirborneCallbackID: LifecycleCallbackID?
+
     public init() {}
 }
 
@@ -142,11 +192,15 @@ public final class LifecycleCallbackRegistry: @unchecked Sendable {
     public typealias SceneCallback = @Sendable (SceneLifecycleContext) -> Void
     public typealias CollisionCallback = @Sendable (EntityLifecycleContext, CollisionInfo) -> Void
     public typealias TriggerCallback = @Sendable (EntityLifecycleContext, TriggerInfo) -> Void
+    public typealias GroundedCallback = @Sendable (EntityLifecycleContext, GroundedInfo) -> Void
+    public typealias AirborneCallback = @Sendable (EntityLifecycleContext, AirborneInfo) -> Void
 
     private var entityCallbacks: [LifecycleCallbackID: EntityCallback] = [:]
     private var sceneCallbacks: [LifecycleCallbackID: SceneCallback] = [:]
     private var collisionCallbacks: [LifecycleCallbackID: CollisionCallback] = [:]
     private var triggerCallbacks: [LifecycleCallbackID: TriggerCallback] = [:]
+    private var groundedCallbacks: [LifecycleCallbackID: GroundedCallback] = [:]
+    private var airborneCallbacks: [LifecycleCallbackID: AirborneCallback] = [:]
     private var nextID: UInt64 = 1
     private let lock = NSLock()
 
@@ -192,6 +246,24 @@ public final class LifecycleCallbackRegistry: @unchecked Sendable {
         return id
     }
 
+    public func registerGroundedCallback(_ callback: @escaping GroundedCallback) -> LifecycleCallbackID {
+        lock.lock()
+        defer { lock.unlock() }
+        let id = LifecycleCallbackID(rawValue: nextID)
+        nextID += 1
+        groundedCallbacks[id] = callback
+        return id
+    }
+
+    public func registerAirborneCallback(_ callback: @escaping AirborneCallback) -> LifecycleCallbackID {
+        lock.lock()
+        defer { lock.unlock() }
+        let id = LifecycleCallbackID(rawValue: nextID)
+        nextID += 1
+        airborneCallbacks[id] = callback
+        return id
+    }
+
     // MARK: - Execution
 
     public func executeEntityCallback(id: LifecycleCallbackID, context: EntityLifecycleContext) {
@@ -230,6 +302,28 @@ public final class LifecycleCallbackRegistry: @unchecked Sendable {
         callback?(context, trigger)
     }
 
+    public func executeGroundedCallback(
+        id: LifecycleCallbackID,
+        context: EntityLifecycleContext,
+        grounded: GroundedInfo
+    ) {
+        lock.lock()
+        let callback = groundedCallbacks[id]
+        lock.unlock()
+        callback?(context, grounded)
+    }
+
+    public func executeAirborneCallback(
+        id: LifecycleCallbackID,
+        context: EntityLifecycleContext,
+        airborne: AirborneInfo
+    ) {
+        lock.lock()
+        let callback = airborneCallbacks[id]
+        lock.unlock()
+        callback?(context, airborne)
+    }
+
     // MARK: - Cleanup
 
     public func clearAll() {
@@ -239,6 +333,8 @@ public final class LifecycleCallbackRegistry: @unchecked Sendable {
         sceneCallbacks.removeAll()
         collisionCallbacks.removeAll()
         triggerCallbacks.removeAll()
+        groundedCallbacks.removeAll()
+        airborneCallbacks.removeAll()
     }
 }
 
@@ -317,6 +413,30 @@ extension EntityModifiable {
             ensureLifecycleModifiers(&descriptor)
             descriptor.modifiers.lifecycle?.isTrigger = true
             descriptor.modifiers.lifecycle?.onTriggerExitCallbackID = callbackID
+        }
+    }
+
+    // MARK: - Ground Events
+
+    /// Called when this entity lands on a surface.
+    public func onGrounded(
+        _ handler: @escaping @Sendable (EntityLifecycleContext, GroundedInfo) -> Void
+    ) -> Self {
+        let callbackID = LifecycleCallbackRegistry.shared.registerGroundedCallback(handler)
+        return withDescriptor { descriptor in
+            ensureLifecycleModifiers(&descriptor)
+            descriptor.modifiers.lifecycle?.onGroundedCallbackID = callbackID
+        }
+    }
+
+    /// Called when this entity leaves a surface and becomes airborne.
+    public func onAirborne(
+        _ handler: @escaping @Sendable (EntityLifecycleContext, AirborneInfo) -> Void
+    ) -> Self {
+        let callbackID = LifecycleCallbackRegistry.shared.registerAirborneCallback(handler)
+        return withDescriptor { descriptor in
+            ensureLifecycleModifiers(&descriptor)
+            descriptor.modifiers.lifecycle?.onAirborneCallbackID = callbackID
         }
     }
 }
