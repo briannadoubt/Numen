@@ -21,4 +21,28 @@ public enum SimMath {
     public static func isApproximatelyEqual(_ lhs: Float, _ rhs: Float, tolerance: Float = defaultTolerance) -> Bool {
         abs(lhs - rhs) <= tolerance
     }
+
+    /// Move an angle toward a target angle, taking the shortest path.
+    /// Returns the new angle value.
+    public static func moveTowardAngle(_ current: Float, _ target: Float, maxDelta: Float) -> Float {
+        // Normalize the difference to [-π, π]
+        var delta = target - current
+        while delta > .pi { delta -= 2 * .pi }
+        while delta < -.pi { delta += 2 * .pi }
+
+        if abs(delta) <= maxDelta {
+            return target
+        }
+
+        let direction: Float = delta > 0 ? 1 : -1
+        return current + direction * maxDelta
+    }
+
+    /// Normalize an angle to the range [-π, π].
+    public static func normalizeAngle(_ angle: Float) -> Float {
+        var result = angle
+        while result > .pi { result -= 2 * .pi }
+        while result < -.pi { result += 2 * .pi }
+        return result
+    }
 }

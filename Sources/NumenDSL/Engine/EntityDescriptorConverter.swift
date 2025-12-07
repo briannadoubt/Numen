@@ -74,6 +74,22 @@ public struct EntityDescriptorConverter {
                     for: EntityState.AttributeKey(rawValue: "physics.gravityScale")
                 )
             }
+
+            // Convert character controller configuration
+            if let ccConfig = sim.characterController {
+                state.characterController = CharacterController(
+                    parameters: CharacterControllerParameters(
+                        walkSpeed: ccConfig.walkSpeed,
+                        runSpeed: ccConfig.runSpeed,
+                        acceleration: ccConfig.acceleration,
+                        deceleration: ccConfig.deceleration,
+                        airControl: ccConfig.airControl,
+                        turnSpeed: ccConfig.turnSpeed,
+                        maxSlopeAngle: ccConfig.maxSlopeAngle,
+                        cameraRelativeMovement: ccConfig.cameraRelativeMovement
+                    )
+                )
+            }
         } else {
             // Visual-only entity
             state.flags = [.isVisible]

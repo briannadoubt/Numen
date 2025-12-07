@@ -18,6 +18,7 @@ public struct EntityState: Sendable, Codable, Equatable {
     public var flags: GameplayFlags
     public var controllingPlayer: PlayerID?
     public var collision: Collision?
+    public var characterController: CharacterController?
 
     public init(
         id: EntityID,
@@ -26,7 +27,8 @@ public struct EntityState: Sendable, Codable, Equatable {
         attributes: Attributes = .init(),
         flags: GameplayFlags = [],
         controllingPlayer: PlayerID? = nil,
-        collision: Collision? = nil
+        collision: Collision? = nil,
+        characterController: CharacterController? = nil
     ) {
         self.id = id
         self.transform = transform
@@ -35,6 +37,7 @@ public struct EntityState: Sendable, Codable, Equatable {
         self.flags = flags
         self.controllingPlayer = controllingPlayer
         self.collision = collision
+        self.characterController = characterController
     }
 }
 
@@ -384,6 +387,13 @@ public extension EntityState {
             ))
         }
 
+        if let characterController {
+            payloads.append(.init(
+                identifier: ComponentIdentifierNamespace.characterController,
+                payload: encodeComponent(CharacterControllerComponentPayload(characterController: characterController), encoder: encoder)
+            ))
+        }
+
         payloads.sort { $0.identifier.rawValue < $1.identifier.rawValue }
         return payloads
     }
@@ -414,6 +424,9 @@ public extension EntityState {
             case ComponentIdentifierNamespace.collision:
                 let payload: CollisionComponentPayload = decodeComponent(component, decoder: decoder)
                 collision = payload.collision
+            case ComponentIdentifierNamespace.characterController:
+                let payload: CharacterControllerComponentPayload = decodeComponent(component, decoder: decoder)
+                characterController = payload.characterController
             default:
                 continue
             }
@@ -428,13 +441,28 @@ public extension EntityState {
     func interpolated(to other: EntityState, t: Float) -> EntityState {
         precondition(other.id == id, "EntityState.interpolated expects matching identifiers")
         let clamped = SimMath.clamp01(t)
+
+        // Interpolate character controller if both have one
+        let interpolatedCharacterController: CharacterController?
+        switch (characterController, other.characterController) {
+        case let (.some(lhs), .some(rhs)):
+            interpolatedCharacterController = lhs.interpolated(to: rhs, t: clamped)
+        case let (.some(lhs), .none):
+            interpolatedCharacterController = clamped < 0.5 ? lhs : nil
+        case let (.none, .some(rhs)):
+            interpolatedCharacterController = clamped >= 0.5 ? rhs : nil
+        case (.none, .none):
+            interpolatedCharacterController = nil
+        }
+
         return EntityState(
             id: id,
             transform: transform.interpolated(to: other.transform, t: clamped),
             kinematics: kinematics.interpolated(to: other.kinematics, t: clamped),
             attributes: attributes.interpolated(to: other.attributes, t: clamped),
             flags: clamped < 0.5 ? flags : other.flags,
-            controllingPlayer: clamped < 0.5 ? controllingPlayer : other.controllingPlayer
+            controllingPlayer: clamped < 0.5 ? controllingPlayer : other.controllingPlayer,
+            characterController: interpolatedCharacterController
         )
     }
 }
@@ -446,6 +474,7 @@ private extension EntityState {
         static let attributes = ComponentIdentifier(rawValue: "entity.attributes")
         static let gameplay = ComponentIdentifier(rawValue: "entity.gameplay")
         static let collision = ComponentIdentifier(rawValue: "entity.collision")
+        static let characterController = ComponentIdentifier(rawValue: "entity.characterController")
     }
 
     struct TransformComponentPayload: Codable {
@@ -467,6 +496,10 @@ private extension EntityState {
 
     struct CollisionComponentPayload: Codable {
         var collision: Collision
+    }
+
+    struct CharacterControllerComponentPayload: Codable {
+        var characterController: CharacterController
     }
 
     func encodeComponent<T: Encodable>(
