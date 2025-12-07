@@ -20,32 +20,81 @@ public struct MovementSystem: Sendable {
 
         let movementParameters = world.parameters.input
         let gravity = world.parameters.gravity
+        let groundThreshold = world.parameters.groundThresholdCosine
         var motions: [Motion] = []
         motions.reserveCapacity(world.entityCount)
 
         for entity in world.orderedEntities {
             var state = entity.entityState
             guard state.flags.contains(.isDynamic) else { continue }
+            // Store previous ground state before clearing
+            let wasGrounded = state.kinematics.isGrounded
+            let previousGroundNormal = state.kinematics.groundNormal
+            let previousGroundEntityID = state.kinematics.groundEntityID
+            // Clear ground state - will be recomputed after collision resolution
+            state.kinematics.isGrounded = false
+            state.kinematics.groundNormal = nil
+            state.kinematics.groundEntityID = nil
             integrate(&state, deltaSeconds: deltaSeconds, gravity: gravity, parameters: movementParameters)
-            motions.append(Motion(entityID: entity.id, state: state))
+            motions.append(Motion(
+                entityID: entity.id,
+                state: state,
+                wasGrounded: wasGrounded,
+                previousGroundNormal: previousGroundNormal,
+                previousGroundEntityID: previousGroundEntityID,
+                preCollisionVelocity: state.kinematics.linearVelocity
+            ))
         }
 
         guard !motions.isEmpty else { return }
 
-        // Resolve collisions and collect current collision pairs
+        // Resolve collisions and collect current collision pairs + ground contacts
         var currentPairs: Set<WorldState.CollisionPair> = []
         var collisionDetails: [WorldState.CollisionPair: CollisionDetail] = [:]
+        var groundContacts: [EntityID: GroundContact] = [:]
         resolveCollisions(
             for: &motions,
             in: world.collisionSpace,
+            groundThreshold: groundThreshold,
             currentPairs: &currentPairs,
-            collisionDetails: &collisionDetails
+            collisionDetails: &collisionDetails,
+            groundContacts: &groundContacts
         )
 
-        // Write back entity states
+        // Apply ground state to motions
+        for index in motions.indices {
+            if let contact = groundContacts[motions[index].entityID] {
+                motions[index].state.kinematics.isGrounded = true
+                motions[index].state.kinematics.groundNormal = contact.normal
+                motions[index].state.kinematics.groundEntityID = contact.entityID
+            }
+        }
+
+        // Write back entity states and generate ground events
         for motion in motions {
             world.modifyEntity(withID: motion.entityID) { entity in
                 entity.entityState = motion.state
+            }
+
+            // Generate grounded/airborne events based on state transition
+            let isGroundedNow = motion.state.kinematics.isGrounded
+            if isGroundedNow && !motion.wasGrounded {
+                // Transitioned to grounded
+                let event = WorldState.GroundedEvent(
+                    entity: motion.entityID,
+                    groundNormal: motion.state.kinematics.groundNormal ?? SimVec3(x: 0, y: 1, z: 0),
+                    groundEntityID: motion.state.kinematics.groundEntityID,
+                    impactVelocity: motion.preCollisionVelocity
+                )
+                world.enqueueEvent(.grounded(event))
+            } else if !isGroundedNow && motion.wasGrounded {
+                // Transitioned to airborne
+                let event = WorldState.AirborneEvent(
+                    entity: motion.entityID,
+                    lastGroundNormal: motion.previousGroundNormal ?? SimVec3(x: 0, y: 1, z: 0),
+                    lastGroundEntityID: motion.previousGroundEntityID
+                )
+                world.enqueueEvent(.airborne(event))
             }
         }
 
@@ -60,6 +109,12 @@ public struct MovementSystem: Sendable {
         // Update active pairs for next tick
         world.activeCollisionPairs = currentPairs
     }
+}
+
+/// Stores ground contact information for an entity.
+struct GroundContact {
+    let normal: SimVec3
+    let entityID: EntityID?
 }
 
 /// Stores collision contact information for event generation.
@@ -119,8 +174,10 @@ private extension MovementSystem {
     mutating func resolveCollisions(
         for motions: inout [Motion],
         in space: CollisionSpace,
+        groundThreshold: Float,
         currentPairs: inout Set<WorldState.CollisionPair>,
-        collisionDetails: inout [WorldState.CollisionPair: CollisionDetail]
+        collisionDetails: inout [WorldState.CollisionPair: CollisionDetail],
+        groundContacts: inout [EntityID: GroundContact]
     ) {
         let hasAnyBounds = motions.contains { $0.bounds != nil }
         guard hasAnyBounds else { return }
@@ -132,16 +189,25 @@ private extension MovementSystem {
                     &motions,
                     worldBounds: worldBounds,
                     boundsRestitution: space.worldBoundsRestitution,
-                    boundsFriction: space.worldBoundsFriction
+                    boundsFriction: space.worldBoundsFriction,
+                    groundThreshold: groundThreshold,
+                    groundContacts: &groundContacts
                 ) || resolvedAny
             }
             if !space.staticSolids.isEmpty {
-                resolvedAny = resolveStaticSolids(&motions, solids: space.staticSolids) || resolvedAny
+                resolvedAny = resolveStaticSolids(
+                    &motions,
+                    solids: space.staticSolids,
+                    groundThreshold: groundThreshold,
+                    groundContacts: &groundContacts
+                ) || resolvedAny
             }
             resolvedAny = resolveDynamicPairs(
                 &motions,
+                groundThreshold: groundThreshold,
                 currentPairs: &currentPairs,
-                collisionDetails: &collisionDetails
+                collisionDetails: &collisionDetails,
+                groundContacts: &groundContacts
             ) || resolvedAny
             if !resolvedAny { break }
         }
@@ -227,7 +293,9 @@ private extension MovementSystem {
         _ motions: inout [Motion],
         worldBounds: AxisAlignedBounds,
         boundsRestitution: Float,
-        boundsFriction: Float
+        boundsFriction: Float,
+        groundThreshold: Float,
+        groundContacts: inout [EntityID: GroundContact]
     ) -> Bool {
         let tolerance = SimMath.defaultTolerance
         var resolved = false
@@ -278,13 +346,30 @@ private extension MovementSystem {
                 )
                 bounds = motions[index].bounds ?? bounds
                 resolved = true
+
+                // Check for ground contact (pushed up from floor = normal.y > threshold)
+                let separationLength = translation.length
+                if separationLength > tolerance {
+                    let normal = translation * (1.0 / separationLength)
+                    if normal.y >= groundThreshold {
+                        let entityID = motions[index].entityID
+                        // World bounds are static, so no groundEntityID
+                        groundContacts[entityID] = GroundContact(normal: normal, entityID: nil)
+                    }
+                }
             }
         }
 
         return resolved
     }
 
-    func resolveStaticSolids(_ motions: inout [Motion], solids: [StaticSolid]) -> Bool {
+    func resolveStaticSolids(
+        _ motions: inout [Motion],
+        solids: [StaticSolid],
+        groundThreshold: Float,
+        groundContacts: inout [EntityID: GroundContact]
+    ) -> Bool {
+        let tolerance = SimMath.defaultTolerance
         var resolved = false
         for index in motions.indices {
             guard motions[index].bounds != nil else { continue }
@@ -302,6 +387,17 @@ private extension MovementSystem {
                         friction: combinedFriction
                     )
                     resolved = true
+
+                    // Check for ground contact
+                    let separationLength = separation.length
+                    if separationLength > tolerance {
+                        let normal = separation * (1.0 / separationLength)
+                        if normal.y >= groundThreshold {
+                            let entityID = motions[index].entityID
+                            // Static solids don't have entity IDs
+                            groundContacts[entityID] = GroundContact(normal: normal, entityID: nil)
+                        }
+                    }
                 }
             }
         }
@@ -310,8 +406,10 @@ private extension MovementSystem {
 
     func resolveDynamicPairs(
         _ motions: inout [Motion],
+        groundThreshold: Float,
         currentPairs: inout Set<WorldState.CollisionPair>,
-        collisionDetails: inout [WorldState.CollisionPair: CollisionDetail]
+        collisionDetails: inout [WorldState.CollisionPair: CollisionDetail],
+        groundContacts: inout [EntityID: GroundContact]
     ) -> Bool {
         var resolved = false
         guard motions.count > 1 else { return resolved }
@@ -387,6 +485,23 @@ private extension MovementSystem {
                     friction: combinedFriction
                 )
                 resolved = true
+
+                // Check for ground contacts between dynamic entities
+                // lhs pushed up by rhs = lhs is grounded on rhs
+                if halfSeparation.y >= groundThreshold * halfSeparation.length && halfSeparation.length > SimMath.defaultTolerance {
+                    let lhsNormal = halfSeparation * (1.0 / halfSeparation.length)
+                    if lhsNormal.y >= groundThreshold {
+                        groundContacts[lhsID] = GroundContact(normal: lhsNormal, entityID: rhsID)
+                    }
+                }
+                // rhs pushed up by lhs = rhs is grounded on lhs
+                let rhsSeparation = halfSeparation * -1
+                if rhsSeparation.y >= groundThreshold * rhsSeparation.length && rhsSeparation.length > SimMath.defaultTolerance {
+                    let rhsNormal = rhsSeparation * (1.0 / rhsSeparation.length)
+                    if rhsNormal.y >= groundThreshold {
+                        groundContacts[rhsID] = GroundContact(normal: rhsNormal, entityID: lhsID)
+                    }
+                }
             }
         }
 
@@ -454,6 +569,13 @@ private struct Motion {
     var state: EntityState
     var bounds: AxisAlignedBounds?
 
+    // Ground state from previous tick (for detecting transitions)
+    let wasGrounded: Bool
+    let previousGroundNormal: SimVec3?
+    let previousGroundEntityID: EntityID?
+    /// Velocity before collision resolution (for grounded event impact velocity).
+    let preCollisionVelocity: SimVec3
+
     /// Entity's restitution value (default 0.0 if not set).
     var restitution: Float {
         state.attributes.value(for: Self.restitutionKey)?.current ?? 0.0
@@ -469,9 +591,20 @@ private struct Motion {
         state.collision?.isTrigger ?? false
     }
 
-    init(entityID: EntityID, state: EntityState) {
+    init(
+        entityID: EntityID,
+        state: EntityState,
+        wasGrounded: Bool = false,
+        previousGroundNormal: SimVec3? = nil,
+        previousGroundEntityID: EntityID? = nil,
+        preCollisionVelocity: SimVec3 = .zero
+    ) {
         self.entityID = entityID
         self.state = state
+        self.wasGrounded = wasGrounded
+        self.previousGroundNormal = previousGroundNormal
+        self.previousGroundEntityID = previousGroundEntityID
+        self.preCollisionVelocity = preCollisionVelocity
         self.bounds = nil
         refreshBounds()
     }

@@ -52,18 +52,33 @@ public extension EntityState {
         public var maxSpeedOverride: Float?
         public var damping: Float
 
+        // MARK: - Ground State
+
+        /// True when the entity is resting on a surface (contact normal.y > ground threshold).
+        public var isGrounded: Bool
+        /// The normal of the surface the entity is standing on, if grounded.
+        public var groundNormal: SimVec3?
+        /// The entity ID of the surface we're standing on (for moving platform support).
+        public var groundEntityID: EntityID?
+
         public init(
             linearVelocity: SimVec3 = .zero,
             linearAcceleration: SimVec3 = .zero,
             angularVelocity: SimAngle = .zero,
             maxSpeedOverride: Float? = nil,
-            damping: Float = 0
+            damping: Float = 0,
+            isGrounded: Bool = false,
+            groundNormal: SimVec3? = nil,
+            groundEntityID: EntityID? = nil
         ) {
             self.linearVelocity = linearVelocity
             self.linearAcceleration = linearAcceleration
             self.angularVelocity = angularVelocity
             self.maxSpeedOverride = maxSpeedOverride
             self.damping = damping
+            self.isGrounded = isGrounded
+            self.groundNormal = groundNormal
+            self.groundEntityID = groundEntityID
         }
 
         public static let stationary = Kinematics()
@@ -83,12 +98,28 @@ public extension EntityState {
             case (.none, .none):
                 interpolatedMaxSpeedOverride = nil
             }
+            // Ground normal interpolation: lerp if both have normals, otherwise snap at t=0.5
+            let interpolatedGroundNormal: SimVec3?
+            switch (groundNormal, other.groundNormal) {
+            case let (.some(lhs), .some(rhs)):
+                interpolatedGroundNormal = lhs.lerp(to: rhs, t: clamped)
+            case let (.some(lhs), .none):
+                interpolatedGroundNormal = clamped < 0.5 ? lhs : nil
+            case let (.none, .some(rhs)):
+                interpolatedGroundNormal = clamped >= 0.5 ? rhs : nil
+            case (.none, .none):
+                interpolatedGroundNormal = nil
+            }
+
             return Kinematics(
                 linearVelocity: linearVelocity.lerp(to: other.linearVelocity, t: clamped),
                 linearAcceleration: linearAcceleration.lerp(to: other.linearAcceleration, t: clamped),
                 angularVelocity: angularVelocity.lerp(to: other.angularVelocity, t: clamped),
                 maxSpeedOverride: interpolatedMaxSpeedOverride,
-                damping: damping + (other.damping - damping) * clamped
+                damping: damping + (other.damping - damping) * clamped,
+                isGrounded: clamped < 0.5 ? isGrounded : other.isGrounded,
+                groundNormal: interpolatedGroundNormal,
+                groundEntityID: clamped < 0.5 ? groundEntityID : other.groundEntityID
             )
         }
     }

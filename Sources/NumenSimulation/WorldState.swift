@@ -230,13 +230,19 @@ public extension WorldState {
         /// Default is Earth gravity: (0, -9.81, 0).
         public var gravity: SimVec3
 
+        /// Cosine of the maximum angle (from vertical) that counts as "ground".
+        /// Default is cos(45°) ≈ 0.707. Surfaces with normal.y >= this threshold
+        /// are considered walkable ground. Lower values allow steeper slopes.
+        public var groundThresholdCosine: Float
+
         public init(
             fixedTimeStep: SimTime = Parameters.defaultFixedTimeStep,
             randomSeed: UInt64 = 0,
             maxEntityCount: Int = 2_048,
             snapshotVersion: UInt32 = WorldSnapshot.initialVersion,
             input: InputApplication.Parameters = .standard,
-            gravity: SimVec3 = SimVec3(x: 0, y: -9.81, z: 0)
+            gravity: SimVec3 = SimVec3(x: 0, y: -9.81, z: 0),
+            groundThresholdCosine: Float = 0.707
         ) {
             precondition(maxEntityCount > 0, "WorldState requires at least one entity slot")
             self.fixedTimeStep = fixedTimeStep
@@ -245,6 +251,7 @@ public extension WorldState {
             self.snapshotVersion = snapshotVersion
             self.input = input
             self.gravity = gravity
+            self.groundThresholdCosine = groundThresholdCosine
         }
 
         public static let defaultFixedTimeStep = SimTime.seconds(1.0 / 60.0)
@@ -317,6 +324,10 @@ public extension WorldState {
             case marker(ComponentIdentifier, WorldSnapshot.ComponentPayload)
             /// Collision event fired when entities enter, exit, or stay in contact.
             case collision(CollisionEvent)
+            /// Fired when an entity lands on a surface (transition from airborne to grounded).
+            case grounded(GroundedEvent)
+            /// Fired when an entity leaves a surface (transition from grounded to airborne).
+            case airborne(AirborneEvent)
         }
 
         public let id: EventID
@@ -358,6 +369,50 @@ public extension WorldState {
             self.contactNormal = contactNormal
             self.relativeVelocity = relativeVelocity
             self.isTrigger = isTrigger
+        }
+    }
+
+    /// Fired when an entity transitions from airborne to grounded.
+    struct GroundedEvent: Sendable, Codable, Equatable {
+        /// The entity that landed.
+        public let entity: EntityID
+        /// The normal of the surface landed on.
+        public let groundNormal: SimVec3
+        /// The entity ID of the surface (if standing on a dynamic entity).
+        public let groundEntityID: EntityID?
+        /// Impact velocity at the moment of landing.
+        public let impactVelocity: SimVec3
+
+        public init(
+            entity: EntityID,
+            groundNormal: SimVec3,
+            groundEntityID: EntityID?,
+            impactVelocity: SimVec3
+        ) {
+            self.entity = entity
+            self.groundNormal = groundNormal
+            self.groundEntityID = groundEntityID
+            self.impactVelocity = impactVelocity
+        }
+    }
+
+    /// Fired when an entity transitions from grounded to airborne.
+    struct AirborneEvent: Sendable, Codable, Equatable {
+        /// The entity that became airborne.
+        public let entity: EntityID
+        /// The last ground normal before leaving the surface.
+        public let lastGroundNormal: SimVec3
+        /// The last ground entity before leaving (if applicable).
+        public let lastGroundEntityID: EntityID?
+
+        public init(
+            entity: EntityID,
+            lastGroundNormal: SimVec3,
+            lastGroundEntityID: EntityID?
+        ) {
+            self.entity = entity
+            self.lastGroundNormal = lastGroundNormal
+            self.lastGroundEntityID = lastGroundEntityID
         }
     }
 
@@ -405,7 +460,8 @@ public extension WorldState.Parameters {
             maxEntityCount: maxEntityCount,
             snapshotVersion: snapshotVersion,
             input: input,
-            gravity: configuration.gravity
+            gravity: configuration.gravity,
+            groundThresholdCosine: configuration.groundThresholdCosine
         )
     }
 }

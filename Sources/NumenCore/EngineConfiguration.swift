@@ -22,12 +22,18 @@ public struct SimulationConfiguration: Sendable, Codable, Equatable {
     /// Set to .zero for zero-gravity environments.
     public var gravity: SimVec3
 
+    /// Cosine of the maximum angle (from vertical) that counts as "ground".
+    /// Default is cos(45°) ≈ 0.707. Surfaces with normal.y >= this threshold
+    /// are considered walkable ground. Lower values allow steeper slopes.
+    public var groundThresholdCosine: Float
+
     public init(
         ticksPerSecond: UInt16 = 60,
         interpolationDelayTicks: UInt16 = 2,
         maxStepBatchesPerFrame: UInt8 = 2,
         jitterBufferTicks: UInt8 = 4,
-        gravity: SimVec3 = SimVec3(x: 0, y: -9.81, z: 0)
+        gravity: SimVec3 = SimVec3(x: 0, y: -9.81, z: 0),
+        groundThresholdCosine: Float = 0.707
     ) {
         precondition(ticksPerSecond > 0, "ticksPerSecond must be greater than zero")
         self.ticksPerSecond = ticksPerSecond
@@ -35,6 +41,7 @@ public struct SimulationConfiguration: Sendable, Codable, Equatable {
         self.maxStepBatchesPerFrame = maxStepBatchesPerFrame
         self.jitterBufferTicks = jitterBufferTicks
         self.gravity = gravity
+        self.groundThresholdCosine = groundThresholdCosine
     }
 
     /// Duration of a single deterministic simulation step expressed in microseconds.
@@ -48,6 +55,7 @@ public struct SimulationConfiguration: Sendable, Codable, Equatable {
         case maxStepBatchesPerFrame
         case jitterBufferTicks
         case gravity
+        case groundThresholdCosine
     }
 
     public init(from decoder: Decoder) throws {
@@ -57,6 +65,7 @@ public struct SimulationConfiguration: Sendable, Codable, Equatable {
         maxStepBatchesPerFrame = try container.decode(UInt8.self, forKey: .maxStepBatchesPerFrame)
         jitterBufferTicks = try container.decode(UInt8.self, forKey: .jitterBufferTicks)
         gravity = try container.decodeIfPresent(SimVec3.self, forKey: .gravity) ?? SimVec3(x: 0, y: -9.81, z: 0)
+        groundThresholdCosine = try container.decodeIfPresent(Float.self, forKey: .groundThresholdCosine) ?? 0.707
     }
 }
 

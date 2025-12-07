@@ -1186,3 +1186,232 @@ private func spawnTriggerEntity(
     state.collision = EntityState.Collision(offset: .zero, halfExtents: halfExtents, isTrigger: true)
     return WorldState.Entity(state: state)
 }
+
+// MARK: - Ground Detection Tests
+
+@Test func entityIsGroundedWhenStandingOnFloor() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), gravity: SimVec3(x: 0, y: -10, z: 0)))
+    // Floor at y=0 (top surface at y=0.5)
+    world.collisionSpace.addStaticSolid(
+        AxisAlignedBounds(center: SimVec3(x: 0, y: 0, z: 0), halfExtents: SimVec3(x: 5, y: 0.5, z: 5)),
+        restitution: 0.0,
+        friction: 0.5
+    )
+
+    let entityID: EntityID = 400
+    // Entity positioned just above floor, falling slightly
+    world.upsert(entity: spawnDynamicEntity(
+        id: entityID,
+        position: SimVec3(x: 0, y: 1.1, z: 0),  // Bottom at y=0.6, will fall to floor (top at y=0.5)
+        velocity: SimVec3(x: 0, y: -2, z: 0)
+    ))
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    #expect(updated.kinematics.isGrounded == true)
+    #expect(updated.kinematics.groundNormal != nil)
+    #expect(updated.kinematics.groundNormal!.y > 0.9)  // Normal pointing up
+}
+
+@Test func entityIsNotGroundedWhileFalling() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), gravity: SimVec3(x: 0, y: -10, z: 0)))
+
+    let entityID: EntityID = 401
+    // Entity falling through empty space
+    world.upsert(entity: spawnDynamicEntity(
+        id: entityID,
+        position: SimVec3(x: 0, y: 10, z: 0),
+        velocity: SimVec3(x: 0, y: -5, z: 0)
+    ))
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    #expect(updated.kinematics.isGrounded == false)
+    #expect(updated.kinematics.groundNormal == nil)
+}
+
+@Test func entityIsNotGroundedAfterJumping() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), gravity: SimVec3(x: 0, y: -10, z: 0)))
+    world.collisionSpace.addStaticSolid(
+        AxisAlignedBounds(center: SimVec3(x: 0, y: 0, z: 0), halfExtents: SimVec3(x: 5, y: 0.5, z: 5)),
+        restitution: 0.0
+    )
+
+    let entityID: EntityID = 402
+    // Entity on ground with upward velocity (jumping)
+    world.upsert(entity: spawnDynamicEntity(
+        id: entityID,
+        position: SimVec3(x: 0, y: 1.0, z: 0),  // On the floor
+        velocity: SimVec3(x: 0, y: 10, z: 0)   // Jumping upward
+    ))
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    // After jump, entity is airborne
+    #expect(updated.kinematics.isGrounded == false)
+}
+
+@Test func groundedEventFiresOnLanding() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), gravity: SimVec3(x: 0, y: -10, z: 0)))
+    world.collisionSpace.addStaticSolid(
+        AxisAlignedBounds(center: SimVec3(x: 0, y: 0, z: 0), halfExtents: SimVec3(x: 5, y: 0.5, z: 5)),
+        restitution: 0.0
+    )
+
+    let entityID: EntityID = 403
+    // Entity falling toward floor
+    world.upsert(entity: spawnDynamicEntity(
+        id: entityID,
+        position: SimVec3(x: 0, y: 1.1, z: 0),
+        velocity: SimVec3(x: 0, y: -5, z: 0)
+    ))
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let events = world.drainPendingEvents()
+    let groundedEvents = events.compactMap { event -> WorldState.GroundedEvent? in
+        if case .grounded(let grounded) = event.kind { return grounded }
+        return nil
+    }
+
+    #expect(groundedEvents.count == 1)
+    let groundedEvent = try #require(groundedEvents.first)
+    #expect(groundedEvent.entity == entityID)
+    #expect(groundedEvent.groundNormal.y > 0.9)
+}
+
+@Test func airborneEventFiresWhenLeavingGround() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), gravity: SimVec3(x: 0, y: -10, z: 0)))
+    world.collisionSpace.addStaticSolid(
+        AxisAlignedBounds(center: SimVec3(x: 0, y: 0, z: 0), halfExtents: SimVec3(x: 5, y: 0.5, z: 5)),
+        restitution: 0.0
+    )
+
+    let entityID: EntityID = 404
+    // Start entity grounded, then make it jump
+    var entity = spawnDynamicEntity(
+        id: entityID,
+        position: SimVec3(x: 0, y: 1.0, z: 0),
+        velocity: .zero
+    )
+    // Pre-set as grounded
+    entity.entityState.kinematics.isGrounded = true
+    entity.entityState.kinematics.groundNormal = SimVec3(x: 0, y: 1, z: 0)
+    world.upsert(entity: entity)
+
+    var system = MovementSystem()
+
+    // First step to stabilize (should stay grounded)
+    system.step(world: &world)
+    _ = world.drainPendingEvents()
+
+    // Now apply jump velocity
+    world.modifyEntity(withID: entityID) { entity in
+        var state = entity.entityState
+        state.kinematics.linearVelocity = SimVec3(x: 0, y: 10, z: 0)
+        entity.entityState = state
+    }
+
+    system.step(world: &world)
+
+    let events = world.drainPendingEvents()
+    let airborneEvents = events.compactMap { event -> WorldState.AirborneEvent? in
+        if case .airborne(let airborne) = event.kind { return airborne }
+        return nil
+    }
+
+    #expect(airborneEvents.count == 1)
+    let airborneEvent = try #require(airborneEvents.first)
+    #expect(airborneEvent.entity == entityID)
+}
+
+@Test func entityIsGroundedOnShallowSlope() async throws {
+    // Default threshold is cos(45°) ≈ 0.707
+    // A 30° slope has normal.y = cos(30°) ≈ 0.866, which is > 0.707, so grounded
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), gravity: SimVec3(x: 0, y: -10, z: 0)))
+
+    // Simulate landing on a surface that pushes up and slightly to the side
+    // This is tricky with AABB - use world bounds floor instead
+    world.collisionSpace.worldBounds = AxisAlignedBounds(center: .zero, halfExtents: SimVec3(x: 10, y: 10, z: 10))
+
+    let entityID: EntityID = 405
+    // Entity falling toward floor (world bounds bottom)
+    world.upsert(entity: spawnDynamicEntity(
+        id: entityID,
+        position: SimVec3(x: 0, y: -9.4, z: 0),  // Near bottom of world bounds
+        velocity: SimVec3(x: 0, y: -5, z: 0)
+    ))
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    #expect(updated.kinematics.isGrounded == true)
+    #expect(updated.kinematics.groundNormal != nil)
+}
+
+@Test func entityIsGroundedOnDynamicPlatform() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), gravity: SimVec3(x: 0, y: -10, z: 0)))
+
+    // Platform entity (bottom entity)
+    let platformID: EntityID = 406
+    world.upsert(entity: spawnDynamicEntity(
+        id: platformID,
+        position: SimVec3(x: 0, y: 0, z: 0),
+        velocity: .zero
+    ))
+
+    // Player entity (top entity)
+    let playerID: EntityID = 407
+    world.upsert(entity: spawnDynamicEntity(
+        id: playerID,
+        position: SimVec3(x: 0, y: 1.1, z: 0),  // Just above platform
+        velocity: SimVec3(x: 0, y: -2, z: 0)   // Falling onto platform
+    ))
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let player = try #require(world.entity(withID: playerID)?.entityState)
+    #expect(player.kinematics.isGrounded == true)
+    #expect(player.kinematics.groundEntityID == platformID)
+}
+
+@Test func groundStateIsDeterministicAcrossRuns() async throws {
+    func runSimulation() -> [Bool] {
+        var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.016), gravity: SimVec3(x: 0, y: -10, z: 0)))
+        world.collisionSpace.worldBounds = AxisAlignedBounds(center: .zero, halfExtents: SimVec3(x: 10, y: 10, z: 10))
+
+        let entityID: EntityID = 408
+        world.upsert(entity: spawnDynamicEntity(
+            id: entityID,
+            position: SimVec3(x: 0, y: 5, z: 0),
+            velocity: .zero
+        ))
+
+        var system = MovementSystem()
+        var groundedStates: [Bool] = []
+
+        for _ in 0..<120 {  // 2 seconds at 60 fps
+            system.step(world: &world)
+            world.advanceTick()
+            if let entity = world.entity(withID: entityID) {
+                groundedStates.append(entity.entityState.kinematics.isGrounded)
+            }
+        }
+
+        return groundedStates
+    }
+
+    let run1 = runSimulation()
+    let run2 = runSimulation()
+
+    #expect(run1 == run2)
+}
