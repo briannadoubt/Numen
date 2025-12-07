@@ -21,6 +21,8 @@ public struct WorldState: Sendable, Equatable {
     private var entityStorage: EntityStorage
     private var pendingEvents: [PendingEvent]
     private var nextEventIdentifier: EventID
+    /// Collision pairs that were active at the end of the previous tick (used for enter/exit detection).
+    var activeCollisionPairs: Set<CollisionPair>
 
     public init(
         tick: Tick = .zero,
@@ -36,6 +38,7 @@ public struct WorldState: Sendable, Equatable {
         self.entityStorage = EntityStorage()
         self.pendingEvents = []
         self.nextEventIdentifier = 0
+        self.activeCollisionPairs = []
     }
 
     public static func == (lhs: WorldState, rhs: WorldState) -> Bool {
@@ -45,7 +48,8 @@ public struct WorldState: Sendable, Equatable {
         lhs.collisionSpace == rhs.collisionSpace &&
         lhs.entityStorage == rhs.entityStorage &&
         lhs.pendingEvents == rhs.pendingEvents &&
-        lhs.nextEventIdentifier == rhs.nextEventIdentifier
+        lhs.nextEventIdentifier == rhs.nextEventIdentifier &&
+        lhs.activeCollisionPairs == rhs.activeCollisionPairs
     }
 }
 
@@ -311,12 +315,77 @@ public extension WorldState {
             /// Generic hooks for internal scripting, serialized using the same
             /// component payload wrapper that snapshots rely on.
             case marker(ComponentIdentifier, WorldSnapshot.ComponentPayload)
+            /// Collision event fired when entities enter, exit, or stay in contact.
+            case collision(CollisionEvent)
         }
 
         public let id: EventID
         public let scheduledTick: Tick
         public let timestamp: SimTime
         public let kind: Kind
+    }
+
+    /// Describes a collision between two entities.
+    struct CollisionEvent: Sendable, Codable, Equatable {
+        public enum Phase: UInt8, Sendable, Codable, Equatable {
+            case enter = 0
+            case stay = 1
+            case exit = 2
+        }
+
+        public let entityA: EntityID
+        public let entityB: EntityID
+        public let phase: Phase
+        public let contactPoint: SimVec3
+        public let contactNormal: SimVec3
+        public let relativeVelocity: SimVec3
+        /// True if either entity's collider is a trigger.
+        public let isTrigger: Bool
+
+        public init(
+            entityA: EntityID,
+            entityB: EntityID,
+            phase: Phase,
+            contactPoint: SimVec3,
+            contactNormal: SimVec3,
+            relativeVelocity: SimVec3,
+            isTrigger: Bool
+        ) {
+            self.entityA = entityA
+            self.entityB = entityB
+            self.phase = phase
+            self.contactPoint = contactPoint
+            self.contactNormal = contactNormal
+            self.relativeVelocity = relativeVelocity
+            self.isTrigger = isTrigger
+        }
+    }
+
+    /// Identifies a collision pair by two entity IDs (ordered for determinism).
+    struct CollisionPair: Hashable, Sendable {
+        public let entityA: EntityID
+        public let entityB: EntityID
+
+        public init(_ a: EntityID, _ b: EntityID) {
+            // Always store smaller ID first for consistent hashing/equality
+            if a < b {
+                self.entityA = a
+                self.entityB = b
+            } else {
+                self.entityA = b
+                self.entityB = a
+            }
+        }
+
+        public func contains(_ entity: EntityID) -> Bool {
+            entityA == entity || entityB == entity
+        }
+
+        public func other(than entity: EntityID) -> EntityID? {
+            if entityA == entity { return entityB }
+            if entityB == entity { return entityA }
+            return nil
+        }
     }
 }
 

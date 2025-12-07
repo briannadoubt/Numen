@@ -31,14 +31,43 @@ public struct MovementSystem: Sendable {
         }
 
         guard !motions.isEmpty else { return }
-        resolveCollisions(for: &motions, in: world.collisionSpace)
 
+        // Resolve collisions and collect current collision pairs
+        var currentPairs: Set<WorldState.CollisionPair> = []
+        var collisionDetails: [WorldState.CollisionPair: CollisionDetail] = [:]
+        resolveCollisions(
+            for: &motions,
+            in: world.collisionSpace,
+            currentPairs: &currentPairs,
+            collisionDetails: &collisionDetails
+        )
+
+        // Write back entity states
         for motion in motions {
             world.modifyEntity(withID: motion.entityID) { entity in
                 entity.entityState = motion.state
             }
         }
+
+        // Generate collision events by comparing with previous tick's pairs
+        generateCollisionEvents(
+            world: &world,
+            previousPairs: world.activeCollisionPairs,
+            currentPairs: currentPairs,
+            details: collisionDetails
+        )
+
+        // Update active pairs for next tick
+        world.activeCollisionPairs = currentPairs
     }
+}
+
+/// Stores collision contact information for event generation.
+struct CollisionDetail {
+    let contactPoint: SimVec3
+    let contactNormal: SimVec3
+    let relativeVelocity: SimVec3
+    let isTrigger: Bool
 }
 
 private extension MovementSystem {
@@ -87,7 +116,12 @@ private extension MovementSystem {
         state.kinematics = kinematics
     }
 
-    mutating func resolveCollisions(for motions: inout [Motion], in space: CollisionSpace) {
+    mutating func resolveCollisions(
+        for motions: inout [Motion],
+        in space: CollisionSpace,
+        currentPairs: inout Set<WorldState.CollisionPair>,
+        collisionDetails: inout [WorldState.CollisionPair: CollisionDetail]
+    ) {
         let hasAnyBounds = motions.contains { $0.bounds != nil }
         guard hasAnyBounds else { return }
 
@@ -104,8 +138,88 @@ private extension MovementSystem {
             if !space.staticSolids.isEmpty {
                 resolvedAny = resolveStaticSolids(&motions, solids: space.staticSolids) || resolvedAny
             }
-            resolvedAny = resolveDynamicPairs(&motions) || resolvedAny
+            resolvedAny = resolveDynamicPairs(
+                &motions,
+                currentPairs: &currentPairs,
+                collisionDetails: &collisionDetails
+            ) || resolvedAny
             if !resolvedAny { break }
+        }
+    }
+
+    func generateCollisionEvents(
+        world: inout WorldState,
+        previousPairs: Set<WorldState.CollisionPair>,
+        currentPairs: Set<WorldState.CollisionPair>,
+        details: [WorldState.CollisionPair: CollisionDetail]
+    ) {
+        // Sort pairs for deterministic event ordering
+        let sortedCurrentPairs = currentPairs.sorted { lhs, rhs in
+            if lhs.entityA != rhs.entityA {
+                return lhs.entityA < rhs.entityA
+            }
+            return lhs.entityB < rhs.entityB
+        }
+
+        let sortedPreviousPairs = previousPairs.sorted { lhs, rhs in
+            if lhs.entityA != rhs.entityA {
+                return lhs.entityA < rhs.entityA
+            }
+            return lhs.entityB < rhs.entityB
+        }
+
+        // Enter events: pairs in current but not in previous
+        for pair in sortedCurrentPairs {
+            if !previousPairs.contains(pair) {
+                if let detail = details[pair] {
+                    let event = WorldState.CollisionEvent(
+                        entityA: pair.entityA,
+                        entityB: pair.entityB,
+                        phase: .enter,
+                        contactPoint: detail.contactPoint,
+                        contactNormal: detail.contactNormal,
+                        relativeVelocity: detail.relativeVelocity,
+                        isTrigger: detail.isTrigger
+                    )
+                    world.enqueueEvent(.collision(event))
+                }
+            }
+        }
+
+        // Stay events: pairs in both current and previous
+        for pair in sortedCurrentPairs {
+            if previousPairs.contains(pair) {
+                if let detail = details[pair] {
+                    let event = WorldState.CollisionEvent(
+                        entityA: pair.entityA,
+                        entityB: pair.entityB,
+                        phase: .stay,
+                        contactPoint: detail.contactPoint,
+                        contactNormal: detail.contactNormal,
+                        relativeVelocity: detail.relativeVelocity,
+                        isTrigger: detail.isTrigger
+                    )
+                    world.enqueueEvent(.collision(event))
+                }
+            }
+        }
+
+        // Exit events: pairs in previous but not in current
+        for pair in sortedPreviousPairs {
+            if !currentPairs.contains(pair) {
+                // For exit events, we don't have current contact details
+                // Use zero vectors since contact no longer exists
+                let event = WorldState.CollisionEvent(
+                    entityA: pair.entityA,
+                    entityB: pair.entityB,
+                    phase: .exit,
+                    contactPoint: .zero,
+                    contactNormal: .zero,
+                    relativeVelocity: .zero,
+                    isTrigger: false
+                )
+                world.enqueueEvent(.collision(event))
+            }
         }
     }
 
@@ -194,7 +308,11 @@ private extension MovementSystem {
         return resolved
     }
 
-    func resolveDynamicPairs(_ motions: inout [Motion]) -> Bool {
+    func resolveDynamicPairs(
+        _ motions: inout [Motion],
+        currentPairs: inout Set<WorldState.CollisionPair>,
+        collisionDetails: inout [WorldState.CollisionPair: CollisionDetail]
+    ) -> Bool {
         var resolved = false
         guard motions.count > 1 else { return resolved }
 
@@ -203,11 +321,49 @@ private extension MovementSystem {
             for rhsIndex in (lhsIndex + 1)..<motions.count {
                 guard let lhsBounds = motions[lhsIndex].bounds,
                       let rhsBounds = motions[rhsIndex].bounds,
-                      let separation = lhsBounds.separationVector(from: rhsBounds) else {
+                      lhsBounds.intersects(rhsBounds) else {
                     continue
                 }
 
-                let halfSeparation = separation * 0.5
+                let lhsID = motions[lhsIndex].entityID
+                let rhsID = motions[rhsIndex].entityID
+                let pair = WorldState.CollisionPair(lhsID, rhsID)
+
+                // Check if either entity is a trigger
+                let lhsIsTrigger = motions[lhsIndex].isTrigger
+                let rhsIsTrigger = motions[rhsIndex].isTrigger
+                let eitherIsTrigger = lhsIsTrigger || rhsIsTrigger
+
+                // Calculate collision details
+                let contactPoint = (lhsBounds.center + rhsBounds.center) * 0.5
+                let separation = lhsBounds.separationVector(from: rhsBounds) ?? .zero
+                let separationLength = separation.length
+                let contactNormal = separationLength > SimMath.defaultTolerance
+                    ? separation * (1.0 / separationLength)
+                    : SimVec3(x: 0, y: 1, z: 0)
+                let relativeVelocity = motions[lhsIndex].state.kinematics.linearVelocity -
+                    motions[rhsIndex].state.kinematics.linearVelocity
+
+                // Track the collision pair and details
+                currentPairs.insert(pair)
+                collisionDetails[pair] = CollisionDetail(
+                    contactPoint: contactPoint,
+                    contactNormal: contactNormal,
+                    relativeVelocity: relativeVelocity,
+                    isTrigger: eitherIsTrigger
+                )
+
+                // Skip physical resolution for triggers
+                if eitherIsTrigger {
+                    continue
+                }
+
+                // Physical collision resolution
+                guard let physicalSeparation = lhsBounds.separationVector(from: rhsBounds) else {
+                    continue
+                }
+
+                let halfSeparation = physicalSeparation * 0.5
                 motions[lhsIndex].translate(by: halfSeparation)
                 motions[rhsIndex].translate(by: halfSeparation * -1)
 
@@ -306,6 +462,11 @@ private struct Motion {
     /// Entity's friction value (default 0.5 if not set).
     var friction: Float {
         state.attributes.value(for: Self.frictionKey)?.current ?? 0.5
+    }
+
+    /// Whether this entity's collider is a trigger (detects but doesn't block).
+    var isTrigger: Bool {
+        state.collision?.isTrigger ?? false
     }
 
     init(entityID: EntityID, state: EntityState) {

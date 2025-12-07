@@ -4,7 +4,7 @@
 Build foundational physics capabilities on top of the existing movement and collision system. Wire up the physics properties already defined in the DSL (gravity, restitution, friction) and add trigger/collision events.
 
 **Current Status**
-In progress. 11.1–11.3 complete.
+In progress. 11.1–11.4 complete.
 
 **Key Deliverables**
 
@@ -39,12 +39,6 @@ In progress. 11.1–11.3 complete.
 - Optional collision bounds rendering in RealityKit
 - Velocity vectors and contact points as debug overlays
 - Toggle via `.debugPhysics()` scene modifier
-
-### 11.7 — Continuous Collision Detection
-- Replace discrete collision with swept AABB / time-of-impact detection
-- Prevent fast objects tunneling through thin geometry
-- Entities stop exactly at contact points, no clipping
-- Multiple sequential collisions handled within single frame
 
 **Design Principles**
 1. **Determinism first**: All physics math in NumenSimulation, no RealityKit physics

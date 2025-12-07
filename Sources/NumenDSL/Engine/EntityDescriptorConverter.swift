@@ -34,11 +34,13 @@ public struct EntityDescriptorConverter {
             state.flags = [.isDynamic, .isVisible]
 
             // Collision shape
+            // Check both simulation and lifecycle modifiers for isTrigger flag
+            let isTrigger = sim.isTrigger || (descriptor.modifiers.lifecycle?.isTrigger ?? false)
             if let colliderShape = sim.collider {
-                state.collision = makeCollision(from: colliderShape, primitive: descriptor.primitive)
+                state.collision = makeCollision(from: colliderShape, primitive: descriptor.primitive, isTrigger: isTrigger)
             } else {
                 // Auto-derive collision from primitive
-                state.collision = makeCollision(from: .automatic, primitive: descriptor.primitive)
+                state.collision = makeCollision(from: .automatic, primitive: descriptor.primitive, isTrigger: isTrigger)
             }
 
             // Store physics properties as attributes
@@ -167,74 +169,83 @@ public struct EntityDescriptorConverter {
     }
 
     /// Convert DSL collider shape to EntityState collision bounds.
-    private func makeCollision(from shape: ColliderShape, primitive: PrimitiveType) -> EntityState.Collision {
+    private func makeCollision(from shape: ColliderShape, primitive: PrimitiveType, isTrigger: Bool = false) -> EntityState.Collision {
         switch shape {
         case .sphere(let radius):
             return EntityState.Collision(
                 offset: .zero,
-                halfExtents: SimVec3(x: radius, y: radius, z: radius)
+                halfExtents: SimVec3(x: radius, y: radius, z: radius),
+                isTrigger: isTrigger
             )
 
         case .box(let size):
             let half = size / 2
             return EntityState.Collision(
                 offset: .zero,
-                halfExtents: SimVec3(x: half, y: half, z: half)
+                halfExtents: SimVec3(x: half, y: half, z: half),
+                isTrigger: isTrigger
             )
 
         case .box3D(let width, let height, let depth):
             return EntityState.Collision(
                 offset: .zero,
-                halfExtents: SimVec3(x: width / 2, y: height / 2, z: depth / 2)
+                halfExtents: SimVec3(x: width / 2, y: height / 2, z: depth / 2),
+                isTrigger: isTrigger
             )
 
         case .capsule(let radius, let height):
             // Approximate capsule as box for now
             return EntityState.Collision(
                 offset: .zero,
-                halfExtents: SimVec3(x: radius, y: height / 2, z: radius)
+                halfExtents: SimVec3(x: radius, y: height / 2, z: radius),
+                isTrigger: isTrigger
             )
 
         case .automatic:
             // Derive from primitive type
-            return deriveCollisionFromPrimitive(primitive)
+            return deriveCollisionFromPrimitive(primitive, isTrigger: isTrigger)
         }
     }
 
     /// Derive collision bounds from the entity's primitive geometry.
-    private func deriveCollisionFromPrimitive(_ primitive: PrimitiveType) -> EntityState.Collision {
+    private func deriveCollisionFromPrimitive(_ primitive: PrimitiveType, isTrigger: Bool = false) -> EntityState.Collision {
         switch primitive {
         case .sphere(let radius, _):
             return EntityState.Collision(
                 offset: .zero,
-                halfExtents: SimVec3(x: radius, y: radius, z: radius)
+                halfExtents: SimVec3(x: radius, y: radius, z: radius),
+                isTrigger: isTrigger
             )
 
         case .box(let size, _):
             let half = size / 2
             return EntityState.Collision(
                 offset: .zero,
-                halfExtents: SimVec3(x: half, y: half, z: half)
+                halfExtents: SimVec3(x: half, y: half, z: half),
+                isTrigger: isTrigger
             )
 
         case .box3D(let width, let height, let depth, _):
             return EntityState.Collision(
                 offset: .zero,
-                halfExtents: SimVec3(x: width / 2, y: height / 2, z: depth / 2)
+                halfExtents: SimVec3(x: width / 2, y: height / 2, z: depth / 2),
+                isTrigger: isTrigger
             )
 
         case .ground(let size):
             // Ground is a flat plane
             return EntityState.Collision(
                 offset: .zero,
-                halfExtents: SimVec3(x: size / 2, y: 0.01, z: size / 2)
+                halfExtents: SimVec3(x: size / 2, y: 0.01, z: size / 2),
+                isTrigger: isTrigger
             )
 
         case .model:
             // Default to unit cube for models
             return EntityState.Collision(
                 offset: .zero,
-                halfExtents: SimVec3(x: 0.5, y: 0.5, z: 0.5)
+                halfExtents: SimVec3(x: 0.5, y: 0.5, z: 0.5),
+                isTrigger: isTrigger
             )
         }
     }

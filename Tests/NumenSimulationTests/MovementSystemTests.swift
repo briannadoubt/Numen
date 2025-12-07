@@ -943,3 +943,246 @@ private func makeStackedScenario() -> WorldState {
     world.upsert(entity: spawnDynamicEntity(id: 2, position: SimVec3(x: 0, y: 1.2, z: 0), velocity: SimVec3(x: 0, y: -1, z: 0)))
     return world
 }
+
+// MARK: - Collision Event Tests
+
+@Test func triggerDetectsOverlapWithoutPhysicsResponse() async throws {
+    // Use high maxSpeed to avoid velocity clamping affecting the test
+    let inputParams = InputApplication.Parameters(movementAcceleration: 0, maxSpeed: 100, velocityDamping: 0)
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), input: inputParams, gravity: .zero))
+
+    // Entity 1: normal collider moving fast toward entity 2
+    world.upsert(entity: spawnDynamicEntity(
+        id: 1,
+        position: SimVec3(x: -0.5, y: 0, z: 0),
+        velocity: SimVec3(x: 20, y: 0, z: 0)  // Moves 2 units in 0.1s, will pass through trigger
+    ))
+
+    // Entity 2: trigger collider
+    world.upsert(entity: spawnTriggerEntity(
+        id: 2,
+        position: SimVec3(x: 0.5, y: 0, z: 0)
+    ))
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let entity1 = try #require(world.entity(withID: 1)?.entityState)
+    let entity2 = try #require(world.entity(withID: 2)?.entityState)
+
+    // Trigger should not affect the moving entity's position or velocity
+    // Entity 1 should move through entity 2 without being pushed back
+    // Starting at x=-0.5, moving at 20 units/s for 0.1s = 2 units = ends at x=1.5
+    #expect(entity1.transform.position.x > 1.0)  // Passed through the trigger
+    #expect(entity1.kinematics.linearVelocity.x > 0)  // Velocity unchanged (positive)
+    #expect(entity2.transform.position.x == 0.5)  // Trigger didn't move
+}
+
+@Test func collisionEnterEventFiresOnFirstContact() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), gravity: .zero))
+
+    // Two entities that will collide
+    world.upsert(entity: spawnDynamicEntity(
+        id: 1,
+        position: SimVec3(x: -0.5, y: 0, z: 0),
+        velocity: SimVec3(x: 10, y: 0, z: 0)
+    ))
+    world.upsert(entity: spawnDynamicEntity(
+        id: 2,
+        position: SimVec3(x: 0.5, y: 0, z: 0),
+        velocity: .zero
+    ))
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let events = world.drainPendingEvents()
+    let collisionEvents = events.compactMap { event -> WorldState.CollisionEvent? in
+        if case .collision(let collision) = event.kind { return collision }
+        return nil
+    }
+
+    // Should have collision enter event
+    let enterEvents = collisionEvents.filter { $0.phase == .enter }
+    #expect(enterEvents.count == 1)
+
+    let enterEvent = try #require(enterEvents.first)
+    #expect(enterEvent.entityA == 1 || enterEvent.entityB == 1)
+    #expect(enterEvent.entityA == 2 || enterEvent.entityB == 2)
+}
+
+@Test func collisionExitEventFiresWhenEntitiesSeparate() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), gravity: .zero))
+
+    // Two overlapping trigger entities (use triggers to avoid physics pushing them together)
+    // Start them overlapping, then they move apart
+    world.upsert(entity: spawnTriggerEntity(
+        id: 1,
+        position: SimVec3(x: 0, y: 0, z: 0)
+    ))
+    world.upsert(entity: spawnTriggerEntity(
+        id: 2,
+        position: SimVec3(x: 0.5, y: 0, z: 0)
+    ))
+
+    var system = MovementSystem()
+
+    // First step: entities are overlapping, get enter event
+    system.step(world: &world)
+    let enterEvents = world.drainPendingEvents()
+    let enterCollisions = enterEvents.compactMap { event -> WorldState.CollisionEvent? in
+        if case .collision(let collision) = event.kind { return collision }
+        return nil
+    }.filter { $0.phase == .enter }
+    #expect(enterCollisions.count == 1)
+
+    // Now move them apart by modifying their positions
+    world.modifyEntity(withID: 1) { entity in
+        var state = entity.entityState
+        state.transform.position = SimVec3(x: -5, y: 0, z: 0)
+        entity.entityState = state
+    }
+    world.modifyEntity(withID: 2) { entity in
+        var state = entity.entityState
+        state.transform.position = SimVec3(x: 5, y: 0, z: 0)
+        entity.entityState = state
+    }
+
+    // Second step: entities should no longer overlap, get exit event
+    system.step(world: &world)
+
+    let events = world.drainPendingEvents()
+    let collisionEvents = events.compactMap { event -> WorldState.CollisionEvent? in
+        if case .collision(let collision) = event.kind { return collision }
+        return nil
+    }
+
+    // Should have collision exit event
+    let exitEvents = collisionEvents.filter { $0.phase == .exit }
+    #expect(exitEvents.count == 1)
+}
+
+@Test func collisionStayEventFiresWhileOverlapping() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), gravity: .zero))
+
+    // Two stationary overlapping entities
+    world.upsert(entity: spawnDynamicEntity(
+        id: 1,
+        position: SimVec3(x: -0.2, y: 0, z: 0),
+        velocity: .zero
+    ))
+    world.upsert(entity: spawnDynamicEntity(
+        id: 2,
+        position: SimVec3(x: 0.2, y: 0, z: 0),
+        velocity: .zero
+    ))
+
+    var system = MovementSystem()
+
+    // First step: enter event
+    system.step(world: &world)
+    _ = world.drainPendingEvents()
+
+    // Second step: stay event
+    system.step(world: &world)
+
+    let events = world.drainPendingEvents()
+    let collisionEvents = events.compactMap { event -> WorldState.CollisionEvent? in
+        if case .collision(let collision) = event.kind { return collision }
+        return nil
+    }
+
+    // Should have collision stay event
+    let stayEvents = collisionEvents.filter { $0.phase == .stay }
+    #expect(stayEvents.count == 1)
+}
+
+@Test func triggerCollisionEventsMarkIsTrigger() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), gravity: .zero))
+
+    // Normal entity moving toward trigger
+    world.upsert(entity: spawnDynamicEntity(
+        id: 1,
+        position: SimVec3(x: -0.5, y: 0, z: 0),
+        velocity: SimVec3(x: 10, y: 0, z: 0)
+    ))
+
+    // Trigger entity
+    world.upsert(entity: spawnTriggerEntity(
+        id: 2,
+        position: SimVec3(x: 0.5, y: 0, z: 0)
+    ))
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let events = world.drainPendingEvents()
+    let collisionEvents = events.compactMap { event -> WorldState.CollisionEvent? in
+        if case .collision(let collision) = event.kind { return collision }
+        return nil
+    }
+
+    let enterEvents = collisionEvents.filter { $0.phase == .enter }
+    #expect(enterEvents.count == 1)
+
+    let enterEvent = try #require(enterEvents.first)
+    #expect(enterEvent.isTrigger == true)
+}
+
+@Test func collisionEventOrderIsDeterministic() async throws {
+    // Run the same scenario twice and verify event order matches
+    func runScenario() -> [WorldState.CollisionEvent] {
+        var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), gravity: .zero))
+
+        // Multiple entities that will all collide
+        world.upsert(entity: spawnDynamicEntity(
+            id: 1,
+            position: SimVec3(x: 0, y: 0, z: 0),
+            velocity: .zero
+        ))
+        world.upsert(entity: spawnDynamicEntity(
+            id: 2,
+            position: SimVec3(x: 0.5, y: 0, z: 0),
+            velocity: .zero
+        ))
+        world.upsert(entity: spawnDynamicEntity(
+            id: 3,
+            position: SimVec3(x: 0.25, y: 0.5, z: 0),
+            velocity: .zero
+        ))
+
+        var system = MovementSystem()
+        system.step(world: &world)
+
+        let events = world.drainPendingEvents()
+        return events.compactMap { event -> WorldState.CollisionEvent? in
+            if case .collision(let collision) = event.kind { return collision }
+            return nil
+        }
+    }
+
+    let run1 = runScenario()
+    let run2 = runScenario()
+
+    #expect(run1.count == run2.count)
+    for (event1, event2) in zip(run1, run2) {
+        #expect(event1.entityA == event2.entityA)
+        #expect(event1.entityB == event2.entityB)
+        #expect(event1.phase == event2.phase)
+    }
+}
+
+private func spawnTriggerEntity(
+    id: EntityID,
+    position: SimVec3,
+    halfExtents: SimVec3 = SimVec3(x: 0.5, y: 0.5, z: 0.5)
+) -> WorldState.Entity {
+    var state = EntityState(
+        id: id,
+        transform: SimTransform(position: position),
+        kinematics: .init(linearVelocity: .zero),
+        flags: [.isDynamic]
+    )
+    state.collision = EntityState.Collision(offset: .zero, halfExtents: halfExtents, isTrigger: true)
+    return WorldState.Entity(state: state)
+}

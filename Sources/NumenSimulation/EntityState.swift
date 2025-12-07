@@ -285,10 +285,17 @@ public extension EntityState {
     struct Collision: Sendable, Codable, Equatable {
         public var offset: SimVec3
         public var halfExtents: SimVec3
+        /// When true, this collider detects overlaps but doesn't physically block other entities.
+        public var isTrigger: Bool
 
-        public init(offset: SimVec3 = .zero, halfExtents: SimVec3 = SimVec3(x: 0.5, y: 0.5, z: 0.5)) {
+        public init(
+            offset: SimVec3 = .zero,
+            halfExtents: SimVec3 = SimVec3(x: 0.5, y: 0.5, z: 0.5),
+            isTrigger: Bool = false
+        ) {
             self.offset = offset
             self.halfExtents = Collision.clampedHalfExtents(halfExtents)
+            self.isTrigger = isTrigger
         }
 
         public mutating func setHalfExtents(_ next: SimVec3) {
