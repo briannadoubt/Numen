@@ -1,3 +1,4 @@
+import Foundation
 import NumenCore
 import Testing
 @testable import NumenSimulation
@@ -310,6 +311,285 @@ import Testing
     // Target velocity should be interpolated
     #expect(abs(interpolated.targetVelocity.x - 2.5) < tolerance)
     #expect(abs(interpolated.targetVelocity.z - 2.5) < tolerance)
+}
+
+// MARK: - Jump Tests
+
+@Test func jumpVelocityCalculationIsCorrect() async throws {
+    // v = sqrt(2 * g * h)
+    // For g = 10, h = 2: v = sqrt(2 * 10 * 2) = sqrt(40) ≈ 6.32
+    let velocity = CharacterController.jumpVelocityForHeight(2.0, gravity: 10.0)
+    let expected = Float(sqrt(2.0 * 10.0 * 2.0))
+    #expect(abs(velocity - expected) < tolerance)
+}
+
+@Test func basicJumpAppliesVelocity() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.016), gravity: SimVec3(x: 0, y: -10, z: 0)))
+    world.collisionSpace.addStaticSolid(
+        AxisAlignedBounds(center: SimVec3(x: 0, y: 0, z: 0), halfExtents: SimVec3(x: 5, y: 0.5, z: 5)),
+        restitution: 0.0
+    )
+
+    var entity = spawnDynamicEntity(id: 1, position: SimVec3(x: 0, y: 1, z: 0), velocity: .zero)
+    entity.entityState.characterController = CharacterController(
+        parameters: .init(jumpHeight: 2.0),
+        state: .grounded
+    )
+    world.upsert(entity: entity)
+
+    var system = MovementSystem()
+
+    // Land and confirm grounded
+    system.step(world: &world)
+    world.advanceTick()
+
+    // Press jump
+    world.modifyEntity(withID: 1) { entity in
+        entity.entityState.characterController?.jumpPressed = true
+        entity.entityState.characterController?.jumpHeld = true
+    }
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: 1)?.entityState)
+    // Should have upward velocity
+    #expect(updated.kinematics.linearVelocity.y > 0)
+    #expect(updated.characterController?.state == .airborne)
+}
+
+@Test func variableJumpCutsVelocityOnRelease() async throws {
+    var controller = CharacterController(
+        parameters: .init(jumpHeight: 3.0, jumpCutMultiplier: 0.5),
+        state: .airborne,
+        jumpHeld: false,
+        isJumpRising: true
+    )
+
+    // Simulate rising with 10 m/s upward velocity
+    controller.processJump(deltaTime: 0.016, gravityMagnitude: 10, currentVerticalVelocity: 10)
+
+    // Jump velocity should be negative (cutting the upward velocity)
+    // Cut velocity = 10 * 0.5 = 5, delta = 5 - 10 = -5
+    #expect(controller.jumpVelocity.y < 0)
+    #expect(controller.isJumpRising == false)
+}
+
+@Test func doubleJumpWorksInAir() async throws {
+    var controller = CharacterController(
+        parameters: .init(extraJumps: 1),
+        state: .airborne,
+        jumpsRemaining: 1,
+        timeSinceGrounded: 1.0 // Past coyote time
+    )
+
+    controller.jumpPressed = true
+    controller.processJump(deltaTime: 0.016, gravityMagnitude: 10, currentVerticalVelocity: -5)
+
+    #expect(controller.jumpExecutedThisFrame == true)
+    #expect(controller.jumpsRemaining == 0)
+    #expect(controller.jumpVelocity.y > 0)
+}
+
+@Test func noJumpWhenJumpsExhausted() async throws {
+    var controller = CharacterController(
+        parameters: .init(extraJumps: 0),
+        state: .airborne,
+        jumpsRemaining: 0,
+        timeSinceGrounded: 1.0
+    )
+
+    controller.jumpPressed = true
+    controller.processJump(deltaTime: 0.016, gravityMagnitude: 10, currentVerticalVelocity: -5)
+
+    #expect(controller.jumpExecutedThisFrame == false)
+    #expect(controller.jumpVelocity.y == 0)
+}
+
+@Test func coyoteTimeAllowsJumpAfterLeavingGround() async throws {
+    var controller = CharacterController(
+        parameters: .init(coyoteTime: 0.12),
+        state: .airborne,
+        jumpsRemaining: 1, // Has the initial jump
+        timeSinceGrounded: 0.05 // Within coyote time
+    )
+
+    controller.jumpPressed = true
+    controller.processJump(deltaTime: 0.016, gravityMagnitude: 10, currentVerticalVelocity: -2)
+
+    #expect(controller.jumpExecutedThisFrame == true)
+}
+
+@Test func coyoteTimeExpiresCorrectly() async throws {
+    var controller = CharacterController(
+        parameters: .init(extraJumps: 0, coyoteTime: 0.12),
+        state: .airborne,
+        jumpsRemaining: 0, // No jumps left (ground jump already consumed by coyote expiry)
+        timeSinceGrounded: 0.15 // Past coyote time
+    )
+
+    controller.jumpPressed = true
+    controller.processJump(deltaTime: 0.016, gravityMagnitude: 10, currentVerticalVelocity: -2)
+
+    // Should not jump because coyote time expired and no jumps remaining
+    #expect(controller.jumpExecutedThisFrame == false)
+}
+
+@Test func jumpBufferStoresInput() async throws {
+    var controller = CharacterController(
+        parameters: .init(jumpBufferTime: 0.1),
+        state: .airborne,
+        jumpsRemaining: 0,
+        timeSinceJumpPressed: 999
+    )
+
+    // Press jump while airborne with no jumps
+    controller.jumpPressed = true
+    controller.processJump(deltaTime: 0.016, gravityMagnitude: 10, currentVerticalVelocity: -5)
+
+    // Should have stored the input time
+    #expect(controller.timeSinceJumpPressed < 0.02)
+}
+
+@Test func jumpBufferExecutesOnLanding() async throws {
+    // Test that a buffered jump executes when character becomes grounded
+    var controller = CharacterController(
+        parameters: .init(jumpBufferTime: 0.1),
+        state: .grounded, // Just landed
+        jumpsRemaining: 1,
+        timeSinceJumpPressed: 0.05 // Jump was pressed 50ms ago (within buffer)
+    )
+
+    // Process jump on landing frame - buffer should trigger jump
+    controller.processJump(deltaTime: 0.016, gravityMagnitude: 10, currentVerticalVelocity: 0)
+
+    // Should have jumped due to buffered input
+    #expect(controller.jumpExecutedThisFrame == true)
+    #expect(controller.jumpVelocity.y > 0)
+}
+
+@Test func jumpsResetOnLanding() async throws {
+    var controller = CharacterController(
+        parameters: .init(extraJumps: 2),
+        state: .grounded,
+        jumpsRemaining: 0
+    )
+
+    controller.processJump(deltaTime: 0.016, gravityMagnitude: 10, currentVerticalVelocity: 0)
+
+    // Should reset to 1 + extraJumps
+    #expect(controller.jumpsRemaining == 3)
+}
+
+@Test func fallGravityMultiplierApplied() async throws {
+    let controller = CharacterController(
+        parameters: .init(fallGravityMultiplier: 2.0),
+        state: .airborne
+    )
+
+    // Falling (negative velocity)
+    let multiplier = controller.getGravityMultiplier(currentVerticalVelocity: -5)
+    #expect(multiplier == 2.0)
+
+    // Rising (positive velocity)
+    let risingMultiplier = controller.getGravityMultiplier(currentVerticalVelocity: 5)
+    #expect(risingMultiplier == 1.0)
+}
+
+@Test func wallJumpPushesAwayFromWall() async throws {
+    var controller = CharacterController(
+        parameters: .init(
+            wallJumpEnabled: true,
+            wallJumpForce: SimVec2(x: 8, y: 10)
+        ),
+        state: .wallSliding,
+        jumpsRemaining: 1,
+        timeSinceGrounded: 1.0, // Past coyote time so wall jump takes priority
+        wallContactNormal: SimVec3(x: 1, y: 0, z: 0) // Wall to the left
+    )
+
+    controller.jumpPressed = true
+    controller.processJump(deltaTime: 0.016, gravityMagnitude: 10, currentVerticalVelocity: -2)
+
+    #expect(controller.jumpExecutedThisFrame == true)
+    #expect(controller.jumpVelocity.x > 0) // Push right (away from wall)
+    #expect(controller.jumpVelocity.y > 0) // Upward
+}
+
+@Test func wallSlideReducesGravity() async throws {
+    let controller = CharacterController(
+        parameters: .init(wallJumpEnabled: true),
+        state: .wallSliding
+    )
+
+    let multiplier = controller.getGravityMultiplier(currentVerticalVelocity: -5)
+    #expect(multiplier == 0.5) // Reduced gravity when wall sliding
+}
+
+@Test func wallContactDetection() async throws {
+    var controller = CharacterController(
+        parameters: .init(wallJumpEnabled: true),
+        state: .airborne
+    )
+
+    // Hit a vertical wall
+    controller.updateWallContact(normal: SimVec3(x: 1, y: 0, z: 0))
+    #expect(controller.state == .wallSliding)
+    #expect(controller.wallContactNormal != nil)
+
+    // Leave the wall
+    controller.updateWallContact(normal: nil)
+    #expect(controller.state == .airborne)
+    #expect(controller.wallContactNormal == nil)
+}
+
+@Test func jumpDeterminismWithAllFeatures() async throws {
+    func runJumpSimulation() -> EntityState {
+        var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.016), gravity: SimVec3(x: 0, y: -10, z: 0)))
+        world.collisionSpace.addStaticSolid(
+            AxisAlignedBounds(center: SimVec3(x: 0, y: 0, z: 0), halfExtents: SimVec3(x: 10, y: 0.5, z: 10)),
+            restitution: 0.0
+        )
+
+        var entity = spawnDynamicEntity(id: 1, position: SimVec3(x: 0, y: 1, z: 0), velocity: .zero)
+        entity.entityState.characterController = CharacterController(
+            parameters: .init(
+                jumpHeight: 2.0,
+                extraJumps: 1,
+                jumpCutMultiplier: 0.5,
+                coyoteTime: 0.12,
+                jumpBufferTime: 0.1,
+                fallGravityMultiplier: 1.5
+            )
+        )
+        world.upsert(entity: entity)
+
+        var system = MovementSystem()
+
+        for tick in 0..<180 {
+            world.modifyEntity(withID: 1) { entity in
+                // Jump at tick 10, release at tick 15, double jump at tick 40
+                if tick == 10 {
+                    entity.entityState.characterController?.jumpPressed = true
+                    entity.entityState.characterController?.jumpHeld = true
+                } else if tick == 15 {
+                    entity.entityState.characterController?.jumpHeld = false
+                } else if tick == 40 {
+                    entity.entityState.characterController?.jumpPressed = true
+                    entity.entityState.characterController?.jumpHeld = true
+                } else if tick == 45 {
+                    entity.entityState.characterController?.jumpHeld = false
+                }
+            }
+            system.step(world: &world)
+            world.advanceTick()
+        }
+
+        return world.entity(withID: 1)!.entityState
+    }
+
+    let result1 = runJumpSimulation()
+    let result2 = runJumpSimulation()
+
+    #expect(result1 == result2)
 }
 
 // MARK: - Helpers

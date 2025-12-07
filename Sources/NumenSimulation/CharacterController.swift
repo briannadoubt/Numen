@@ -19,6 +19,8 @@ public enum CharacterMovementState: UInt8, Sendable, Codable, Equatable {
 /// These values are typically set at entity creation and don't change during gameplay.
 @frozen
 public struct CharacterControllerParameters: Sendable, Codable, Equatable {
+    // MARK: - Movement Parameters
+
     /// Base horizontal movement speed (units per second).
     public var walkSpeed: Float
 
@@ -47,6 +49,44 @@ public struct CharacterControllerParameters: Sendable, Codable, Equatable {
     /// Whether movement input is interpreted relative to camera facing direction.
     public var cameraRelativeMovement: Bool
 
+    // MARK: - Jump Parameters
+
+    /// Jump height in units. Converted to initial velocity using physics formula.
+    /// v = sqrt(2 * g * h) where g is gravity magnitude.
+    public var jumpHeight: Float
+
+    /// Number of additional jumps available after leaving ground (0 = single jump, 1 = double jump).
+    public var extraJumps: Int
+
+    /// Multiplier applied to upward velocity when jump is released early (0.0 to 1.0).
+    /// Lower values = more dramatic short hop. 0.5 is a good starting point.
+    public var jumpCutMultiplier: Float
+
+    /// Grace period (seconds) after leaving ground where jump is still allowed.
+    /// Typical value: 0.1-0.15 seconds.
+    public var coyoteTime: Float
+
+    /// Input buffer window (seconds) where jump input is remembered before landing.
+    /// Typical value: 0.1-0.15 seconds.
+    public var jumpBufferTime: Float
+
+    /// Gravity multiplier when falling (velocity.y < 0). Makes descent snappier.
+    /// 1.0 = normal gravity, 2.0 = falls twice as fast.
+    public var fallGravityMultiplier: Float
+
+    /// Whether wall jumping is enabled.
+    public var wallJumpEnabled: Bool
+
+    /// Force applied during wall jump (x = away from wall, y = upward).
+    /// The x component is applied in the direction away from the wall.
+    public var wallJumpForce: SimVec2
+
+    /// Whether wall jump consumes one of the extra jumps.
+    public var wallJumpConsumesExtraJump: Bool
+
+    /// Speed at which the character slides down a wall (units per second).
+    public var wallSlideSpeed: Float
+
     public init(
         walkSpeed: Float = 5.0,
         runSpeed: Float = 10.0,
@@ -55,7 +95,17 @@ public struct CharacterControllerParameters: Sendable, Codable, Equatable {
         airControl: Float = 0.3,
         turnSpeed: Float = 10.0,
         maxSlopeAngle: Float = .pi / 4,
-        cameraRelativeMovement: Bool = true
+        cameraRelativeMovement: Bool = true,
+        jumpHeight: Float = 2.0,
+        extraJumps: Int = 0,
+        jumpCutMultiplier: Float = 0.5,
+        coyoteTime: Float = 0.12,
+        jumpBufferTime: Float = 0.1,
+        fallGravityMultiplier: Float = 1.5,
+        wallJumpEnabled: Bool = false,
+        wallJumpForce: SimVec2 = SimVec2(x: 8, y: 10),
+        wallJumpConsumesExtraJump: Bool = true,
+        wallSlideSpeed: Float = 2.0
     ) {
         self.walkSpeed = max(0, walkSpeed)
         self.runSpeed = max(0, runSpeed)
@@ -65,6 +115,16 @@ public struct CharacterControllerParameters: Sendable, Codable, Equatable {
         self.turnSpeed = max(0, turnSpeed)
         self.maxSlopeAngle = SimMath.clamp(maxSlopeAngle, min: 0, max: .pi / 2)
         self.cameraRelativeMovement = cameraRelativeMovement
+        self.jumpHeight = max(0, jumpHeight)
+        self.extraJumps = max(0, extraJumps)
+        self.jumpCutMultiplier = SimMath.clamp01(jumpCutMultiplier)
+        self.coyoteTime = max(0, coyoteTime)
+        self.jumpBufferTime = max(0, jumpBufferTime)
+        self.fallGravityMultiplier = max(1, fallGravityMultiplier)
+        self.wallJumpEnabled = wallJumpEnabled
+        self.wallJumpForce = wallJumpForce
+        self.wallJumpConsumesExtraJump = wallJumpConsumesExtraJump
+        self.wallSlideSpeed = max(0, wallSlideSpeed)
     }
 
     public static let `default` = CharacterControllerParameters()
@@ -98,6 +158,39 @@ public struct CharacterController: Sendable, Codable, Equatable {
     /// The facing direction (yaw angle in radians) the character is turning toward.
     public var targetYaw: Float
 
+    // MARK: - Jump State
+
+    /// Whether jump input was pressed this frame.
+    public var jumpPressed: Bool
+
+    /// Whether jump input is currently held.
+    public var jumpHeld: Bool
+
+    /// Number of jumps remaining (includes initial jump when grounded).
+    public var jumpsRemaining: Int
+
+    /// Time since the character left the ground (for coyote time).
+    /// Reset to 0 when grounded.
+    public var timeSinceGrounded: Float
+
+    /// Time since jump was pressed (for input buffering).
+    /// Reset when jump is consumed or expires.
+    public var timeSinceJumpPressed: Float
+
+    /// Whether the character is in the rising part of a jump.
+    /// Used for variable jump height (cut velocity on release).
+    public var isJumpRising: Bool
+
+    /// Direction of wall contact for wall jumping (normalized horizontal).
+    /// nil if not touching a wall.
+    public var wallContactNormal: SimVec3?
+
+    /// Whether a jump was just executed this frame (for applying velocity).
+    public var jumpExecutedThisFrame: Bool
+
+    /// The velocity to apply from the jump (set when jump is executed).
+    public var jumpVelocity: SimVec3
+
     public init(
         parameters: CharacterControllerParameters = .default,
         state: CharacterMovementState = .grounded,
@@ -105,7 +198,16 @@ public struct CharacterController: Sendable, Codable, Equatable {
         isSprinting: Bool = false,
         cameraYaw: Float = 0,
         targetVelocity: SimVec3 = .zero,
-        targetYaw: Float = 0
+        targetYaw: Float = 0,
+        jumpPressed: Bool = false,
+        jumpHeld: Bool = false,
+        jumpsRemaining: Int = 1,
+        timeSinceGrounded: Float = 0,
+        timeSinceJumpPressed: Float = 999,
+        isJumpRising: Bool = false,
+        wallContactNormal: SimVec3? = nil,
+        jumpExecutedThisFrame: Bool = false,
+        jumpVelocity: SimVec3 = .zero
     ) {
         self.parameters = parameters
         self.state = state
@@ -114,6 +216,15 @@ public struct CharacterController: Sendable, Codable, Equatable {
         self.cameraYaw = cameraYaw
         self.targetVelocity = targetVelocity
         self.targetYaw = targetYaw
+        self.jumpPressed = jumpPressed
+        self.jumpHeld = jumpHeld
+        self.jumpsRemaining = jumpsRemaining
+        self.timeSinceGrounded = timeSinceGrounded
+        self.timeSinceJumpPressed = timeSinceJumpPressed
+        self.isJumpRising = isJumpRising
+        self.wallContactNormal = wallContactNormal
+        self.jumpExecutedThisFrame = jumpExecutedThisFrame
+        self.jumpVelocity = jumpVelocity
     }
 
     /// Interpolate between two character controller states for smooth rendering.
@@ -126,7 +237,16 @@ public struct CharacterController: Sendable, Codable, Equatable {
             isSprinting: clamped < 0.5 ? isSprinting : other.isSprinting,
             cameraYaw: SimMath.lerpAngle(cameraYaw, other.cameraYaw, t: clamped),
             targetVelocity: targetVelocity.lerp(to: other.targetVelocity, t: clamped),
-            targetYaw: SimMath.lerpAngle(targetYaw, other.targetYaw, t: clamped)
+            targetYaw: SimMath.lerpAngle(targetYaw, other.targetYaw, t: clamped),
+            jumpPressed: clamped < 0.5 ? jumpPressed : other.jumpPressed,
+            jumpHeld: clamped < 0.5 ? jumpHeld : other.jumpHeld,
+            jumpsRemaining: clamped < 0.5 ? jumpsRemaining : other.jumpsRemaining,
+            timeSinceGrounded: timeSinceGrounded + (other.timeSinceGrounded - timeSinceGrounded) * clamped,
+            timeSinceJumpPressed: timeSinceJumpPressed + (other.timeSinceJumpPressed - timeSinceJumpPressed) * clamped,
+            isJumpRising: clamped < 0.5 ? isJumpRising : other.isJumpRising,
+            wallContactNormal: clamped < 0.5 ? wallContactNormal : other.wallContactNormal,
+            jumpExecutedThisFrame: clamped < 0.5 ? jumpExecutedThisFrame : other.jumpExecutedThisFrame,
+            jumpVelocity: jumpVelocity.lerp(to: other.jumpVelocity, t: clamped)
         )
     }
 }
@@ -224,6 +344,155 @@ public extension CharacterController {
     /// Get the effective deceleration for current state.
     var effectiveDeceleration: Float {
         parameters.deceleration * controlMultiplier
+    }
+}
+
+// MARK: - Jump Processing
+
+public extension CharacterController {
+    /// Calculate jump velocity from height using physics formula.
+    /// v = sqrt(2 * g * h) where g is gravity magnitude.
+    static func jumpVelocityForHeight(_ height: Float, gravity: Float) -> Float {
+        let gravityMagnitude = abs(gravity)
+        guard gravityMagnitude > 0 else { return 0 }
+        return sqrt(2 * gravityMagnitude * height)
+    }
+
+    /// Process jump input and update jump state.
+    /// Call this each tick with the current gravity magnitude.
+    /// - Parameters:
+    ///   - deltaTime: Time step in seconds
+    ///   - gravityMagnitude: Absolute value of gravity (e.g., 9.81)
+    ///   - currentVerticalVelocity: Current Y velocity for variable jump height
+    mutating func processJump(
+        deltaTime: Float,
+        gravityMagnitude: Float,
+        currentVerticalVelocity: Float
+    ) {
+        // Reset frame-specific state
+        jumpExecutedThisFrame = false
+        jumpVelocity = .zero
+
+        // Update timers
+        if state == .grounded {
+            timeSinceGrounded = 0
+            // Reset jumps when grounded
+            jumpsRemaining = 1 + parameters.extraJumps
+            isJumpRising = false
+        } else {
+            timeSinceGrounded += deltaTime
+        }
+
+        // Track jump input timing for buffering
+        if jumpPressed {
+            timeSinceJumpPressed = 0
+        } else {
+            timeSinceJumpPressed += deltaTime
+        }
+
+        // Check if we can jump
+        let canCoyoteJump = state != .grounded && timeSinceGrounded <= parameters.coyoteTime && jumpsRemaining > parameters.extraJumps
+        let canAirJump = state == .airborne && jumpsRemaining > 0 && timeSinceGrounded > parameters.coyoteTime
+        let canGroundJump = state == .grounded
+        let canWallJump = state == .wallSliding && parameters.wallJumpEnabled && wallContactNormal != nil
+
+        // Check for buffered jump (input was pressed recently)
+        let hasBufferedJump = timeSinceJumpPressed <= parameters.jumpBufferTime
+
+        // Determine if we should execute a jump
+        let shouldJump = (jumpPressed || hasBufferedJump) && (canGroundJump || canCoyoteJump || canAirJump || canWallJump)
+
+        if shouldJump {
+            executeJump(gravityMagnitude: gravityMagnitude, isWallJump: canWallJump && !canGroundJump && !canCoyoteJump)
+        }
+
+        // Handle variable jump height (cut velocity on release)
+        if isJumpRising && !jumpHeld && currentVerticalVelocity > 0 {
+            // Player released jump while rising - cut the upward velocity
+            let cutVelocity = currentVerticalVelocity * parameters.jumpCutMultiplier
+            jumpVelocity = SimVec3(x: 0, y: cutVelocity - currentVerticalVelocity, z: 0)
+            isJumpRising = false
+        }
+
+        // Stop rising state when velocity becomes negative
+        if isJumpRising && currentVerticalVelocity <= 0 {
+            isJumpRising = false
+        }
+
+        // Clear jump pressed flag after processing
+        jumpPressed = false
+    }
+
+    /// Execute a jump, applying the appropriate velocity.
+    private mutating func executeJump(gravityMagnitude: Float, isWallJump: Bool) {
+        let jumpSpeed = Self.jumpVelocityForHeight(parameters.jumpHeight, gravity: gravityMagnitude)
+
+        if isWallJump, let wallNormal = wallContactNormal {
+            // Wall jump: push away from wall + upward
+            let awayDirection = SimVec3(x: wallNormal.x, y: 0, z: wallNormal.z).normalized()
+            jumpVelocity = SimVec3(
+                x: awayDirection.x * parameters.wallJumpForce.x,
+                y: parameters.wallJumpForce.y,
+                z: awayDirection.z * parameters.wallJumpForce.x
+            )
+
+            // Consume extra jump if configured
+            if parameters.wallJumpConsumesExtraJump && jumpsRemaining > 0 {
+                jumpsRemaining -= 1
+            }
+        } else {
+            // Normal jump: straight up
+            jumpVelocity = SimVec3(x: 0, y: jumpSpeed, z: 0)
+            jumpsRemaining -= 1
+        }
+
+        jumpExecutedThisFrame = true
+        isJumpRising = true
+        timeSinceJumpPressed = 999 // Clear buffer
+        state = .airborne
+        timeSinceGrounded = parameters.coyoteTime + 0.01 // Prevent immediate coyote jump
+    }
+
+    /// Update wall contact state from collision detection.
+    /// Call this after collision resolution with the wall normal if touching a wall.
+    mutating func updateWallContact(normal: SimVec3?) {
+        if let normal = normal, parameters.wallJumpEnabled {
+            // Only consider horizontal walls for wall sliding
+            let horizontalLength = sqrt(normal.x * normal.x + normal.z * normal.z)
+            if horizontalLength > 0.5 { // Wall is mostly vertical
+                wallContactNormal = SimVec3(x: normal.x, y: 0, z: normal.z).normalized()
+                if state == .airborne {
+                    state = .wallSliding
+                }
+            } else {
+                wallContactNormal = nil
+            }
+        } else {
+            wallContactNormal = nil
+            if state == .wallSliding {
+                state = .airborne
+            }
+        }
+    }
+
+    /// Get the gravity multiplier for the current state.
+    /// Returns higher multiplier when falling for snappier descent.
+    func getGravityMultiplier(currentVerticalVelocity: Float) -> Float {
+        // Wall sliding takes priority - reduced gravity for wall cling
+        if state == .wallSliding {
+            return 0.5
+        }
+        // Apply fall multiplier when falling
+        if currentVerticalVelocity < 0 {
+            return parameters.fallGravityMultiplier
+        }
+        return 1.0
+    }
+
+    /// Get the wall slide velocity cap.
+    /// Returns the maximum downward velocity when wall sliding.
+    var wallSlideMaxFallSpeed: Float {
+        -parameters.wallSlideSpeed
     }
 }
 

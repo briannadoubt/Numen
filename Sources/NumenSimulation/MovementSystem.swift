@@ -209,10 +209,38 @@ private extension MovementSystem {
 
         // Get per-entity gravity scale (default 1.0 if not set)
         let gravityScale = state.attributes.value(for: Self.gravityScaleKey)?.current ?? 1.0
+        let gravityMagnitude = abs(gravity.y)
 
-        // Apply gravity to vertical velocity
+        // Process jump input before movement
+        controller.processJump(
+            deltaTime: deltaSeconds,
+            gravityMagnitude: gravityMagnitude,
+            currentVerticalVelocity: kinematics.linearVelocity.y
+        )
+
+        // Apply gravity to vertical velocity with fall multiplier
         var velocity = kinematics.linearVelocity
-        velocity.y += gravity.y * gravityScale * deltaSeconds
+        let fallMultiplier = controller.getGravityMultiplier(currentVerticalVelocity: velocity.y)
+        velocity.y += gravity.y * gravityScale * fallMultiplier * deltaSeconds
+
+        // Apply jump velocity if a jump was executed
+        if controller.jumpExecutedThisFrame {
+            // Jump replaces vertical velocity (don't add to it)
+            velocity.y = controller.jumpVelocity.y
+            // Apply horizontal component for wall jumps
+            if controller.jumpVelocity.x != 0 || controller.jumpVelocity.z != 0 {
+                velocity.x += controller.jumpVelocity.x
+                velocity.z += controller.jumpVelocity.z
+            }
+        } else if controller.jumpVelocity.y != 0 {
+            // Variable jump cut - add the delta
+            velocity.y += controller.jumpVelocity.y
+        }
+
+        // Handle wall sliding velocity cap
+        if controller.state == .wallSliding && velocity.y < controller.wallSlideMaxFallSpeed {
+            velocity.y = controller.wallSlideMaxFallSpeed
+        }
 
         // Get current horizontal velocity
         let currentHorizontal = SimVec3(x: velocity.x, y: 0, z: velocity.z)

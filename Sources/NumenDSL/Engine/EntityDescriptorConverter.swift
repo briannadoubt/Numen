@@ -86,7 +86,17 @@ public struct EntityDescriptorConverter {
                         airControl: ccConfig.airControl,
                         turnSpeed: ccConfig.turnSpeed,
                         maxSlopeAngle: ccConfig.maxSlopeAngle,
-                        cameraRelativeMovement: ccConfig.cameraRelativeMovement
+                        cameraRelativeMovement: ccConfig.cameraRelativeMovement,
+                        jumpHeight: ccConfig.jumpHeight,
+                        extraJumps: ccConfig.extraJumps,
+                        jumpCutMultiplier: ccConfig.jumpCutMultiplier,
+                        coyoteTime: ccConfig.coyoteTime,
+                        jumpBufferTime: ccConfig.jumpBufferTime,
+                        fallGravityMultiplier: ccConfig.fallGravityMultiplier,
+                        wallJumpEnabled: ccConfig.wallJumpEnabled,
+                        wallJumpForce: SimVec2(x: ccConfig.wallJumpForce.x, y: ccConfig.wallJumpForce.y),
+                        wallJumpConsumesExtraJump: ccConfig.wallJumpConsumesExtraJump,
+                        wallSlideSpeed: ccConfig.wallSlideSpeed
                     )
                 )
             }

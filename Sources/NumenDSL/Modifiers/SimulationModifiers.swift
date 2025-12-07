@@ -51,6 +51,8 @@ public struct SimulationModifiers: Sendable, Equatable {
 /// Configuration for character controller behavior.
 /// This is the DSL-side representation that gets converted to a CharacterController.
 public struct CharacterControllerConfiguration: Sendable, Equatable {
+    // MARK: - Movement Parameters
+
     /// Base horizontal movement speed (units per second).
     public var walkSpeed: Float
 
@@ -75,6 +77,38 @@ public struct CharacterControllerConfiguration: Sendable, Equatable {
     /// Whether movement input is interpreted relative to camera facing direction.
     public var cameraRelativeMovement: Bool
 
+    // MARK: - Jump Parameters
+
+    /// Jump height in units.
+    public var jumpHeight: Float
+
+    /// Number of additional jumps available after leaving ground (0 = single jump, 1 = double jump).
+    public var extraJumps: Int
+
+    /// Multiplier applied to upward velocity when jump is released early (0.0 to 1.0).
+    public var jumpCutMultiplier: Float
+
+    /// Grace period (seconds) after leaving ground where jump is still allowed.
+    public var coyoteTime: Float
+
+    /// Input buffer window (seconds) where jump input is remembered before landing.
+    public var jumpBufferTime: Float
+
+    /// Gravity multiplier when falling. Makes descent snappier.
+    public var fallGravityMultiplier: Float
+
+    /// Whether wall jumping is enabled.
+    public var wallJumpEnabled: Bool
+
+    /// Force applied during wall jump (x = away from wall, y = upward).
+    public var wallJumpForce: (x: Float, y: Float)
+
+    /// Whether wall jump consumes one of the extra jumps.
+    public var wallJumpConsumesExtraJump: Bool
+
+    /// Speed at which the character slides down a wall.
+    public var wallSlideSpeed: Float
+
     public init(
         walkSpeed: Float = 5.0,
         runSpeed: Float = 10.0,
@@ -83,7 +117,17 @@ public struct CharacterControllerConfiguration: Sendable, Equatable {
         airControl: Float = 0.3,
         turnSpeed: Float = 10.0,
         maxSlopeAngle: Float = .pi / 4,
-        cameraRelativeMovement: Bool = true
+        cameraRelativeMovement: Bool = true,
+        jumpHeight: Float = 2.0,
+        extraJumps: Int = 0,
+        jumpCutMultiplier: Float = 0.5,
+        coyoteTime: Float = 0.12,
+        jumpBufferTime: Float = 0.1,
+        fallGravityMultiplier: Float = 1.5,
+        wallJumpEnabled: Bool = false,
+        wallJumpForce: (x: Float, y: Float) = (8, 10),
+        wallJumpConsumesExtraJump: Bool = true,
+        wallSlideSpeed: Float = 2.0
     ) {
         self.walkSpeed = walkSpeed
         self.runSpeed = runSpeed
@@ -93,9 +137,43 @@ public struct CharacterControllerConfiguration: Sendable, Equatable {
         self.turnSpeed = turnSpeed
         self.maxSlopeAngle = maxSlopeAngle
         self.cameraRelativeMovement = cameraRelativeMovement
+        self.jumpHeight = jumpHeight
+        self.extraJumps = extraJumps
+        self.jumpCutMultiplier = jumpCutMultiplier
+        self.coyoteTime = coyoteTime
+        self.jumpBufferTime = jumpBufferTime
+        self.fallGravityMultiplier = fallGravityMultiplier
+        self.wallJumpEnabled = wallJumpEnabled
+        self.wallJumpForce = wallJumpForce
+        self.wallJumpConsumesExtraJump = wallJumpConsumesExtraJump
+        self.wallSlideSpeed = wallSlideSpeed
     }
 
     public static let `default` = CharacterControllerConfiguration()
+
+    // MARK: - Equatable (manual due to tuple)
+
+    public static func == (lhs: CharacterControllerConfiguration, rhs: CharacterControllerConfiguration) -> Bool {
+        lhs.walkSpeed == rhs.walkSpeed &&
+        lhs.runSpeed == rhs.runSpeed &&
+        lhs.acceleration == rhs.acceleration &&
+        lhs.deceleration == rhs.deceleration &&
+        lhs.airControl == rhs.airControl &&
+        lhs.turnSpeed == rhs.turnSpeed &&
+        lhs.maxSlopeAngle == rhs.maxSlopeAngle &&
+        lhs.cameraRelativeMovement == rhs.cameraRelativeMovement &&
+        lhs.jumpHeight == rhs.jumpHeight &&
+        lhs.extraJumps == rhs.extraJumps &&
+        lhs.jumpCutMultiplier == rhs.jumpCutMultiplier &&
+        lhs.coyoteTime == rhs.coyoteTime &&
+        lhs.jumpBufferTime == rhs.jumpBufferTime &&
+        lhs.fallGravityMultiplier == rhs.fallGravityMultiplier &&
+        lhs.wallJumpEnabled == rhs.wallJumpEnabled &&
+        lhs.wallJumpForce.x == rhs.wallJumpForce.x &&
+        lhs.wallJumpForce.y == rhs.wallJumpForce.y &&
+        lhs.wallJumpConsumesExtraJump == rhs.wallJumpConsumesExtraJump &&
+        lhs.wallSlideSpeed == rhs.wallSlideSpeed
+    }
 }
 
 /// Collision shape types for entities.
@@ -267,8 +345,8 @@ extension EntityModifiable {
     ///     .characterController(
     ///         walkSpeed: 5,
     ///         runSpeed: 10,
-    ///         acceleration: 50,
-    ///         airControl: 0.3
+    ///         jumpHeight: 2.5,
+    ///         extraJumps: 1  // double jump
     ///     )
     /// ```
     public func characterController(
@@ -279,7 +357,17 @@ extension EntityModifiable {
         airControl: Float = 0.3,
         turnSpeed: Float = 10.0,
         maxSlopeAngle: Float = .pi / 4,
-        cameraRelativeMovement: Bool = true
+        cameraRelativeMovement: Bool = true,
+        jumpHeight: Float = 2.0,
+        extraJumps: Int = 0,
+        jumpCutMultiplier: Float = 0.5,
+        coyoteTime: Float = 0.12,
+        jumpBufferTime: Float = 0.1,
+        fallGravityMultiplier: Float = 1.5,
+        wallJumpEnabled: Bool = false,
+        wallJumpForce: (x: Float, y: Float) = (8, 10),
+        wallJumpConsumesExtraJump: Bool = true,
+        wallSlideSpeed: Float = 2.0
     ) -> Self {
         withDescriptor { descriptor in
             ensureSimulation(&descriptor)
@@ -291,7 +379,17 @@ extension EntityModifiable {
                 airControl: airControl,
                 turnSpeed: turnSpeed,
                 maxSlopeAngle: maxSlopeAngle,
-                cameraRelativeMovement: cameraRelativeMovement
+                cameraRelativeMovement: cameraRelativeMovement,
+                jumpHeight: jumpHeight,
+                extraJumps: extraJumps,
+                jumpCutMultiplier: jumpCutMultiplier,
+                coyoteTime: coyoteTime,
+                jumpBufferTime: jumpBufferTime,
+                fallGravityMultiplier: fallGravityMultiplier,
+                wallJumpEnabled: wallJumpEnabled,
+                wallJumpForce: wallJumpForce,
+                wallJumpConsumesExtraJump: wallJumpConsumesExtraJump,
+                wallSlideSpeed: wallSlideSpeed
             )
         }
     }
