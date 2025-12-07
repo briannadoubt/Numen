@@ -193,6 +193,9 @@ private extension MovementSystem {
         state.kinematics = kinematics
     }
 
+    /// Key for per-entity friction attribute.
+    static let frictionKey = EntityState.AttributeKey(rawValue: "physics.friction")
+
     /// Integrate movement for entities with a character controller.
     /// Uses acceleration-based movement toward target velocity.
     func integrateCharacterController(
@@ -220,8 +223,24 @@ private extension MovementSystem {
 
         // Apply gravity to vertical velocity with fall multiplier
         var velocity = kinematics.linearVelocity
-        let fallMultiplier = controller.getGravityMultiplier(currentVerticalVelocity: velocity.y)
-        velocity.y += gravity.y * gravityScale * fallMultiplier * deltaSeconds
+
+        // Handle sliding state - apply slide velocity instead of normal gravity
+        if controller.state == .sliding {
+            let friction = state.attributes.value(for: Self.frictionKey)?.current ?? 0.5
+            let slideVelocity = controller.calculateSlideVelocity(
+                gravity: gravity * gravityScale,
+                friction: friction,
+                deltaTime: deltaSeconds
+            )
+            velocity = velocity + slideVelocity
+
+            // Limit control input when sliding
+            // (handled by controlMultiplier in effectiveAcceleration)
+        } else {
+            // Normal gravity application
+            let fallMultiplier = controller.getGravityMultiplier(currentVerticalVelocity: velocity.y)
+            velocity.y += gravity.y * gravityScale * fallMultiplier * deltaSeconds
+        }
 
         // Apply jump velocity if a jump was executed
         if controller.jumpExecutedThisFrame {
@@ -247,7 +266,7 @@ private extension MovementSystem {
         let targetHorizontal = controller.targetVelocity
 
         // Calculate horizontal velocity change using acceleration/deceleration
-        let newHorizontal: SimVec3
+        var newHorizontal: SimVec3
         if targetHorizontal.x == 0 && targetHorizontal.z == 0 {
             // Decelerating to stop
             let decel = controller.effectiveDeceleration * deltaSeconds
@@ -272,8 +291,15 @@ private extension MovementSystem {
             }
         }
 
-        // Combine horizontal and vertical
-        velocity = SimVec3(x: newHorizontal.x, y: velocity.y, z: newHorizontal.z)
+        // Project horizontal movement onto slope when grounded on a slope
+        if controller.state == .grounded, let groundNormal = controller.groundNormal {
+            let projected = controller.projectVelocityOntoSlope(newHorizontal, groundNormal: groundNormal)
+            // Use the projected velocity (includes Y component for slope movement)
+            velocity = SimVec3(x: projected.x, y: velocity.y + projected.y, z: projected.z)
+        } else {
+            // Combine horizontal and current vertical velocity
+            velocity = SimVec3(x: newHorizontal.x, y: velocity.y, z: newHorizontal.z)
+        }
 
         // Clamp horizontal speed to configured max
         let maxSpeed = controller.isSprinting
@@ -291,6 +317,9 @@ private extension MovementSystem {
             let newYaw = SimMath.moveTowardAngle(currentYaw, targetYaw, maxDelta: maxTurn)
             state.transform.rotation = SimAngle(radians: newYaw)
         }
+
+        // Update ground snap state for collision resolution
+        controller.updateGroundSnapState(verticalVelocity: velocity.y)
 
         // Update kinematics
         kinematics.linearVelocity = velocity
@@ -339,6 +368,94 @@ private extension MovementSystem {
                 groundContacts: &groundContacts
             ) || resolvedAny
             if !resolvedAny { break }
+        }
+
+        // Apply ground snapping for entities that need it
+        applyGroundSnapping(
+            for: &motions,
+            in: space,
+            groundThreshold: groundThreshold,
+            groundContacts: &groundContacts
+        )
+    }
+
+    /// Apply ground snapping for entities that were grounded and have a small gap below.
+    /// This prevents bobbing on uneven terrain.
+    func applyGroundSnapping(
+        for motions: inout [Motion],
+        in space: CollisionSpace,
+        groundThreshold: Float,
+        groundContacts: inout [EntityID: GroundContact]
+    ) {
+        let tolerance = SimMath.defaultTolerance
+
+        for index in motions.indices {
+            // Only snap if entity has ground snap enabled and was grounded
+            guard motions[index].shouldApplyGroundSnap,
+                  motions[index].groundSnapDistance > 0,
+                  motions[index].wasGrounded,
+                  let bounds = motions[index].bounds else {
+                continue
+            }
+
+            // Skip if already touching ground
+            if groundContacts[motions[index].entityID] != nil {
+                continue
+            }
+
+            let snapDistance = motions[index].groundSnapDistance
+
+            // Create a probe bounds below the entity to check for ground
+            let probeCenter = SimVec3(
+                x: bounds.center.x,
+                y: bounds.center.y - snapDistance * 0.5,
+                z: bounds.center.z
+            )
+            let probeHalfExtents = SimVec3(
+                x: bounds.halfExtents.x * 0.9, // Slightly smaller to avoid edge catching
+                y: snapDistance * 0.5 + tolerance,
+                z: bounds.halfExtents.z * 0.9
+            )
+            let probeBounds = AxisAlignedBounds(center: probeCenter, halfExtents: probeHalfExtents)
+
+            // Check against world floor
+            if let worldBounds = space.worldBounds {
+                let floorY = worldBounds.minimum.y + bounds.halfExtents.y
+                let currentY = bounds.center.y
+                let gap = currentY - floorY
+
+                if gap > tolerance && gap <= snapDistance {
+                    // Snap down to floor
+                    let snapDelta = SimVec3(x: 0, y: -gap, z: 0)
+                    motions[index].translate(by: snapDelta)
+
+                    // Record ground contact
+                    let normal = SimVec3(x: 0, y: 1, z: 0)
+                    groundContacts[motions[index].entityID] = GroundContact(normal: normal, entityID: nil)
+                    continue
+                }
+            }
+
+            // Check against static solids
+            for solid in space.staticSolids {
+                if probeBounds.intersects(solid.bounds) {
+                    // Calculate the snap distance to this solid
+                    let solidTopY = solid.bounds.maximum.y
+                    let entityBottomY = bounds.center.y - bounds.halfExtents.y
+                    let gap = entityBottomY - solidTopY
+
+                    if gap > tolerance && gap <= snapDistance {
+                        // Snap down to solid surface
+                        let snapDelta = SimVec3(x: 0, y: -gap, z: 0)
+                        motions[index].translate(by: snapDelta)
+
+                        // Record ground contact with upward normal
+                        let normal = SimVec3(x: 0, y: 1, z: 0)
+                        groundContacts[motions[index].entityID] = GroundContact(normal: normal, entityID: nil)
+                        break
+                    }
+                }
+            }
         }
     }
 
@@ -504,6 +621,54 @@ private extension MovementSystem {
             guard motions[index].bounds != nil else { continue }
             for solid in solids {
                 while let separation = motions[index].bounds?.separationVector(from: solid.bounds) {
+                    // Check if this is a horizontal collision and we can step up
+                    let separationLength = separation.length
+                    if separationLength > tolerance {
+                        let normal = separation * (1.0 / separationLength)
+
+                        // Check for step climbing: horizontal collision + grounded + step height within limits
+                        if abs(normal.y) < 0.3 && motions[index].maxStepHeight > 0 {
+                            let bounds = motions[index].bounds!
+                            let solidTopY = solid.bounds.maximum.y
+                            let entityBottomY = bounds.center.y - bounds.halfExtents.y
+                            let stepHeight = solidTopY - entityBottomY
+
+                            if stepHeight > tolerance && stepHeight <= motions[index].maxStepHeight {
+                                // Check if there's room above the step
+                                let stepUpBounds = AxisAlignedBounds(
+                                    center: SimVec3(
+                                        x: bounds.center.x,
+                                        y: solidTopY + bounds.halfExtents.y + tolerance,
+                                        z: bounds.center.z
+                                    ),
+                                    halfExtents: bounds.halfExtents
+                                )
+
+                                // Verify step-up position doesn't collide with anything
+                                var canStepUp = true
+                                for checkSolid in solids {
+                                    if stepUpBounds.intersects(checkSolid.bounds) {
+                                        canStepUp = false
+                                        break
+                                    }
+                                }
+
+                                if canStepUp {
+                                    // Step up instead of sliding
+                                    let stepUpDelta = SimVec3(x: 0, y: stepHeight + tolerance, z: 0)
+                                    motions[index].translate(by: stepUpDelta)
+
+                                    // Record ground contact on top of step
+                                    let groundNormal = SimVec3(x: 0, y: 1, z: 0)
+                                    groundContacts[motions[index].entityID] = GroundContact(normal: groundNormal, entityID: nil)
+                                    resolved = true
+                                    continue
+                                }
+                            }
+                        }
+                    }
+
+                    // Normal collision resolution
                     motions[index].translate(by: separation)
                     let entityRestitution = motions[index].restitution
                     let entityFriction = motions[index].friction
@@ -518,7 +683,6 @@ private extension MovementSystem {
                     resolved = true
 
                     // Check for ground contact
-                    let separationLength = separation.length
                     if separationLength > tolerance {
                         let normal = separation * (1.0 / separationLength)
                         if normal.y >= groundThreshold {
@@ -704,6 +868,12 @@ private struct Motion {
     let previousGroundEntityID: EntityID?
     /// Velocity before collision resolution (for grounded event impact velocity).
     let preCollisionVelocity: SimVec3
+    /// Whether to apply ground snapping for this entity.
+    let shouldApplyGroundSnap: Bool
+    /// Ground snap distance for this entity.
+    let groundSnapDistance: Float
+    /// Max step height for this entity.
+    let maxStepHeight: Float
 
     /// Entity's restitution value (default 0.0 if not set).
     var restitution: Float {
@@ -734,6 +904,18 @@ private struct Motion {
         self.previousGroundNormal = previousGroundNormal
         self.previousGroundEntityID = previousGroundEntityID
         self.preCollisionVelocity = preCollisionVelocity
+
+        // Extract character controller parameters for ground snap and step climbing
+        if let controller = state.characterController {
+            self.shouldApplyGroundSnap = controller.shouldApplyGroundSnap
+            self.groundSnapDistance = controller.effectiveGroundSnapDistance
+            self.maxStepHeight = controller.parameters.maxStepHeight
+        } else {
+            self.shouldApplyGroundSnap = false
+            self.groundSnapDistance = 0
+            self.maxStepHeight = 0
+        }
+
         self.bounds = nil
         refreshBounds()
     }

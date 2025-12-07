@@ -87,6 +87,21 @@ public struct CharacterControllerParameters: Sendable, Codable, Equatable {
     /// Speed at which the character slides down a wall (units per second).
     public var wallSlideSpeed: Float
 
+    // MARK: - Slope & Step Parameters
+
+    /// Maximum height of obstacles the character can step over (units).
+    /// Default: 0.3 meters.
+    public var maxStepHeight: Float
+
+    /// Maximum distance to snap down to ground when walking over gaps (units).
+    /// Prevents bobbing on uneven terrain. Disabled when jumping (upward velocity).
+    /// Default: 0.2 meters.
+    public var groundSnapDistance: Float
+
+    /// Multiplier for slide speed on steep slopes.
+    /// Higher values make the character slide faster.
+    public var slideSpeedMultiplier: Float
+
     public init(
         walkSpeed: Float = 5.0,
         runSpeed: Float = 10.0,
@@ -105,7 +120,10 @@ public struct CharacterControllerParameters: Sendable, Codable, Equatable {
         wallJumpEnabled: Bool = false,
         wallJumpForce: SimVec2 = SimVec2(x: 8, y: 10),
         wallJumpConsumesExtraJump: Bool = true,
-        wallSlideSpeed: Float = 2.0
+        wallSlideSpeed: Float = 2.0,
+        maxStepHeight: Float = 0.3,
+        groundSnapDistance: Float = 0.2,
+        slideSpeedMultiplier: Float = 1.5
     ) {
         self.walkSpeed = max(0, walkSpeed)
         self.runSpeed = max(0, runSpeed)
@@ -125,6 +143,9 @@ public struct CharacterControllerParameters: Sendable, Codable, Equatable {
         self.wallJumpForce = wallJumpForce
         self.wallJumpConsumesExtraJump = wallJumpConsumesExtraJump
         self.wallSlideSpeed = max(0, wallSlideSpeed)
+        self.maxStepHeight = max(0, maxStepHeight)
+        self.groundSnapDistance = max(0, groundSnapDistance)
+        self.slideSpeedMultiplier = max(0, slideSpeedMultiplier)
     }
 
     public static let `default` = CharacterControllerParameters()
@@ -191,6 +212,23 @@ public struct CharacterController: Sendable, Codable, Equatable {
     /// The velocity to apply from the jump (set when jump is executed).
     public var jumpVelocity: SimVec3
 
+    // MARK: - Slope & Step State
+
+    /// Current ground normal from collision detection.
+    /// Used for slope calculations.
+    public var groundNormal: SimVec3?
+
+    /// Current slope angle in radians (0 = flat, π/2 = vertical).
+    /// Computed from groundNormal.
+    public var slopeAngle: Float
+
+    /// Whether ground snap should be applied this frame.
+    /// Disabled when jumping or moving upward.
+    public var shouldApplyGroundSnap: Bool
+
+    /// Whether the character is near an edge (for animation hints).
+    public var nearEdge: Bool
+
     public init(
         parameters: CharacterControllerParameters = .default,
         state: CharacterMovementState = .grounded,
@@ -207,7 +245,11 @@ public struct CharacterController: Sendable, Codable, Equatable {
         isJumpRising: Bool = false,
         wallContactNormal: SimVec3? = nil,
         jumpExecutedThisFrame: Bool = false,
-        jumpVelocity: SimVec3 = .zero
+        jumpVelocity: SimVec3 = .zero,
+        groundNormal: SimVec3? = nil,
+        slopeAngle: Float = 0,
+        shouldApplyGroundSnap: Bool = true,
+        nearEdge: Bool = false
     ) {
         self.parameters = parameters
         self.state = state
@@ -225,6 +267,10 @@ public struct CharacterController: Sendable, Codable, Equatable {
         self.wallContactNormal = wallContactNormal
         self.jumpExecutedThisFrame = jumpExecutedThisFrame
         self.jumpVelocity = jumpVelocity
+        self.groundNormal = groundNormal
+        self.slopeAngle = slopeAngle
+        self.shouldApplyGroundSnap = shouldApplyGroundSnap
+        self.nearEdge = nearEdge
     }
 
     /// Interpolate between two character controller states for smooth rendering.
@@ -246,7 +292,11 @@ public struct CharacterController: Sendable, Codable, Equatable {
             isJumpRising: clamped < 0.5 ? isJumpRising : other.isJumpRising,
             wallContactNormal: clamped < 0.5 ? wallContactNormal : other.wallContactNormal,
             jumpExecutedThisFrame: clamped < 0.5 ? jumpExecutedThisFrame : other.jumpExecutedThisFrame,
-            jumpVelocity: jumpVelocity.lerp(to: other.jumpVelocity, t: clamped)
+            jumpVelocity: jumpVelocity.lerp(to: other.jumpVelocity, t: clamped),
+            groundNormal: clamped < 0.5 ? groundNormal : other.groundNormal,
+            slopeAngle: slopeAngle + (other.slopeAngle - slopeAngle) * clamped,
+            shouldApplyGroundSnap: clamped < 0.5 ? shouldApplyGroundSnap : other.shouldApplyGroundSnap,
+            nearEdge: clamped < 0.5 ? nearEdge : other.nearEdge
         )
     }
 }
@@ -303,20 +353,27 @@ public extension CharacterController {
 
     /// Update movement state based on ground detection.
     /// Call this after collision resolution each tick.
-    mutating func updateState(isGrounded: Bool, groundNormal: SimVec3?) {
+    mutating func updateState(isGrounded: Bool, groundNormal newGroundNormal: SimVec3?) {
+        // Store ground normal for slope calculations
+        self.groundNormal = newGroundNormal
+
         if isGrounded {
-            if let normal = groundNormal {
-                // Check slope angle
-                let slopeAngle = acos(SimMath.clamp(normal.y, min: -1, max: 1))
+            if let normal = newGroundNormal {
+                // Calculate slope angle from ground normal
+                // normal.y = cos(angle), so angle = acos(normal.y)
+                slopeAngle = acos(SimMath.clamp(normal.y, min: -1, max: 1))
+
                 if slopeAngle > parameters.maxSlopeAngle {
                     state = .sliding
                 } else {
                     state = .grounded
                 }
             } else {
+                slopeAngle = 0
                 state = .grounded
             }
         } else {
+            slopeAngle = 0
             // Airborne - could extend to detect wall sliding here
             state = .airborne
         }
@@ -493,6 +550,105 @@ public extension CharacterController {
     /// Returns the maximum downward velocity when wall sliding.
     var wallSlideMaxFallSpeed: Float {
         -parameters.wallSlideSpeed
+    }
+}
+
+// MARK: - Slope & Step Processing
+
+public extension CharacterController {
+    /// Project horizontal movement onto the slope surface.
+    /// Maintains speed when moving along slopes.
+    /// - Parameters:
+    ///   - velocity: The horizontal velocity to project
+    ///   - groundNormal: The ground surface normal
+    /// - Returns: Velocity projected onto the slope plane
+    func projectVelocityOntoSlope(_ velocity: SimVec3, groundNormal: SimVec3) -> SimVec3 {
+        // For flat ground, no projection needed
+        guard groundNormal.y < 0.999 else { return velocity }
+
+        // Calculate the slope tangent (horizontal direction of slope)
+        // The tangent is perpendicular to the normal in the horizontal plane
+        let horizontalVelocity = SimVec3(x: velocity.x, y: 0, z: velocity.z)
+        let speed = horizontalVelocity.length
+        guard speed > 0.001 else { return velocity }
+
+        // Normalize horizontal direction
+        let horizontalDir = horizontalVelocity * (1.0 / speed)
+
+        // Project horizontal direction onto slope plane
+        // Formula: v_projected = v - (v · n) * n
+        let dotProduct = horizontalDir.x * groundNormal.x + horizontalDir.y * groundNormal.y + horizontalDir.z * groundNormal.z
+        var projected = SimVec3(
+            x: horizontalDir.x - dotProduct * groundNormal.x,
+            y: horizontalDir.y - dotProduct * groundNormal.y,
+            z: horizontalDir.z - dotProduct * groundNormal.z
+        )
+
+        // Normalize and scale by original speed
+        let projectedLength = projected.length
+        if projectedLength > 0.001 {
+            projected = projected * (speed / projectedLength)
+        }
+
+        return projected
+    }
+
+    /// Calculate slide velocity for steep slopes.
+    /// The character slides down in the direction of steepest descent.
+    /// - Parameters:
+    ///   - gravity: World gravity vector
+    ///   - friction: Surface friction coefficient
+    ///   - deltaTime: Time step in seconds
+    /// - Returns: Slide velocity to apply
+    func calculateSlideVelocity(gravity: SimVec3, friction: Float, deltaTime: Float) -> SimVec3 {
+        guard state == .sliding, let normal = groundNormal else { return .zero }
+
+        // Calculate the slide direction (steepest descent on slope)
+        // This is the component of gravity parallel to the slope surface
+        let gravityDotNormal = gravity.x * normal.x + gravity.y * normal.y + gravity.z * normal.z
+        let slideDirection = SimVec3(
+            x: gravity.x - gravityDotNormal * normal.x,
+            y: gravity.y - gravityDotNormal * normal.y,
+            z: gravity.z - gravityDotNormal * normal.z
+        )
+
+        // Calculate slide acceleration based on slope steepness and friction
+        // steeper slope = more slide force, more friction = less slide
+        let slopeFactor = sin(slopeAngle)
+        let frictionFactor = 1.0 - SimMath.clamp01(friction)
+
+        // Apply slide speed multiplier
+        let slideAcceleration = slideDirection * (slopeFactor * frictionFactor * parameters.slideSpeedMultiplier)
+
+        return slideAcceleration * deltaTime
+    }
+
+    /// Check if ground snapping should be applied.
+    /// Disabled when jumping or moving significantly upward.
+    /// - Parameter verticalVelocity: Current vertical velocity
+    mutating func updateGroundSnapState(verticalVelocity: Float) {
+        // Disable ground snap when:
+        // 1. Jump was just executed
+        // 2. Moving significantly upward (jumping/launched)
+        // 3. In sliding state (let physics handle it)
+        if jumpExecutedThisFrame || verticalVelocity > 1.0 || state == .sliding {
+            shouldApplyGroundSnap = false
+        } else {
+            shouldApplyGroundSnap = true
+        }
+    }
+
+    /// Get the ground snap distance based on current state.
+    /// Returns 0 if ground snap is disabled.
+    var effectiveGroundSnapDistance: Float {
+        shouldApplyGroundSnap ? parameters.groundSnapDistance : 0
+    }
+
+    /// Check if an obstacle height is within step climbing range.
+    /// - Parameter height: Height of the obstacle
+    /// - Returns: True if the obstacle can be stepped over
+    func canStepOver(height: Float) -> Bool {
+        height > 0 && height <= parameters.maxStepHeight && state == .grounded
     }
 }
 

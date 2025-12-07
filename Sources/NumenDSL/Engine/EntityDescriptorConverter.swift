@@ -96,7 +96,10 @@ public struct EntityDescriptorConverter {
                         wallJumpEnabled: ccConfig.wallJumpEnabled,
                         wallJumpForce: SimVec2(x: ccConfig.wallJumpForce.x, y: ccConfig.wallJumpForce.y),
                         wallJumpConsumesExtraJump: ccConfig.wallJumpConsumesExtraJump,
-                        wallSlideSpeed: ccConfig.wallSlideSpeed
+                        wallSlideSpeed: ccConfig.wallSlideSpeed,
+                        maxStepHeight: ccConfig.maxStepHeight,
+                        groundSnapDistance: ccConfig.groundSnapDistance,
+                        slideSpeedMultiplier: ccConfig.slideSpeedMultiplier
                     )
                 )
             }

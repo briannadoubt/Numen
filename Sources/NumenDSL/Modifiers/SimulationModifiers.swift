@@ -109,6 +109,17 @@ public struct CharacterControllerConfiguration: Sendable, Equatable {
     /// Speed at which the character slides down a wall.
     public var wallSlideSpeed: Float
 
+    // MARK: - Slope & Step Parameters
+
+    /// Maximum height of obstacles the character can step over (units).
+    public var maxStepHeight: Float
+
+    /// Maximum distance to snap down to ground when walking over gaps (units).
+    public var groundSnapDistance: Float
+
+    /// Multiplier for slide speed on steep slopes.
+    public var slideSpeedMultiplier: Float
+
     public init(
         walkSpeed: Float = 5.0,
         runSpeed: Float = 10.0,
@@ -127,7 +138,10 @@ public struct CharacterControllerConfiguration: Sendable, Equatable {
         wallJumpEnabled: Bool = false,
         wallJumpForce: (x: Float, y: Float) = (8, 10),
         wallJumpConsumesExtraJump: Bool = true,
-        wallSlideSpeed: Float = 2.0
+        wallSlideSpeed: Float = 2.0,
+        maxStepHeight: Float = 0.3,
+        groundSnapDistance: Float = 0.2,
+        slideSpeedMultiplier: Float = 1.5
     ) {
         self.walkSpeed = walkSpeed
         self.runSpeed = runSpeed
@@ -147,6 +161,9 @@ public struct CharacterControllerConfiguration: Sendable, Equatable {
         self.wallJumpForce = wallJumpForce
         self.wallJumpConsumesExtraJump = wallJumpConsumesExtraJump
         self.wallSlideSpeed = wallSlideSpeed
+        self.maxStepHeight = maxStepHeight
+        self.groundSnapDistance = groundSnapDistance
+        self.slideSpeedMultiplier = slideSpeedMultiplier
     }
 
     public static let `default` = CharacterControllerConfiguration()
@@ -172,7 +189,10 @@ public struct CharacterControllerConfiguration: Sendable, Equatable {
         lhs.wallJumpForce.x == rhs.wallJumpForce.x &&
         lhs.wallJumpForce.y == rhs.wallJumpForce.y &&
         lhs.wallJumpConsumesExtraJump == rhs.wallJumpConsumesExtraJump &&
-        lhs.wallSlideSpeed == rhs.wallSlideSpeed
+        lhs.wallSlideSpeed == rhs.wallSlideSpeed &&
+        lhs.maxStepHeight == rhs.maxStepHeight &&
+        lhs.groundSnapDistance == rhs.groundSnapDistance &&
+        lhs.slideSpeedMultiplier == rhs.slideSpeedMultiplier
     }
 }
 
@@ -367,7 +387,10 @@ extension EntityModifiable {
         wallJumpEnabled: Bool = false,
         wallJumpForce: (x: Float, y: Float) = (8, 10),
         wallJumpConsumesExtraJump: Bool = true,
-        wallSlideSpeed: Float = 2.0
+        wallSlideSpeed: Float = 2.0,
+        maxStepHeight: Float = 0.3,
+        groundSnapDistance: Float = 0.2,
+        slideSpeedMultiplier: Float = 1.5
     ) -> Self {
         withDescriptor { descriptor in
             ensureSimulation(&descriptor)
@@ -389,7 +412,10 @@ extension EntityModifiable {
                 wallJumpEnabled: wallJumpEnabled,
                 wallJumpForce: wallJumpForce,
                 wallJumpConsumesExtraJump: wallJumpConsumesExtraJump,
-                wallSlideSpeed: wallSlideSpeed
+                wallSlideSpeed: wallSlideSpeed,
+                maxStepHeight: maxStepHeight,
+                groundSnapDistance: groundSnapDistance,
+                slideSpeedMultiplier: slideSpeedMultiplier
             )
         }
     }

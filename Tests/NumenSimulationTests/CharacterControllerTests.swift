@@ -611,3 +611,246 @@ private func spawnDynamicEntity(
     state.collision = .init(offset: .zero, halfExtents: halfExtents)
     return WorldState.Entity(state: state)
 }
+
+// MARK: - Slope & Step Handling Tests
+
+@Test func slopeAngleParametersHaveDefaults() async throws {
+    let params = CharacterControllerParameters.default
+    #expect(params.maxStepHeight == 0.3)
+    #expect(params.groundSnapDistance == 0.2)
+    #expect(params.slideSpeedMultiplier == 1.5)
+}
+
+@Test func updateStateSetsGroundNormal() async throws {
+    var controller = CharacterController()
+    let groundNormal = SimVec3(x: 0, y: 1, z: 0)
+    controller.updateState(isGrounded: true, groundNormal: groundNormal)
+
+    #expect(controller.groundNormal?.y == 1.0)
+    #expect(controller.slopeAngle < 0.01) // Nearly flat
+}
+
+@Test func updateStateCalculatesSlopeAngle() async throws {
+    var controller = CharacterController()
+    // 45 degree slope normal
+    let slopeNormal = SimVec3(x: 0, y: cos(Float.pi / 4), z: sin(Float.pi / 4)).normalized()
+    controller.updateState(isGrounded: true, groundNormal: slopeNormal)
+
+    // Slope angle should be approximately π/4 (45 degrees)
+    let expectedAngle = Float.pi / 4
+    #expect(abs(controller.slopeAngle - expectedAngle) < 0.01)
+}
+
+@Test func stateTransitionsToSlidingOnSteepSlope() async throws {
+    var controller = CharacterController(
+        parameters: .init(maxSlopeAngle: .pi / 4) // 45 degrees max
+    )
+
+    // 60 degree slope (steeper than max)
+    let steepAngle = Float.pi / 3 // 60 degrees
+    let steepNormal = SimVec3(x: 0, y: cos(steepAngle), z: sin(steepAngle))
+    controller.updateState(isGrounded: true, groundNormal: steepNormal)
+
+    #expect(controller.state == .sliding)
+}
+
+@Test func stateRemainsGroundedOnGentleSlope() async throws {
+    var controller = CharacterController(
+        parameters: .init(maxSlopeAngle: .pi / 4) // 45 degrees max
+    )
+
+    // 30 degree slope (gentler than max)
+    let gentleAngle = Float.pi / 6 // 30 degrees
+    let gentleNormal = SimVec3(x: 0, y: cos(gentleAngle), z: sin(gentleAngle))
+    controller.updateState(isGrounded: true, groundNormal: gentleNormal)
+
+    #expect(controller.state == .grounded)
+}
+
+@Test func projectVelocityOntoFlatGround() async throws {
+    let controller = CharacterController()
+    let velocity = SimVec3(x: 5, y: 0, z: 0)
+    let flatNormal = SimVec3(x: 0, y: 1, z: 0)
+
+    let projected = controller.projectVelocityOntoSlope(velocity, groundNormal: flatNormal)
+
+    // On flat ground, velocity should be unchanged
+    #expect(abs(projected.x - velocity.x) < tolerance)
+    #expect(abs(projected.z - velocity.z) < tolerance)
+}
+
+@Test func projectVelocityOntoSlope() async throws {
+    let controller = CharacterController()
+    let velocity = SimVec3(x: 0, y: 0, z: 5) // Moving forward
+
+    // 45 degree slope facing toward camera (going uphill)
+    let slopeNormal = SimVec3(x: 0, y: cos(Float.pi / 4), z: -sin(Float.pi / 4)).normalized()
+
+    let projected = controller.projectVelocityOntoSlope(velocity, groundNormal: slopeNormal)
+
+    // Projected velocity should have same horizontal speed but also vertical component
+    let horizontalSpeed = sqrt(projected.x * projected.x + projected.z * projected.z)
+    #expect(horizontalSpeed > 0)
+    // Total speed should be approximately same as input (5.0)
+    let totalSpeed = projected.length
+    #expect(abs(totalSpeed - 5.0) < 0.5) // Allow some tolerance for projection
+}
+
+@Test func calculateSlideVelocityOnSteepSlope() async throws {
+    var controller = CharacterController(
+        parameters: .init(
+            maxSlopeAngle: .pi / 4,
+            slideSpeedMultiplier: 1.5
+        )
+    )
+
+    // 60 degree slope
+    let steepAngle = Float.pi / 3
+    let steepNormal = SimVec3(x: 0, y: cos(steepAngle), z: sin(steepAngle))
+    controller.updateState(isGrounded: true, groundNormal: steepNormal)
+
+    let gravity = SimVec3(x: 0, y: -10, z: 0)
+    let slideVelocity = controller.calculateSlideVelocity(
+        gravity: gravity,
+        friction: 0.5,
+        deltaTime: 0.016
+    )
+
+    // Slide velocity should be in the downhill direction
+    #expect(controller.state == .sliding)
+    #expect(slideVelocity.y < 0) // Sliding downward
+}
+
+@Test func calculateSlideVelocityReturnsZeroWhenNotSliding() async throws {
+    var controller = CharacterController(
+        parameters: .init(maxSlopeAngle: .pi / 4)
+    )
+
+    // Flat ground - not sliding
+    let flatNormal = SimVec3(x: 0, y: 1, z: 0)
+    controller.updateState(isGrounded: true, groundNormal: flatNormal)
+
+    let gravity = SimVec3(x: 0, y: -10, z: 0)
+    let slideVelocity = controller.calculateSlideVelocity(
+        gravity: gravity,
+        friction: 0.5,
+        deltaTime: 0.016
+    )
+
+    #expect(controller.state == .grounded)
+    #expect(slideVelocity == .zero)
+}
+
+@Test func groundSnapStateDisabledWhenJumping() async throws {
+    var controller = CharacterController()
+    controller.jumpExecutedThisFrame = true
+
+    controller.updateGroundSnapState(verticalVelocity: 5.0)
+
+    #expect(controller.shouldApplyGroundSnap == false)
+}
+
+@Test func groundSnapStateDisabledWhenMovingUpward() async throws {
+    var controller = CharacterController()
+
+    controller.updateGroundSnapState(verticalVelocity: 2.0) // Moving up significantly
+
+    #expect(controller.shouldApplyGroundSnap == false)
+}
+
+@Test func groundSnapStateEnabledWhenFallingSlowly() async throws {
+    var controller = CharacterController()
+
+    controller.updateGroundSnapState(verticalVelocity: -1.0) // Falling
+
+    #expect(controller.shouldApplyGroundSnap == true)
+}
+
+@Test func effectiveGroundSnapDistanceRespectsState() async throws {
+    let params = CharacterControllerParameters(groundSnapDistance: 0.3)
+    var controller = CharacterController(parameters: params)
+
+    // When enabled
+    controller.shouldApplyGroundSnap = true
+    #expect(controller.effectiveGroundSnapDistance == 0.3)
+
+    // When disabled
+    controller.shouldApplyGroundSnap = false
+    #expect(controller.effectiveGroundSnapDistance == 0)
+}
+
+@Test func canStepOverSmallObstacle() async throws {
+    let controller = CharacterController(
+        parameters: .init(maxStepHeight: 0.3),
+        state: .grounded
+    )
+
+    #expect(controller.canStepOver(height: 0.2) == true)
+    #expect(controller.canStepOver(height: 0.3) == true)
+    #expect(controller.canStepOver(height: 0.4) == false)
+}
+
+@Test func cannotStepOverWhenAirborne() async throws {
+    let controller = CharacterController(
+        parameters: .init(maxStepHeight: 0.3),
+        state: .airborne
+    )
+
+    #expect(controller.canStepOver(height: 0.2) == false)
+}
+
+@Test func slidingControlMultiplierIsReduced() async throws {
+    var controller = CharacterController()
+    controller.state = .sliding
+
+    #expect(controller.controlMultiplier == 0.2)
+}
+
+@Test func slopeStepDeterminism() async throws {
+    func runSlopeSimulation() -> EntityState {
+        var world = WorldState(parameters: .init(
+            fixedTimeStep: SimTime.seconds(0.016),
+            gravity: SimVec3(x: 0, y: -10, z: 0)
+        ))
+
+        // Add a sloped static solid
+        world.collisionSpace.addStaticSolid(
+            AxisAlignedBounds(center: SimVec3(x: 0, y: 0, z: 0), halfExtents: SimVec3(x: 10, y: 0.5, z: 10)),
+            restitution: 0.0
+        )
+
+        var entity = spawnDynamicEntity(id: 1, position: SimVec3(x: 0, y: 1, z: 0), velocity: .zero)
+        entity.entityState.characterController = CharacterController(
+            parameters: .init(
+                walkSpeed: 5.0,
+                maxSlopeAngle: .pi / 4,
+                maxStepHeight: 0.3,
+                groundSnapDistance: 0.2,
+                slideSpeedMultiplier: 1.5
+            )
+        )
+        world.upsert(entity: entity)
+
+        var system = MovementSystem()
+
+        for tick in 0..<120 {
+            world.modifyEntity(withID: 1) { entity in
+                // Move forward for first 60 ticks
+                if tick < 60 {
+                    entity.entityState.characterController?.movementInput = SimVec2(x: 0, y: 1)
+                } else {
+                    entity.entityState.characterController?.movementInput = .zero
+                }
+            }
+            system.step(world: &world)
+            world.advanceTick()
+        }
+
+        return world.entity(withID: 1)!.entityState
+    }
+
+    let result1 = runSlopeSimulation()
+    let result2 = runSlopeSimulation()
+
+    #expect(result1 == result2)
+}
