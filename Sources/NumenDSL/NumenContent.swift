@@ -140,6 +140,9 @@ public struct EntityModifiers: Sendable, Equatable {
     // Lifecycle (Phase 10.6)
     public var lifecycle: LifecycleModifiers?
 
+    // Animation (Phase 12.5)
+    public var animation: AnimationModifiers?
+
     public init() {}
 }
 
