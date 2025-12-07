@@ -42,7 +42,60 @@ public struct SimulationModifiers: Sendable, Equatable {
     /// The actual closure is stored separately due to Sendable constraints.
     public var tickCallbackID: TickCallbackID?
 
+    /// Character controller configuration (if this entity uses a character controller).
+    public var characterController: CharacterControllerConfiguration?
+
     public init() {}
+}
+
+/// Configuration for character controller behavior.
+/// This is the DSL-side representation that gets converted to a CharacterController.
+public struct CharacterControllerConfiguration: Sendable, Equatable {
+    /// Base horizontal movement speed (units per second).
+    public var walkSpeed: Float
+
+    /// Sprint movement speed (units per second).
+    public var runSpeed: Float
+
+    /// How quickly the character accelerates to target speed.
+    public var acceleration: Float
+
+    /// How quickly the character decelerates to stop.
+    public var deceleration: Float
+
+    /// Multiplier for movement control while airborne (0.0 to 1.0).
+    public var airControl: Float
+
+    /// How fast the character can rotate to face movement direction (radians per second).
+    public var turnSpeed: Float
+
+    /// Slope angle threshold in radians for sliding.
+    public var maxSlopeAngle: Float
+
+    /// Whether movement input is interpreted relative to camera facing direction.
+    public var cameraRelativeMovement: Bool
+
+    public init(
+        walkSpeed: Float = 5.0,
+        runSpeed: Float = 10.0,
+        acceleration: Float = 50.0,
+        deceleration: Float = 50.0,
+        airControl: Float = 0.3,
+        turnSpeed: Float = 10.0,
+        maxSlopeAngle: Float = .pi / 4,
+        cameraRelativeMovement: Bool = true
+    ) {
+        self.walkSpeed = walkSpeed
+        self.runSpeed = runSpeed
+        self.acceleration = acceleration
+        self.deceleration = deceleration
+        self.airControl = airControl
+        self.turnSpeed = turnSpeed
+        self.maxSlopeAngle = maxSlopeAngle
+        self.cameraRelativeMovement = cameraRelativeMovement
+    }
+
+    public static let `default` = CharacterControllerConfiguration()
 }
 
 /// Collision shape types for entities.
@@ -185,6 +238,69 @@ extension EntityModifiable {
         withDescriptor { descriptor in
             ensureSimulation(&descriptor)
             descriptor.modifiers.simulation?.gravityScale = scale
+        }
+    }
+
+    /// Add a character controller to this entity with default parameters.
+    /// Enables acceleration-based movement with ground/air state handling.
+    ///
+    /// Usage:
+    /// ```swift
+    /// Model(named: "Character")
+    ///     .simulatable()
+    ///     .characterController()
+    ///     .collider(.capsule(radius: 0.3, height: 1.8))
+    /// ```
+    public func characterController() -> Self {
+        withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.characterController = .default
+        }
+    }
+
+    /// Add a character controller with custom parameters.
+    ///
+    /// Usage:
+    /// ```swift
+    /// Model(named: "Character")
+    ///     .simulatable()
+    ///     .characterController(
+    ///         walkSpeed: 5,
+    ///         runSpeed: 10,
+    ///         acceleration: 50,
+    ///         airControl: 0.3
+    ///     )
+    /// ```
+    public func characterController(
+        walkSpeed: Float = 5.0,
+        runSpeed: Float = 10.0,
+        acceleration: Float = 50.0,
+        deceleration: Float = 50.0,
+        airControl: Float = 0.3,
+        turnSpeed: Float = 10.0,
+        maxSlopeAngle: Float = .pi / 4,
+        cameraRelativeMovement: Bool = true
+    ) -> Self {
+        withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.characterController = CharacterControllerConfiguration(
+                walkSpeed: walkSpeed,
+                runSpeed: runSpeed,
+                acceleration: acceleration,
+                deceleration: deceleration,
+                airControl: airControl,
+                turnSpeed: turnSpeed,
+                maxSlopeAngle: maxSlopeAngle,
+                cameraRelativeMovement: cameraRelativeMovement
+            )
+        }
+    }
+
+    /// Add a character controller with a pre-built configuration.
+    public func characterController(_ config: CharacterControllerConfiguration) -> Self {
+        withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.characterController = config
         }
     }
 }

@@ -61,12 +61,28 @@ public struct MovementSystem: Sendable {
             groundContacts: &groundContacts
         )
 
-        // Apply ground state to motions
+        // Apply ground state to motions and update character controller state
         for index in motions.indices {
+            let isGrounded: Bool
+            let groundNormal: SimVec3?
+
             if let contact = groundContacts[motions[index].entityID] {
                 motions[index].state.kinematics.isGrounded = true
                 motions[index].state.kinematics.groundNormal = contact.normal
                 motions[index].state.kinematics.groundEntityID = contact.entityID
+                isGrounded = true
+                groundNormal = contact.normal
+            } else {
+                isGrounded = false
+                groundNormal = nil
+            }
+
+            // Update character controller movement state based on ground detection
+            if motions[index].state.characterController != nil {
+                motions[index].state.characterController?.updateState(
+                    isGrounded: isGrounded,
+                    groundNormal: groundNormal
+                )
             }
         }
 
@@ -135,6 +151,12 @@ private extension MovementSystem {
         gravity: SimVec3,
         parameters: InputApplication.Parameters
     ) {
+        // Use character controller integration if present
+        if state.characterController != nil {
+            integrateCharacterController(&state, deltaSeconds: deltaSeconds, gravity: gravity, parameters: parameters)
+            return
+        }
+
         var kinematics = state.kinematics
 
         // Get per-entity gravity scale (default 1.0 if not set)
@@ -169,6 +191,85 @@ private extension MovementSystem {
         kinematics.linearAcceleration = .zero
         state.transform.position = state.transform.position + velocity * deltaSeconds
         state.kinematics = kinematics
+    }
+
+    /// Integrate movement for entities with a character controller.
+    /// Uses acceleration-based movement toward target velocity.
+    func integrateCharacterController(
+        _ state: inout EntityState,
+        deltaSeconds: Float,
+        gravity: SimVec3,
+        parameters: InputApplication.Parameters
+    ) {
+        guard var controller = state.characterController else { return }
+        var kinematics = state.kinematics
+
+        // Update character controller's target velocity from input
+        controller.updateTargetVelocity()
+
+        // Get per-entity gravity scale (default 1.0 if not set)
+        let gravityScale = state.attributes.value(for: Self.gravityScaleKey)?.current ?? 1.0
+
+        // Apply gravity to vertical velocity
+        var velocity = kinematics.linearVelocity
+        velocity.y += gravity.y * gravityScale * deltaSeconds
+
+        // Get current horizontal velocity
+        let currentHorizontal = SimVec3(x: velocity.x, y: 0, z: velocity.z)
+        let targetHorizontal = controller.targetVelocity
+
+        // Calculate horizontal velocity change using acceleration/deceleration
+        let newHorizontal: SimVec3
+        if targetHorizontal.x == 0 && targetHorizontal.z == 0 {
+            // Decelerating to stop
+            let decel = controller.effectiveDeceleration * deltaSeconds
+            let currentSpeed = currentHorizontal.length
+            if currentSpeed <= decel {
+                newHorizontal = .zero
+            } else {
+                let direction = currentHorizontal * (1.0 / currentSpeed)
+                newHorizontal = direction * (currentSpeed - decel)
+            }
+        } else {
+            // Accelerating toward target
+            let delta = targetHorizontal - currentHorizontal
+            let deltaLength = delta.length
+            let maxChange = controller.effectiveAcceleration * deltaSeconds
+
+            if deltaLength <= maxChange {
+                newHorizontal = targetHorizontal
+            } else {
+                let direction = delta * (1.0 / deltaLength)
+                newHorizontal = currentHorizontal + direction * maxChange
+            }
+        }
+
+        // Combine horizontal and vertical
+        velocity = SimVec3(x: newHorizontal.x, y: velocity.y, z: newHorizontal.z)
+
+        // Clamp horizontal speed to configured max
+        let maxSpeed = controller.isSprinting
+            ? controller.parameters.runSpeed
+            : controller.parameters.walkSpeed
+        let planar = SimVec3(x: velocity.x, y: 0, z: velocity.z)
+            .clampedMagnitude(maxLength: maxSpeed)
+        velocity = SimVec3(x: planar.x, y: velocity.y, z: planar.z)
+
+        // Update entity rotation to face movement direction
+        if controller.parameters.turnSpeed > 0 && (controller.targetVelocity.x != 0 || controller.targetVelocity.z != 0) {
+            let currentYaw = state.transform.rotation.radians
+            let targetYaw = controller.targetYaw
+            let maxTurn = controller.parameters.turnSpeed * deltaSeconds
+            let newYaw = SimMath.moveTowardAngle(currentYaw, targetYaw, maxDelta: maxTurn)
+            state.transform.rotation = SimAngle(radians: newYaw)
+        }
+
+        // Update kinematics
+        kinematics.linearVelocity = velocity
+        kinematics.linearAcceleration = .zero
+        state.transform.position = state.transform.position + velocity * deltaSeconds
+        state.kinematics = kinematics
+        state.characterController = controller
     }
 
     mutating func resolveCollisions(
