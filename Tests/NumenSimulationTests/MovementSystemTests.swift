@@ -114,7 +114,7 @@ import Testing
     #expect((sortedPositions[1] - sortedPositions[0]) > 0.9)
     #expect((sortedPositions[2] - sortedPositions[1]) > 0.9)
     for entity in entities {
-        #expect(entity.kinematics.linearVelocity.isApproximatelyEqual(to: .zero, tolerance: tolerance))
+        #expect(entity.kinematics.linearVelocity.length < tolerance)
     }
 }
 
@@ -285,7 +285,7 @@ import Testing
     }
 
     for entity in world.orderedEntities {
-        #expect(entity.entityState.kinematics.linearVelocity.isApproximatelyEqual(to: .zero, tolerance: tolerance))
+        #expect(entity.entityState.kinematics.linearVelocity.length < tolerance)
     }
 }
 
