@@ -97,7 +97,8 @@ private extension MovementSystem {
                 resolvedAny = clampToWorldBounds(
                     &motions,
                     worldBounds: worldBounds,
-                    boundsRestitution: space.worldBoundsRestitution
+                    boundsRestitution: space.worldBoundsRestitution,
+                    boundsFriction: space.worldBoundsFriction
                 ) || resolvedAny
             }
             if !space.staticSolids.isEmpty {
@@ -111,7 +112,8 @@ private extension MovementSystem {
     func clampToWorldBounds(
         _ motions: inout [Motion],
         worldBounds: AxisAlignedBounds,
-        boundsRestitution: Float
+        boundsRestitution: Float,
+        boundsFriction: Float
     ) -> Bool {
         let tolerance = SimMath.defaultTolerance
         var resolved = false
@@ -151,11 +153,14 @@ private extension MovementSystem {
             if abs(translation.x) > tolerance || abs(translation.y) > tolerance || abs(translation.z) > tolerance {
                 motions[index].translate(by: translation)
                 let entityRestitution = motions[index].restitution
-                let combinedRestitution = combineRestitution(entityRestitution, boundsRestitution)
-                reflectVelocity(
+                let entityFriction = motions[index].friction
+                let combinedRestitution = combineCoefficent(entityRestitution, boundsRestitution)
+                let combinedFriction = combineCoefficent(entityFriction, boundsFriction)
+                resolveCollisionVelocity(
                     &motions[index].state.kinematics.linearVelocity,
                     separation: translation,
-                    restitution: combinedRestitution
+                    restitution: combinedRestitution,
+                    friction: combinedFriction
                 )
                 bounds = motions[index].bounds ?? bounds
                 resolved = true
@@ -173,11 +178,14 @@ private extension MovementSystem {
                 while let separation = motions[index].bounds?.separationVector(from: solid.bounds) {
                     motions[index].translate(by: separation)
                     let entityRestitution = motions[index].restitution
-                    let combinedRestitution = combineRestitution(entityRestitution, solid.restitution)
-                    reflectVelocity(
+                    let entityFriction = motions[index].friction
+                    let combinedRestitution = combineCoefficent(entityRestitution, solid.restitution)
+                    let combinedFriction = combineCoefficent(entityFriction, solid.friction)
+                    resolveCollisionVelocity(
                         &motions[index].state.kinematics.linearVelocity,
                         separation: separation,
-                        restitution: combinedRestitution
+                        restitution: combinedRestitution,
+                        friction: combinedFriction
                     )
                     resolved = true
                 }
@@ -205,17 +213,22 @@ private extension MovementSystem {
 
                 let lhsRestitution = motions[lhsIndex].restitution
                 let rhsRestitution = motions[rhsIndex].restitution
-                let combinedRestitution = combineRestitution(lhsRestitution, rhsRestitution)
+                let lhsFriction = motions[lhsIndex].friction
+                let rhsFriction = motions[rhsIndex].friction
+                let combinedRestitution = combineCoefficent(lhsRestitution, rhsRestitution)
+                let combinedFriction = combineCoefficent(lhsFriction, rhsFriction)
 
-                reflectVelocity(
+                resolveCollisionVelocity(
                     &motions[lhsIndex].state.kinematics.linearVelocity,
                     separation: halfSeparation,
-                    restitution: combinedRestitution
+                    restitution: combinedRestitution,
+                    friction: combinedFriction
                 )
-                reflectVelocity(
+                resolveCollisionVelocity(
                     &motions[rhsIndex].state.kinematics.linearVelocity,
                     separation: halfSeparation * -1,
-                    restitution: combinedRestitution
+                    restitution: combinedRestitution,
+                    friction: combinedFriction
                 )
                 resolved = true
             }
@@ -224,15 +237,21 @@ private extension MovementSystem {
         return resolved
     }
 
-    /// Combines two restitution values using geometric mean: sqrt(a * b)
-    func combineRestitution(_ a: Float, _ b: Float) -> Float {
+    /// Combines two coefficient values using geometric mean: sqrt(a * b)
+    func combineCoefficent(_ a: Float, _ b: Float) -> Float {
         Foundation.sqrt(a * b)
     }
 
-    /// Reflects velocity along the collision normal, scaled by restitution.
+    /// Resolves velocity during collision, applying restitution to normal component
+    /// and friction to tangential component.
     /// The separation vector points in the direction we moved out of collision,
     /// which is the collision normal direction.
-    func reflectVelocity(_ velocity: inout SimVec3, separation: SimVec3, restitution: Float) {
+    func resolveCollisionVelocity(
+        _ velocity: inout SimVec3,
+        separation: SimVec3,
+        restitution: Float,
+        friction: Float
+    ) {
         let tolerance = SimMath.defaultTolerance
         let separationLength = separation.length
         guard separationLength > tolerance else { return }
@@ -244,27 +263,36 @@ private extension MovementSystem {
         // v_normal = dot(v, n) * n
         let vDotN = velocity.x * normal.x + velocity.y * normal.y + velocity.z * normal.z
 
-        // Skip if velocity has no component in the collision direction
-        // (entity moving purely tangentially or already stationary in that axis)
-        guard abs(vDotN) > tolerance else { return }
-
         let vNormal = normal * vDotN
         let vTangent = velocity - vNormal
 
-        // Reflect normal component: v_normal_new = -v_normal * restitution
-        // This works for both cases:
-        // - vDotN < 0: moving into surface -> reflects to positive (bounce away)
-        // - vDotN > 0: tunneled through -> reflects to negative (corrects direction)
-        let vNormalNew = vNormal * -restitution
+        // Apply restitution to normal component if there's meaningful normal velocity
+        let vNormalNew: SimVec3
+        if abs(vDotN) > tolerance {
+            // Reflect normal component: v_normal_new = -v_normal * restitution
+            // This works for both cases:
+            // - vDotN < 0: moving into surface -> reflects to positive (bounce away)
+            // - vDotN > 0: tunneled through -> reflects to negative (corrects direction)
+            vNormalNew = vNormal * -restitution
+        } else {
+            vNormalNew = vNormal
+        }
 
-        // Result: v_new = v_normal_new + v_tangent
-        velocity = vNormalNew + vTangent
+        // Apply friction to tangential component
+        // v_tangent_new = v_tangent * (1 - friction)
+        let vTangentNew = vTangent * (1.0 - friction)
+
+        // Result: v_new = v_normal_new + v_tangent_new
+        velocity = vNormalNew + vTangentNew
     }
 }
 
 private struct Motion {
     /// Key for per-entity restitution (bounciness) attribute.
     private static let restitutionKey = EntityState.AttributeKey(rawValue: "physics.restitution")
+
+    /// Key for per-entity friction attribute.
+    private static let frictionKey = EntityState.AttributeKey(rawValue: "physics.friction")
 
     let entityID: EntityID
     var state: EntityState
@@ -273,6 +301,11 @@ private struct Motion {
     /// Entity's restitution value (default 0.0 if not set).
     var restitution: Float {
         state.attributes.value(for: Self.restitutionKey)?.current ?? 0.0
+    }
+
+    /// Entity's friction value (default 0.5 if not set).
+    var friction: Float {
+        state.attributes.value(for: Self.frictionKey)?.current ?? 0.5
     }
 
     init(entityID: EntityID, state: EntityState) {

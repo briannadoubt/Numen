@@ -673,7 +673,8 @@ import Testing
     var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), gravity: .zero))
     world.collisionSpace.setWorldBounds(
         AxisAlignedBounds(center: .zero, halfExtents: SimVec3(x: 10, y: 10, z: 10)),
-        restitution: 1.0
+        restitution: 1.0,
+        friction: 0.0  // No friction to preserve tangential velocity
     )
 
     let entityID: EntityID = 207
@@ -687,6 +688,10 @@ import Testing
         EntityState.AttributeValue(current: 1.0, minimum: 0, maximum: 10),
         for: EntityState.AttributeKey(rawValue: "physics.restitution")
     )
+    entity.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 0.0, minimum: 0, maximum: 1),
+        for: EntityState.AttributeKey(rawValue: "physics.friction")
+    )
     world.upsert(entity: entity)
 
     var system = MovementSystem()
@@ -697,6 +702,206 @@ import Testing
     #expect(updated.kinematics.linearVelocity.x < 0)
     // Y velocity should be preserved (tangential to collision)
     #expect(abs(updated.kinematics.linearVelocity.y - 5) < tolerance)
+}
+
+// MARK: - Friction Tests
+
+@Test func zeroFrictionPreservesTangentialVelocity() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), gravity: .zero))
+    world.collisionSpace.addStaticSolid(
+        AxisAlignedBounds(center: SimVec3(x: 0, y: -1, z: 0), halfExtents: SimVec3(x: 5, y: 0.5, z: 5)),
+        restitution: 0.0,
+        friction: 0.0  // Ice surface
+    )
+
+    let entityID: EntityID = 300
+    // Entity sliding on floor with horizontal velocity (starts close to solid)
+    var entity = spawnDynamicEntity(
+        id: entityID,
+        position: SimVec3(x: 0, y: 0, z: 0),  // Bottom at -0.5, on top of solid
+        velocity: SimVec3(x: 10, y: -5, z: 0)  // Moving right and falling
+    )
+    entity.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 0.0, minimum: 0, maximum: 1),
+        for: EntityState.AttributeKey(rawValue: "physics.friction")
+    )
+    world.upsert(entity: entity)
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    // Y velocity zeroed (normal component, zero restitution)
+    #expect(abs(updated.kinematics.linearVelocity.y) < tolerance)
+    // X velocity preserved (tangential, zero friction)
+    #expect(abs(updated.kinematics.linearVelocity.x - 10) < tolerance)
+}
+
+@Test func fullFrictionStopsTangentialVelocity() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), gravity: .zero))
+    world.collisionSpace.addStaticSolid(
+        AxisAlignedBounds(center: SimVec3(x: 0, y: -1, z: 0), halfExtents: SimVec3(x: 5, y: 0.5, z: 5)),
+        restitution: 0.0,
+        friction: 1.0  // Maximum friction
+    )
+
+    let entityID: EntityID = 301
+    // Entity sliding on floor with horizontal velocity (starts close to solid)
+    var entity = spawnDynamicEntity(
+        id: entityID,
+        position: SimVec3(x: 0, y: 0, z: 0),  // Bottom at -0.5, on top of solid
+        velocity: SimVec3(x: 10, y: -5, z: 0)
+    )
+    entity.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 1.0, minimum: 0, maximum: 1),
+        for: EntityState.AttributeKey(rawValue: "physics.friction")
+    )
+    world.upsert(entity: entity)
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    // Both components should be stopped
+    #expect(abs(updated.kinematics.linearVelocity.y) < tolerance)
+    #expect(abs(updated.kinematics.linearVelocity.x) < tolerance)
+}
+
+@Test func combinedFrictionUsesGeometricMean() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), gravity: .zero))
+    // Floor with friction 0.5
+    world.collisionSpace.addStaticSolid(
+        AxisAlignedBounds(center: SimVec3(x: 0, y: -1, z: 0), halfExtents: SimVec3(x: 5, y: 0.5, z: 5)),
+        restitution: 0.0,
+        friction: 0.5
+    )
+
+    let entityID: EntityID = 302
+    // Entity with friction 0.5 → combined = sqrt(0.5 * 0.5) = 0.5
+    var entity = spawnDynamicEntity(
+        id: entityID,
+        position: SimVec3(x: 0, y: 0, z: 0),  // Bottom at -0.5, on top of solid
+        velocity: SimVec3(x: 10, y: -5, z: 0)
+    )
+    entity.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 0.5, minimum: 0, maximum: 1),
+        for: EntityState.AttributeKey(rawValue: "physics.friction")
+    )
+    world.upsert(entity: entity)
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    // v_tangent_new = v_tangent * (1 - friction) = 10 * 0.5 = 5
+    #expect(abs(updated.kinematics.linearVelocity.x - 5) < tolerance)
+}
+
+@Test func frictionAndRestitutionWorkTogether() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), gravity: .zero))
+    // Floor with restitution 1.0 and friction 0.5
+    world.collisionSpace.addStaticSolid(
+        AxisAlignedBounds(center: SimVec3(x: 0, y: -1, z: 0), halfExtents: SimVec3(x: 5, y: 0.5, z: 5)),
+        restitution: 1.0,  // Perfect bounce
+        friction: 0.5
+    )
+
+    let entityID: EntityID = 303
+    // Entity at y=0.1 so it penetrates floor after moving down
+    var entity = spawnDynamicEntity(
+        id: entityID,
+        position: SimVec3(x: 0, y: 0.1, z: 0),
+        velocity: SimVec3(x: 10, y: -10, z: 0)  // Moving right and down
+    )
+    entity.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 1.0, minimum: 0, maximum: 10),
+        for: EntityState.AttributeKey(rawValue: "physics.restitution")
+    )
+    entity.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 0.5, minimum: 0, maximum: 1),
+        for: EntityState.AttributeKey(rawValue: "physics.friction")
+    )
+    world.upsert(entity: entity)
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    // Y velocity should bounce back (restitution 1.0)
+    #expect(updated.kinematics.linearVelocity.y > 0)
+    // X velocity should be halved by friction (combined friction = 0.5)
+    #expect(abs(updated.kinematics.linearVelocity.x - 5) < tolerance)
+}
+
+@Test func wallFrictionSlowsVerticalSlide() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), gravity: .zero))
+    world.collisionSpace.setWorldBounds(
+        AxisAlignedBounds(center: .zero, halfExtents: SimVec3(x: 10, y: 10, z: 10)),
+        restitution: 0.0,
+        friction: 0.5  // Wall friction
+    )
+
+    let entityID: EntityID = 304
+    var entity = spawnDynamicEntity(
+        id: entityID,
+        position: SimVec3(x: 9, y: 0, z: 0),
+        velocity: SimVec3(x: 20, y: 10, z: 0)  // Moving into wall + sliding up
+    )
+    entity.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 0.5, minimum: 0, maximum: 1),
+        for: EntityState.AttributeKey(rawValue: "physics.friction")
+    )
+    world.upsert(entity: entity)
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    // X velocity should be stopped (zero restitution)
+    #expect(abs(updated.kinematics.linearVelocity.x) < tolerance)
+    // Y velocity should be halved (friction 0.5): 10 * 0.5 = 5
+    #expect(abs(updated.kinematics.linearVelocity.y - 5) < tolerance)
+}
+
+@Test func dynamicEntityCollisionUsesFriction() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), gravity: .zero))
+
+    let entity1ID: EntityID = 305
+    let entity2ID: EntityID = 306
+
+    // Two entities colliding head-on with tangential velocity
+    // Positioned close together so they overlap after integration
+    var entity1 = spawnDynamicEntity(
+        id: entity1ID,
+        position: SimVec3(x: 0.3, y: 0, z: 0),
+        velocity: SimVec3(x: -5, y: 5, z: 0)  // Moving left + up (tangential Y)
+    )
+    entity1.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 1.0, minimum: 0, maximum: 1),
+        for: EntityState.AttributeKey(rawValue: "physics.friction")
+    )
+    world.upsert(entity: entity1)
+
+    var entity2 = spawnDynamicEntity(
+        id: entity2ID,
+        position: SimVec3(x: -0.3, y: 0, z: 0),
+        velocity: SimVec3(x: 5, y: 5, z: 0)  // Moving right + up (same Y tangential)
+    )
+    entity2.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 1.0, minimum: 0, maximum: 1),
+        for: EntityState.AttributeKey(rawValue: "physics.friction")
+    )
+    world.upsert(entity: entity2)
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated1 = try #require(world.entity(withID: entity1ID)?.entityState)
+    let updated2 = try #require(world.entity(withID: entity2ID)?.entityState)
+
+    // With full friction, tangential Y components should be zeroed
+    #expect(abs(updated1.kinematics.linearVelocity.y) < tolerance)
+    #expect(abs(updated2.kinematics.linearVelocity.y) < tolerance)
 }
 
 // MARK: - Helpers

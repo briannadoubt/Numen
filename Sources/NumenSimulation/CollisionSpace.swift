@@ -140,13 +140,22 @@ public struct AxisAlignedBounds: Sendable, Codable, Equatable {
 public struct StaticSolid: Sendable, Codable, Equatable {
     public var bounds: AxisAlignedBounds
     public var restitution: Float
+    public var friction: Float
 
     /// Default restitution for static solids.
     public static let defaultRestitution: Float = 0.5
 
-    public init(bounds: AxisAlignedBounds, restitution: Float = Self.defaultRestitution) {
+    /// Default friction for static solids.
+    public static let defaultFriction: Float = 0.5
+
+    public init(
+        bounds: AxisAlignedBounds,
+        restitution: Float = Self.defaultRestitution,
+        friction: Float = Self.defaultFriction
+    ) {
         self.bounds = bounds
         self.restitution = max(0, restitution)
+        self.friction = SimMath.clamp01(friction)
     }
 }
 
@@ -156,25 +165,38 @@ public struct StaticSolid: Sendable, Codable, Equatable {
 public struct CollisionSpace: Sendable, Equatable {
     public var worldBounds: AxisAlignedBounds?
     public var worldBoundsRestitution: Float
+    public var worldBoundsFriction: Float
     public var staticSolids: [StaticSolid]
 
     /// Default restitution for world bounds.
     public static let defaultWorldBoundsRestitution: Float = 0.5
 
+    /// Default friction for world bounds.
+    public static let defaultWorldBoundsFriction: Float = 0.5
+
     public init(
         worldBounds: AxisAlignedBounds? = nil,
         worldBoundsRestitution: Float = Self.defaultWorldBoundsRestitution,
+        worldBoundsFriction: Float = Self.defaultWorldBoundsFriction,
         staticSolids: [StaticSolid] = []
     ) {
         self.worldBounds = worldBounds
         self.worldBoundsRestitution = max(0, worldBoundsRestitution)
+        self.worldBoundsFriction = SimMath.clamp01(worldBoundsFriction)
         self.staticSolids = staticSolids
     }
 
-    public mutating func setWorldBounds(_ bounds: AxisAlignedBounds?, restitution: Float? = nil) {
+    public mutating func setWorldBounds(
+        _ bounds: AxisAlignedBounds?,
+        restitution: Float? = nil,
+        friction: Float? = nil
+    ) {
         worldBounds = bounds
         if let restitution {
             worldBoundsRestitution = max(0, restitution)
+        }
+        if let friction {
+            worldBoundsFriction = SimMath.clamp01(friction)
         }
     }
 
@@ -186,8 +208,12 @@ public struct CollisionSpace: Sendable, Equatable {
         staticSolids.append(solid)
     }
 
-    public mutating func addStaticSolid(_ bounds: AxisAlignedBounds, restitution: Float = StaticSolid.defaultRestitution) {
-        staticSolids.append(StaticSolid(bounds: bounds, restitution: restitution))
+    public mutating func addStaticSolid(
+        _ bounds: AxisAlignedBounds,
+        restitution: Float = StaticSolid.defaultRestitution,
+        friction: Float = StaticSolid.defaultFriction
+    ) {
+        staticSolids.append(StaticSolid(bounds: bounds, restitution: restitution, friction: friction))
     }
 
     public mutating func removeAllStaticSolids(keepingCapacity: Bool = true) {
