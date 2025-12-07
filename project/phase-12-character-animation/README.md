@@ -4,7 +4,7 @@
 Provide ready-to-use character movement components and skeletal animation support. Build on Phase 11 physics essentials to create polished, game-ready character controls.
 
 **Current Status**
-Planning.
+Complete.
 
 **Key Deliverables**
 
@@ -71,6 +71,20 @@ Planning.
 - Animation data structures in NumenCore for networking
 - RealityKit bridge in NumenRealityKit for visualization
 - DSL provides `.characterController()` and `.animated()` modifiers
+
+```
+NumenSimulation                        NumenRealityKit
+┌──────────────────┐                   ┌──────────────────┐
+│  AnimationPlayer │                   │  SkeletonBridge  │
+│  Pose (per tick) │──────────────────▶│  Joint entities  │
+│  Skeleton ref    │                   │  Bone transforms │
+└──────────────────┘                   └──────────────────┘
+        ▲                                       │
+        │                                       ▼
+  Simulation Tick                        RealityKit Update
+        │                                 (interpolated)
+        └───────────────────────────────────────┘
+```
 
 **Milestone Signals**
 - Third-person character moves with polished feel
