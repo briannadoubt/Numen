@@ -102,6 +102,21 @@ public struct CharacterControllerParameters: Sendable, Codable, Equatable {
     /// Higher values make the character slide faster.
     public var slideSpeedMultiplier: Float
 
+    // MARK: - Root Motion Parameters
+
+    /// Whether root motion is enabled for this character.
+    public var rootMotionEnabled: Bool
+
+    /// Blend factor between physics and root motion (0 = physics, 1 = root motion).
+    /// At 0.5, movement is 50% from input and 50% from animation.
+    public var rootMotionBlend: Float
+
+    /// Whether root motion translation is applied.
+    public var rootMotionTranslation: Bool
+
+    /// Whether root motion rotation is applied.
+    public var rootMotionRotation: Bool
+
     public init(
         walkSpeed: Float = 5.0,
         runSpeed: Float = 10.0,
@@ -123,7 +138,11 @@ public struct CharacterControllerParameters: Sendable, Codable, Equatable {
         wallSlideSpeed: Float = 2.0,
         maxStepHeight: Float = 0.3,
         groundSnapDistance: Float = 0.2,
-        slideSpeedMultiplier: Float = 1.5
+        slideSpeedMultiplier: Float = 1.5,
+        rootMotionEnabled: Bool = false,
+        rootMotionBlend: Float = 1.0,
+        rootMotionTranslation: Bool = true,
+        rootMotionRotation: Bool = true
     ) {
         self.walkSpeed = max(0, walkSpeed)
         self.runSpeed = max(0, runSpeed)
@@ -146,6 +165,10 @@ public struct CharacterControllerParameters: Sendable, Codable, Equatable {
         self.maxStepHeight = max(0, maxStepHeight)
         self.groundSnapDistance = max(0, groundSnapDistance)
         self.slideSpeedMultiplier = max(0, slideSpeedMultiplier)
+        self.rootMotionEnabled = rootMotionEnabled
+        self.rootMotionBlend = SimMath.clamp01(rootMotionBlend)
+        self.rootMotionTranslation = rootMotionTranslation
+        self.rootMotionRotation = rootMotionRotation
     }
 
     public static let `default` = CharacterControllerParameters()
@@ -229,6 +252,16 @@ public struct CharacterController: Sendable, Codable, Equatable {
     /// Whether the character is near an edge (for animation hints).
     public var nearEdge: Bool
 
+    // MARK: - Root Motion State
+
+    /// Root motion velocity to blend with physics this frame.
+    /// Set by animation system before movement processing.
+    public var rootMotionVelocity: SimVec3
+
+    /// Root motion rotation delta this frame (yaw in radians).
+    /// Set by animation system before movement processing.
+    public var rootMotionYawDelta: Float
+
     public init(
         parameters: CharacterControllerParameters = .default,
         state: CharacterMovementState = .grounded,
@@ -249,7 +282,9 @@ public struct CharacterController: Sendable, Codable, Equatable {
         groundNormal: SimVec3? = nil,
         slopeAngle: Float = 0,
         shouldApplyGroundSnap: Bool = true,
-        nearEdge: Bool = false
+        nearEdge: Bool = false,
+        rootMotionVelocity: SimVec3 = .zero,
+        rootMotionYawDelta: Float = 0
     ) {
         self.parameters = parameters
         self.state = state
@@ -271,6 +306,8 @@ public struct CharacterController: Sendable, Codable, Equatable {
         self.slopeAngle = slopeAngle
         self.shouldApplyGroundSnap = shouldApplyGroundSnap
         self.nearEdge = nearEdge
+        self.rootMotionVelocity = rootMotionVelocity
+        self.rootMotionYawDelta = rootMotionYawDelta
     }
 
     /// Interpolate between two character controller states for smooth rendering.
@@ -296,7 +333,9 @@ public struct CharacterController: Sendable, Codable, Equatable {
             groundNormal: clamped < 0.5 ? groundNormal : other.groundNormal,
             slopeAngle: slopeAngle + (other.slopeAngle - slopeAngle) * clamped,
             shouldApplyGroundSnap: clamped < 0.5 ? shouldApplyGroundSnap : other.shouldApplyGroundSnap,
-            nearEdge: clamped < 0.5 ? nearEdge : other.nearEdge
+            nearEdge: clamped < 0.5 ? nearEdge : other.nearEdge,
+            rootMotionVelocity: rootMotionVelocity.lerp(to: other.rootMotionVelocity, t: clamped),
+            rootMotionYawDelta: rootMotionYawDelta + (other.rootMotionYawDelta - rootMotionYawDelta) * clamped
         )
     }
 }
@@ -649,6 +688,112 @@ public extension CharacterController {
     /// - Returns: True if the obstacle can be stepped over
     func canStepOver(height: Float) -> Bool {
         height > 0 && height <= parameters.maxStepHeight && state == .grounded
+    }
+}
+
+// MARK: - Root Motion Processing
+
+public extension CharacterController {
+    /// Sets the root motion from an animation delta for this tick.
+    ///
+    /// Call this after extracting root motion from the animation system
+    /// but before movement processing.
+    ///
+    /// - Parameters:
+    ///   - translation: World-space translation delta from animation.
+    ///   - yawDelta: Yaw rotation delta from animation (radians).
+    ///   - deltaTime: Time step in seconds.
+    mutating func setRootMotion(translation: SimVec3, yawDelta: Float, deltaTime: Float) {
+        guard parameters.rootMotionEnabled && deltaTime > 0 else {
+            rootMotionVelocity = .zero
+            rootMotionYawDelta = 0
+            return
+        }
+
+        // Convert translation delta to velocity
+        if parameters.rootMotionTranslation {
+            rootMotionVelocity = translation * (1.0 / deltaTime)
+        } else {
+            rootMotionVelocity = .zero
+        }
+
+        // Store rotation delta
+        if parameters.rootMotionRotation {
+            rootMotionYawDelta = yawDelta
+        } else {
+            rootMotionYawDelta = 0
+        }
+    }
+
+    /// Clears root motion state.
+    /// Call this at the end of the frame after motion has been applied.
+    mutating func clearRootMotion() {
+        rootMotionVelocity = .zero
+        rootMotionYawDelta = 0
+    }
+
+    /// Returns the blended target velocity combining input and root motion.
+    ///
+    /// - Returns: Velocity blended between input-driven and root motion.
+    func blendedTargetVelocity() -> SimVec3 {
+        guard parameters.rootMotionEnabled else {
+            return targetVelocity
+        }
+
+        let blend = parameters.rootMotionBlend
+
+        // At blend 0.0: full physics/input control
+        // At blend 1.0: full root motion
+        if blend <= 0 {
+            return targetVelocity
+        } else if blend >= 1.0 {
+            return rootMotionVelocity
+        } else {
+            // Linear blend between input velocity and root motion velocity
+            return targetVelocity * (1.0 - blend) + rootMotionVelocity * blend
+        }
+    }
+
+    /// Returns the blended target yaw combining input and root motion.
+    ///
+    /// - Returns: Target yaw with root motion rotation applied.
+    func blendedTargetYaw(currentYaw: Float) -> Float {
+        guard parameters.rootMotionEnabled && parameters.rootMotionRotation else {
+            return targetYaw
+        }
+
+        let blend = parameters.rootMotionBlend
+
+        if blend <= 0 {
+            return targetYaw
+        } else if blend >= 1.0 {
+            // Full root motion: apply delta to current yaw
+            return currentYaw + rootMotionYawDelta
+        } else {
+            // Blend: interpolate between input-driven yaw and root motion yaw
+            let inputContribution = targetYaw
+            let rootMotionYaw = currentYaw + rootMotionYawDelta
+            return SimMath.lerpAngle(inputContribution, rootMotionYaw, t: blend)
+        }
+    }
+
+    /// Whether root motion is currently active.
+    var isRootMotionActive: Bool {
+        parameters.rootMotionEnabled && parameters.rootMotionBlend > 0
+    }
+
+    /// Whether root motion should override input for translation.
+    var rootMotionOverridesTranslation: Bool {
+        parameters.rootMotionEnabled &&
+        parameters.rootMotionTranslation &&
+        parameters.rootMotionBlend >= 1.0
+    }
+
+    /// Whether root motion should override input for rotation.
+    var rootMotionOverridesRotation: Bool {
+        parameters.rootMotionEnabled &&
+        parameters.rootMotionRotation &&
+        parameters.rootMotionBlend >= 1.0
     }
 }
 

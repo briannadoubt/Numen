@@ -120,6 +120,20 @@ public struct CharacterControllerConfiguration: Sendable, Equatable {
     /// Multiplier for slide speed on steep slopes.
     public var slideSpeedMultiplier: Float
 
+    // MARK: - Root Motion Parameters
+
+    /// Whether root motion is enabled for this character.
+    public var rootMotionEnabled: Bool
+
+    /// Blend factor between physics and root motion (0 = physics, 1 = root motion).
+    public var rootMotionBlend: Float
+
+    /// Whether root motion translation is applied.
+    public var rootMotionTranslation: Bool
+
+    /// Whether root motion rotation is applied.
+    public var rootMotionRotation: Bool
+
     public init(
         walkSpeed: Float = 5.0,
         runSpeed: Float = 10.0,
@@ -141,7 +155,11 @@ public struct CharacterControllerConfiguration: Sendable, Equatable {
         wallSlideSpeed: Float = 2.0,
         maxStepHeight: Float = 0.3,
         groundSnapDistance: Float = 0.2,
-        slideSpeedMultiplier: Float = 1.5
+        slideSpeedMultiplier: Float = 1.5,
+        rootMotionEnabled: Bool = false,
+        rootMotionBlend: Float = 1.0,
+        rootMotionTranslation: Bool = true,
+        rootMotionRotation: Bool = true
     ) {
         self.walkSpeed = walkSpeed
         self.runSpeed = runSpeed
@@ -164,6 +182,10 @@ public struct CharacterControllerConfiguration: Sendable, Equatable {
         self.maxStepHeight = maxStepHeight
         self.groundSnapDistance = groundSnapDistance
         self.slideSpeedMultiplier = slideSpeedMultiplier
+        self.rootMotionEnabled = rootMotionEnabled
+        self.rootMotionBlend = rootMotionBlend
+        self.rootMotionTranslation = rootMotionTranslation
+        self.rootMotionRotation = rootMotionRotation
     }
 
     public static let `default` = CharacterControllerConfiguration()
@@ -192,7 +214,11 @@ public struct CharacterControllerConfiguration: Sendable, Equatable {
         lhs.wallSlideSpeed == rhs.wallSlideSpeed &&
         lhs.maxStepHeight == rhs.maxStepHeight &&
         lhs.groundSnapDistance == rhs.groundSnapDistance &&
-        lhs.slideSpeedMultiplier == rhs.slideSpeedMultiplier
+        lhs.slideSpeedMultiplier == rhs.slideSpeedMultiplier &&
+        lhs.rootMotionEnabled == rhs.rootMotionEnabled &&
+        lhs.rootMotionBlend == rhs.rootMotionBlend &&
+        lhs.rootMotionTranslation == rhs.rootMotionTranslation &&
+        lhs.rootMotionRotation == rhs.rootMotionRotation
     }
 }
 
@@ -425,6 +451,49 @@ extension EntityModifiable {
         withDescriptor { descriptor in
             ensureSimulation(&descriptor)
             descriptor.modifiers.simulation?.characterController = config
+        }
+    }
+
+    /// Enable root motion with specified options.
+    ///
+    /// Root motion extracts movement from animation data and applies it to the entity.
+    /// This is useful for attacks, climbing, vaulting, and other animation-driven movement.
+    ///
+    /// Usage:
+    /// ```swift
+    /// Model(named: "Character")
+    ///     .characterController()
+    ///     .rootMotion(enabled: true)
+    /// ```
+    public func rootMotion(
+        enabled: Bool = true,
+        translation: Bool = true,
+        rotation: Bool = true
+    ) -> Self {
+        withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.characterController?.rootMotionEnabled = enabled
+            descriptor.modifiers.simulation?.characterController?.rootMotionTranslation = translation
+            descriptor.modifiers.simulation?.characterController?.rootMotionRotation = rotation
+        }
+    }
+
+    /// Set the blend factor between physics/input and root motion.
+    ///
+    /// - Parameter blend: 0.0 = pure physics/input, 1.0 = pure root motion.
+    ///   Values in between provide a smooth blend.
+    ///
+    /// Usage:
+    /// ```swift
+    /// Model(named: "Character")
+    ///     .characterController()
+    ///     .rootMotion(enabled: true)
+    ///     .rootMotionBlend(0.8)  // 80% animation, 20% input
+    /// ```
+    public func rootMotionBlend(_ blend: Float) -> Self {
+        withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.characterController?.rootMotionBlend = SimMath.clamp01(blend)
         }
     }
 }
