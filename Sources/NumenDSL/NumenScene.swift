@@ -154,6 +154,26 @@ public struct NumenScene: Sendable {
         return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
     }
 
+    /// Enable or disable physics debug visualization.
+    ///
+    /// When enabled, renders collision bounds, velocity vectors, contact points,
+    /// and ground state indicators.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene {
+    ///     Sphere(radius: 0.3)
+    ///         .simulatable()
+    ///     Ground(size: 10)
+    /// }
+    /// .debugPhysics(true)
+    /// ```
+    public func debugPhysics(_ enabled: Bool = true) -> NumenScene {
+        var modified = sceneModifiers
+        modified.showsPhysicsDebug = enabled
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
     // MARK: - Compilation
 
     /// Compile the scene into a collected representation.
@@ -167,6 +187,7 @@ public struct NumenScene: Sendable {
         collector.configuration.camera = sceneModifiers.camera
         collector.configuration.gravity = sceneModifiers.gravity
         collector.configuration.worldBounds = sceneModifiers.worldBounds
+        collector.configuration.showsPhysicsDebug = sceneModifiers.showsPhysicsDebug
 
         // Collect all entities from content group
         contentGroup.collect(into: &collector)
@@ -192,6 +213,11 @@ public struct NumenScene: Sendable {
             ),
             networking: NetworkConfiguration(
                 authorityMode: compiled.configuration.authority
+            ),
+            renderer: RealityKitHookConfiguration(
+                visuals: VisualOverlayConfiguration(
+                    showsPhysicsDebug: compiled.configuration.showsPhysicsDebug
+                )
             )
         )
     }
@@ -206,6 +232,7 @@ private struct SceneModifiers: Sendable {
     var gravity: SimVec3 = SimVec3(x: 0, y: -9.81, z: 0)
     var worldBounds: WorldBoundsConfiguration?
     var sceneTickCallbackID: SceneTickCallbackID?
+    var showsPhysicsDebug: Bool = false
 }
 
 /// The result of compiling a `NumenScene`.
