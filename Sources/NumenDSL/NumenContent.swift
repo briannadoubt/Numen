@@ -164,6 +164,9 @@ public struct SceneConfiguration: Sendable {
     /// World bounds for collision. Entities are constrained within these bounds.
     public var worldBounds: WorldBoundsConfiguration?
 
+    /// Whether to show physics debug visualization (collision bounds, velocity arrows, etc.).
+    public var showsPhysicsDebug: Bool = false
+
     public init() {}
 }
 
