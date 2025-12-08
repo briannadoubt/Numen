@@ -1,3 +1,4 @@
+#if canImport(RealityKit)
 import Foundation
 import NumenCore
 import NumenSimulation
@@ -176,3 +177,4 @@ public final class NumenRKRenderer: @unchecked Sendable {
         pendingScenePreparation = false
     }
 }
+#endif
