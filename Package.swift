@@ -6,6 +6,77 @@ let warningsAsErrors: [SwiftSetting] = [
     .treatAllWarnings(as: .error, .when(configuration: .debug))
 ]
 
+// Platform-specific targets - NumenRealityKit and NumenDSL require Apple platforms
+#if os(macOS) || os(iOS) || os(tvOS) || os(visionOS) || os(watchOS)
+let appleOnlyTargets: [Target] = [
+    .target(
+        name: "NumenRealityKit",
+        dependencies: [
+            "NumenCore",
+            "NumenSimulation",
+            "NumenRuntime"
+        ],
+        exclude: ["README.md"],
+        swiftSettings: warningsAsErrors
+    ),
+    .target(
+        name: "NumenDSL",
+        dependencies: [
+            "NumenCore",
+            "NumenSimulation",
+            "NumenRuntime",
+            "NumenRealityKit"
+        ],
+        swiftSettings: warningsAsErrors
+    ),
+    .testTarget(
+        name: "NumenRealityKitTests",
+        dependencies: ["NumenRealityKit", "NumenSimulation"],
+        swiftSettings: warningsAsErrors
+    ),
+    .testTarget(
+        name: "NumenDSLTests",
+        dependencies: ["NumenDSL"],
+        swiftSettings: warningsAsErrors
+    ),
+]
+
+let numenUmbrellaTarget: [Target] = [
+    .target(
+        name: "Numen",
+        dependencies: [
+            "NumenCore",
+            "NumenNetwork",
+            "NumenRealityKit",
+            "NumenRuntime",
+            "NumenSimulation",
+        ],
+        exclude: ["README.md"],
+        swiftSettings: warningsAsErrors
+    ),
+    .testTarget(
+        name: "NumenIntegrationTests",
+        dependencies: ["Numen"],
+        swiftSettings: warningsAsErrors
+    ),
+]
+
+let numenLibraryProducts: [Product] = [
+    .library(
+        name: "Numen",
+        targets: ["Numen"]
+    ),
+    .library(
+        name: "NumenDSL",
+        targets: ["NumenDSL"]
+    ),
+]
+#else
+let appleOnlyTargets: [Target] = []
+let numenUmbrellaTarget: [Target] = []
+let numenLibraryProducts: [Product] = []
+#endif
+
 let package = Package(
     name: "Numen",
     platforms: [
@@ -15,18 +86,30 @@ let package = Package(
         .visionOS(.v26),
         .macCatalyst(.v26),
     ],
-    products: [
+    products: numenLibraryProducts + [
         .library(
-            name: "Numen",
-            targets: ["Numen"]
+            name: "NumenCore",
+            targets: ["NumenCore"]
         ),
         .library(
-            name: "NumenDSL",
-            targets: ["NumenDSL"]
+            name: "NumenSimulation",
+            targets: ["NumenSimulation"]
+        ),
+        .library(
+            name: "NumenNetwork",
+            targets: ["NumenNetwork"]
+        ),
+        .library(
+            name: "NumenRuntime",
+            targets: ["NumenRuntime"]
         ),
         .library(
             name: "NumenNetworkVapor",
             targets: ["NumenNetworkVapor"]
+        ),
+        .library(
+            name: "AxisCore",
+            targets: ["AxisCore"]
         ),
         .executable(
             name: "NumenServer",
@@ -34,10 +117,6 @@ let package = Package(
         ),
     ],
     dependencies: [
-        .package(
-            url: "https://github.com/briannadoubt/Axis.git",
-            exact: "0.1.0"
-        ),
         .package(
             url: "https://github.com/apple/swift-log.git",
             exact: "1.5.4"
@@ -48,22 +127,16 @@ let package = Package(
         )
     ],
     targets: [
+        // Local AxisCore implementation (cross-platform)
         .target(
-            name: "Numen",
-            dependencies: [
-                "NumenCore",
-                "NumenNetwork",
-                "NumenRealityKit",
-                "NumenRuntime",
-                "NumenSimulation",
-            ],
-            exclude: ["README.md"],
+            name: "AxisCore",
+            dependencies: [],
             swiftSettings: warningsAsErrors
         ),
         .target(
             name: "NumenCore",
             dependencies: [
-                .product(name: "AxisCore", package: "Axis")
+                "AxisCore"
             ],
             exclude: ["README.md"],
             swiftSettings: warningsAsErrors
@@ -72,7 +145,7 @@ let package = Package(
             name: "NumenSimulation",
             dependencies: [
                 "NumenCore",
-                .product(name: "AxisCore", package: "Axis")
+                "AxisCore"
             ],
             exclude: ["README.md"],
             swiftSettings: warningsAsErrors
@@ -106,26 +179,6 @@ let package = Package(
             exclude: ["README.md"],
             swiftSettings: warningsAsErrors
         ),
-        .target(
-            name: "NumenRealityKit",
-            dependencies: [
-                "NumenCore",
-                "NumenSimulation",
-                "NumenRuntime"
-            ],
-            exclude: ["README.md"],
-            swiftSettings: warningsAsErrors
-        ),
-        .target(
-            name: "NumenDSL",
-            dependencies: [
-                "NumenCore",
-                "NumenSimulation",
-                "NumenRuntime",
-                "NumenRealityKit"
-            ],
-            swiftSettings: warningsAsErrors
-        ),
         .executableTarget(
             name: "NumenServer",
             dependencies: [
@@ -140,7 +193,7 @@ let package = Package(
         ),
         .testTarget(
             name: "NumenCoreTests",
-            dependencies: ["NumenCore"],
+            dependencies: ["NumenCore", "AxisCore"],
             swiftSettings: warningsAsErrors
         ),
         .testTarget(
@@ -149,11 +202,6 @@ let package = Package(
             resources: [
                 .process("Resources")
             ],
-            swiftSettings: warningsAsErrors
-        ),
-        .testTarget(
-            name: "NumenRealityKitTests",
-            dependencies: ["NumenRealityKit", "NumenSimulation"],
             swiftSettings: warningsAsErrors
         ),
         .testTarget(
@@ -184,16 +232,6 @@ let package = Package(
             dependencies: ["NumenServer", "NumenRuntime", "NumenSimulation"],
             swiftSettings: warningsAsErrors
         ),
-        .testTarget(
-            name: "NumenIntegrationTests",
-            dependencies: ["Numen"],
-            swiftSettings: warningsAsErrors
-        ),
-        .testTarget(
-            name: "NumenDSLTests",
-            dependencies: ["NumenDSL"],
-            swiftSettings: warningsAsErrors
-        ),
-    ],
+    ] + appleOnlyTargets + numenUmbrellaTarget,
     swiftLanguageModes: [.v6]
 )

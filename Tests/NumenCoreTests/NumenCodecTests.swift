@@ -62,7 +62,8 @@ private func sampleSnapshot() -> WorldSnapshot {
     let command = samplePlayerCommand()
     let encoded = try NumenCodec.Binary.encode(command, kind: .playerCommand)
     let hex = encoded.hexString
-    let expectedHex = "4E4D554E01000002000000005A00000001070000002100000000000000A0252600000000000000003F000080BE000000BF3333B33E05000126FB995EFC7748E58FEF592CF1A6D38208006B6579626F61726406006B65795F3236000000000000E83F0000000000404540"
+    // Note: The identifier "key_13" corresponds to KeyboardKey.w in the local AxisCore implementation
+    let expectedHex = "4E4D554E01000002000000005A00000001070000002100000000000000A0252600000000000000003F000080BE000000BF3333B33E05000126FB995EFC7748E58FEF592CF1A6D38208006B6579626F61726406006B65795F3133000000000000E83F0000000000404540"
     #expect(hex == expectedHex)
 
     let decoded: PlayerCommand = try NumenCodec.Binary.decode(encoded, as: .playerCommand)

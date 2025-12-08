@@ -166,7 +166,7 @@ struct HeadlessServerHarness {
         }
         #elseif canImport(Glibc)
         var usage = rusage()
-        if getrusage(RUSAGE_SELF, &usage) == 0 {
+        if getrusage(__rusage_who_t(RUSAGE_SELF.rawValue), &usage) == 0 {
             return UInt64(usage.ru_maxrss) * 1024 // kilobytes -> bytes
         }
         #endif

@@ -26,7 +26,7 @@ public actor ReplayRecorder {
 
         let identifier = UUID()
         let file = directory.appendingPathComponent("replay-\(identifier.uuidString).\(ReplayCaptureCodec.fileExtension)")
-        FileManager.default.createFile(atPath: file.path, contents: nil)
+        _ = FileManager.default.createFile(atPath: file.path, contents: nil)
 
         self.storageURL = file
         self.metadata = ReplayCaptureMetadata(
