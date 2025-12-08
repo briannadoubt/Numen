@@ -21,7 +21,15 @@ public final class DSLEntityProvider: RealityKitEntityProviding {
     /// Tracks animation start times for continuous animations.
     private var animationStartTimes: [EntityID: Date] = [:]
 
+    /// Optional hybrid physics manager for RealityKit physics integration.
+    public var hybridPhysicsManager: HybridPhysicsManager?
+
     public init() {}
+
+    /// Initialize with a hybrid physics manager for RealityKit physics integration.
+    public init(hybridPhysicsManager: HybridPhysicsManager?) {
+        self.hybridPhysicsManager = hybridPhysicsManager
+    }
 
     /// Register descriptors from a compiled scene.
     public func registerDescriptors(_ descriptors: [EntityDescriptor]) {
@@ -55,7 +63,25 @@ public final class DSLEntityProvider: RealityKitEntityProviding {
             animationStartTimes[descriptor.id] = Date()
         }
 
+        // Register with hybrid physics manager if available
+        if let hybridManager = hybridPhysicsManager {
+            let physicsMode = convertPhysicsMode(descriptor.modifiers.simulation?.physicsMode)
+            hybridManager.register(entity, for: state.entity, mode: physicsMode)
+        }
+
         return entity
+    }
+
+    /// Convert DSL physics mode to RealityKit physics mode.
+    private func convertPhysicsMode(_ dslMode: DSLPhysicsMode?) -> PhysicsMode {
+        switch dslMode {
+        case .simulated, .none:
+            return .simulated
+        case .visualOnly:
+            return .visualOnly
+        case .static:
+            return .static
+        }
     }
 
     public func updateEntity(_ entity: Entity, for state: WorldSnapshot.EntityState) {

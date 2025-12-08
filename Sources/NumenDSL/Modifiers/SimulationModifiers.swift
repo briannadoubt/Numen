@@ -2,11 +2,29 @@ import Foundation
 import NumenCore
 import NumenSimulation
 
+/// Defines how an entity participates in the physics system.
+public enum DSLPhysicsMode: String, Sendable, Codable, Hashable {
+    /// Entity is authoritative in NumenSimulation. Drives a RealityKit kinematic body.
+    /// Physics is deterministic and affects gameplay.
+    case simulated
+
+    /// Entity uses RealityKit physics only for visual effects.
+    /// Does not affect gameplay or authoritative simulation.
+    case visualOnly
+
+    /// Static geometry. No physics simulation, used as collision geometry only.
+    case `static`
+}
+
 /// Configuration for simulation behavior of an entity.
 /// Applied via `.simulatable()` and related modifiers.
 public struct SimulationModifiers: Sendable, Equatable {
     /// Whether this entity participates in the deterministic simulation.
     public var isSimulated: Bool = false
+
+    /// Physics mode for hybrid RealityKit integration.
+    /// Determines how the entity interacts with the physics system.
+    public var physicsMode: DSLPhysicsMode = .simulated
 
     /// Initial velocity when spawned.
     public var initialVelocity: SimVec3 = .zero
@@ -853,6 +871,44 @@ extension EntityModifiable {
         return withDescriptor { descriptor in
             ensureSimulation(&descriptor)
             descriptor.modifiers.simulation?.tickCallbackID = callbackID
+        }
+    }
+}
+
+// MARK: - Physics Mode Modifier
+
+extension EntityModifiable {
+    /// Set the physics mode for hybrid RealityKit integration.
+    ///
+    /// Physics modes determine how an entity participates in the physics system:
+    /// - `.simulated`: Authoritative in NumenSimulation, drives RealityKit kinematic body
+    /// - `.visualOnly`: Uses RealityKit physics only (cosmetic effects, debris)
+    /// - `.static`: Static collision geometry, no physics simulation
+    ///
+    /// Usage:
+    /// ```swift
+    /// // Authoritative simulation body (gameplay-affecting)
+    /// Box(size: 1)
+    ///     .rigidBody(mass: 10)
+    ///     .physicsMode(.simulated)
+    ///
+    /// // Visual-only physics (debris, particles)
+    /// Box(size: 0.1)
+    ///     .physicsMode(.visualOnly)
+    ///
+    /// // Static environment (optimized)
+    /// Ground(size: 20)
+    ///     .physicsMode(.static)
+    /// ```
+    public func physicsMode(_ mode: DSLPhysicsMode) -> Self {
+        withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.physicsMode = mode
+
+            // Visual-only entities should not be simulated authoritatively
+            if mode == .visualOnly {
+                descriptor.modifiers.simulation?.isSimulated = false
+            }
         }
     }
 }

@@ -1821,3 +1821,113 @@ struct LifecycleModifierTests {
         #expect(stay.otherTag == "player")
     }
 }
+
+// MARK: - Physics Mode Modifier Tests (13.10)
+
+@Suite("Physics Mode Modifier Tests")
+struct PhysicsModeModifierTests {
+
+    @Test(".physicsMode(.simulated) sets simulated mode")
+    func physicsModeSimulated() {
+        let scene = NumenScene {
+            Box(size: 0.5, color: .red)
+                .simulatable()
+                .rigidBody(mass: 10)
+                .physicsMode(.simulated)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.simulation?.physicsMode == .simulated)
+        #expect(entity.modifiers.simulation?.isSimulated == true)
+    }
+
+    @Test(".physicsMode(.visualOnly) sets visual-only mode and disables simulation")
+    func physicsModeVisualOnly() {
+        let scene = NumenScene {
+            Box(size: 0.1, color: .gray)
+                .simulatable()
+                .physicsMode(.visualOnly)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.simulation?.physicsMode == .visualOnly)
+        #expect(entity.modifiers.simulation?.isSimulated == false)
+    }
+
+    @Test(".physicsMode(.static) sets static mode")
+    func physicsModeStatic() {
+        let scene = NumenScene {
+            Ground(size: 20)
+                .simulatable()
+                .physicsMode(.static)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.simulation?.physicsMode == .static)
+    }
+
+    @Test("DSLPhysicsMode has correct raw values")
+    func dslPhysicsModeRawValues() {
+        #expect(DSLPhysicsMode.simulated.rawValue == "simulated")
+        #expect(DSLPhysicsMode.visualOnly.rawValue == "visualOnly")
+        #expect(DSLPhysicsMode.static.rawValue == "static")
+    }
+
+    @Test("DSLPhysicsMode is codable")
+    func dslPhysicsModeCodable() throws {
+        let modes: [DSLPhysicsMode] = [.simulated, .visualOnly, .static]
+
+        for mode in modes {
+            let encoded = try JSONEncoder().encode(mode)
+            let decoded = try JSONDecoder().decode(DSLPhysicsMode.self, from: encoded)
+            #expect(decoded == mode)
+        }
+    }
+
+    @Test("Physics mode defaults to simulated")
+    func physicsModeDefaultsToSimulated() {
+        let scene = NumenScene {
+            Box(size: 0.5, color: .red)
+                .simulatable()
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.simulation?.physicsMode == .simulated)
+    }
+
+    @Test("Physics mode chains with other modifiers")
+    func physicsModeChains() {
+        let scene = NumenScene {
+            Sphere(radius: 0.3, color: .blue)
+                .position(y: 2)
+                .simulatable()
+                .rigidBody(mass: 5)
+                .friction(0.5)
+                .physicsMode(.simulated)
+                .tag("ball")
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        // Position
+        #expect(entity.transform.position.y == 2)
+
+        // Rigid body
+        #expect(entity.modifiers.simulation?.rigidBody?.mass == 5)
+
+        // Physics mode
+        #expect(entity.modifiers.simulation?.physicsMode == .simulated)
+
+        // Tag
+        #expect(entity.modifiers.lifecycle?.tag == "ball")
+    }
+}
