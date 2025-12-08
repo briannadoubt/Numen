@@ -34,7 +34,8 @@ public final class DSLEngineController: @unchecked Sendable {
                 inputBridge.registerBindings(
                     for: descriptor.id,
                     bindings: inputMods.bindings,
-                    controller: inputMods.controller
+                    controller: inputMods.controller,
+                    actionBindings: inputMods.actionBindings
                 )
             }
         }

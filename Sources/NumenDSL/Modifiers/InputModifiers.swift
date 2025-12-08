@@ -217,8 +217,27 @@ public struct InputModifiers: Sendable, Equatable {
     public var controller: EntityController?
     /// Input bindings
     public var bindings: InputBindings = InputBindings()
+    /// Action key bindings (action -> key)
+    public var actionBindings: [ActionType: KeyboardKey] = [:]
 
     public init() {}
+}
+
+// MARK: - ActionType Hashable
+
+extension ActionType: Hashable {
+    public func hash(into hasher: inout Hasher) {
+        switch self {
+        case .jump: hasher.combine(0)
+        case .primary: hasher.combine(1)
+        case .secondary: hasher.combine(2)
+        case .interact: hasher.combine(3)
+        case .ability1: hasher.combine(4)
+        case .ability2: hasher.combine(5)
+        case .menu: hasher.combine(6)
+        case .custom(let name): hasher.combine(7); hasher.combine(name)
+        }
+    }
 }
 
 // MARK: - Entity Modifier Extensions
@@ -229,6 +248,21 @@ extension EntityModifiable {
         withDescriptor { descriptor in
             ensureInputModifiers(&descriptor)
             descriptor.modifiers.input?.controller = controller
+        }
+    }
+
+    /// Bind an action to a keyboard key.
+    ///
+    /// Example:
+    /// ```swift
+    /// Sphere(radius: 0.3, color: .blue)
+    ///     .bindAction(.jump, to: .space)
+    ///     .bindAction(.interact, to: .e)
+    /// ```
+    public func bindAction(_ action: ActionType, to key: KeyboardKey) -> Self {
+        withDescriptor { descriptor in
+            ensureInputModifiers(&descriptor)
+            descriptor.modifiers.input?.actionBindings[action] = key
         }
     }
 

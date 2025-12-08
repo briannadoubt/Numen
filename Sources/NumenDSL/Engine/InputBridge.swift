@@ -44,12 +44,22 @@ public final class InputBridge: @unchecked Sendable {
     // MARK: - Configuration
 
     /// Register input bindings for an entity.
-    public func registerBindings(for entityID: EntityID, bindings: InputBindings, controller: EntityController?) {
+    public func registerBindings(
+        for entityID: EntityID,
+        bindings: InputBindings,
+        controller: EntityController?,
+        actionBindings: [ActionType: KeyboardKey] = [:]
+    ) {
         entityBindings[entityID] = bindings
 
         // Track locally controlled entity
         if case .local = controller {
             localControlledEntity = entityID
+        }
+
+        // Register action bindings (key -> action)
+        for (action, key) in actionBindings {
+            self.actionBindings[key] = action
         }
     }
 
@@ -288,12 +298,19 @@ public final class InputBridge: @unchecked Sendable {
         // Process the key
         processKeyInput(key, pressed: pressed)
 
-        // Track jump input (space bar)
-        if key == .space {
-            if pressed && !jumpCurrentlyHeld {
-                jumpPressedThisFrame = true
+        // Check if this key is bound to an action
+        if let action = actionBindings[key] {
+            let currentState = actionStates[action] ?? (pressed: false, held: false)
+            if pressed && !currentState.held {
+                // New press this frame
+                actionStates[action] = (pressed: true, held: true)
+            } else if pressed {
+                // Continuing to hold
+                actionStates[action] = (pressed: currentState.pressed, held: true)
+            } else {
+                // Released
+                actionStates[action] = (pressed: false, held: false)
             }
-            jumpCurrentlyHeld = pressed
         }
 
         // If WASD/arrows, also update direction
@@ -344,9 +361,14 @@ public final class InputBridge: @unchecked Sendable {
     /// Accumulated WASD state for direction calculation.
     private var wasdState: [KeyboardKey: Bool] = [:]
 
-    /// Jump input state tracking.
-    private var jumpPressedThisFrame: Bool = false
-    private var jumpCurrentlyHeld: Bool = false
+    /// Action state tracking - maps action type to (pressedThisFrame, currentlyHeld).
+    private var actionStates: [ActionType: (pressed: Bool, held: Bool)] = [:]
+
+    /// Default action bindings (key -> action).
+    /// Can be customized via DSL.
+    private var actionBindings: [KeyboardKey: ActionType] = [
+        .space: .jump
+    ]
 
     private func directionForKey(_ key: KeyboardKey, pressed: Bool) -> DirectionInput? {
         guard isWASD(key) || isArrow(key) else { return nil }
@@ -373,21 +395,60 @@ public final class InputBridge: @unchecked Sendable {
         return DirectionInput(x: x, y: y)
     }
 
-    // MARK: - Jump Input
+    // MARK: - Action State Queries
+
+    /// Returns whether an action was pressed this frame.
+    public func isActionPressed(_ action: ActionType) -> Bool {
+        actionStates[action]?.pressed ?? false
+    }
+
+    /// Returns whether an action is currently held.
+    public func isActionHeld(_ action: ActionType) -> Bool {
+        actionStates[action]?.held ?? false
+    }
+
+    /// Clear the pressed flag for an action (call after processing).
+    public func clearActionPressed(_ action: ActionType) {
+        if var state = actionStates[action] {
+            state.pressed = false
+            actionStates[action] = state
+        }
+    }
+
+    /// Clear all pressed flags (call at end of frame).
+    public func clearAllActionPressed() {
+        for (action, state) in actionStates {
+            actionStates[action] = (pressed: false, held: state.held)
+        }
+    }
+
+    // MARK: - Action Bindings
+
+    /// Bind a key to an action.
+    public func bindAction(_ action: ActionType, to key: KeyboardKey) {
+        actionBindings[key] = action
+    }
+
+    /// Remove action binding for a key.
+    public func unbindKey(_ key: KeyboardKey) {
+        actionBindings.removeValue(forKey: key)
+    }
+
+    // MARK: - Legacy Jump Accessors (convenience)
 
     /// Returns whether jump was pressed this frame.
     public func isJumpPressed() -> Bool {
-        jumpPressedThisFrame
+        isActionPressed(.jump)
     }
 
     /// Returns whether jump is currently held.
     public func isJumpHeld() -> Bool {
-        jumpCurrentlyHeld
+        isActionHeld(.jump)
     }
 
     /// Clear the jump pressed flag (call after processing).
     public func clearJumpPressed() {
-        jumpPressedThisFrame = false
+        clearActionPressed(.jump)
     }
 
     // MARK: - Reset
@@ -399,7 +460,6 @@ public final class InputBridge: @unchecked Sendable {
         pendingActions.removeAll()
         wasdState.removeAll()
         keyStates.removeAll()
-        jumpPressedThisFrame = false
-        jumpCurrentlyHeld = false
+        actionStates.removeAll()
     }
 }
