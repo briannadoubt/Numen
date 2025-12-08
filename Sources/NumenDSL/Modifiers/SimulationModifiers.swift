@@ -79,6 +79,9 @@ public struct RigidBodyConfiguration: Sendable, Equatable {
     /// Axes on which rotation is frozen.
     public var freezeRotation: AxisMask
 
+    /// Continuous collision detection configuration.
+    public var ccd: CCDConfiguration
+
     public init(
         mass: Float = 1.0,
         isKinematic: Bool = false,
@@ -87,7 +90,8 @@ public struct RigidBodyConfiguration: Sendable, Equatable {
         gravityScale: Float = 1.0,
         angularDrag: Float = 0.05,
         inertiaTensor: InertiaTensor = .default,
-        freezeRotation: AxisMask = .none
+        freezeRotation: AxisMask = .none,
+        ccd: CCDConfiguration = .disabled
     ) {
         self.mass = max(0.001, mass)
         self.isKinematic = isKinematic
@@ -97,6 +101,7 @@ public struct RigidBodyConfiguration: Sendable, Equatable {
         self.angularDrag = max(0, angularDrag)
         self.inertiaTensor = inertiaTensor
         self.freezeRotation = freezeRotation
+        self.ccd = ccd
     }
 
     public static let `default` = RigidBodyConfiguration()
@@ -746,6 +751,78 @@ extension EntityModifiable {
         withDescriptor { descriptor in
             let mass = descriptor.modifiers.simulation?.rigidBody?.mass ?? 1.0
             descriptor.modifiers.simulation?.rigidBody?.inertiaTensor = .capsule(radius: radius, height: height, mass: mass)
+        }
+    }
+
+    // MARK: - Continuous Collision Detection Modifiers
+
+    /// Enable continuous collision detection for this rigid body.
+    /// CCD prevents fast-moving objects from tunneling through thin geometry.
+    ///
+    /// Usage:
+    /// ```swift
+    /// Sphere(radius: 0.1)
+    ///     .rigidBody(mass: 0.1)
+    ///     .continuousCollision()  // Standard CCD
+    /// ```
+    public func continuousCollision(_ mode: CCDMode = .sweep) -> Self {
+        withDescriptor { descriptor in
+            descriptor.modifiers.simulation?.rigidBody?.ccd.mode = mode
+        }
+    }
+
+    /// Configure continuous collision detection with custom parameters.
+    ///
+    /// Usage:
+    /// ```swift
+    /// Sphere(radius: 0.05)  // Small, fast projectile
+    ///     .rigidBody(mass: 0.01)
+    ///     .continuousCollision(mode: .speculative, threshold: 2.0, maxSubsteps: 8)
+    /// ```
+    public func continuousCollision(
+        mode: CCDMode = .sweep,
+        threshold: Float = 5.0,
+        maxSubsteps: Int = 4,
+        skinWidth: Float = 0.01
+    ) -> Self {
+        withDescriptor { descriptor in
+            descriptor.modifiers.simulation?.rigidBody?.ccd = CCDConfiguration(
+                mode: mode,
+                velocityThreshold: threshold,
+                maxSubsteps: maxSubsteps,
+                skinWidth: skinWidth
+            )
+        }
+    }
+
+    /// Set the velocity threshold for CCD activation.
+    /// Objects moving slower than this use discrete collision detection.
+    ///
+    /// Usage:
+    /// ```swift
+    /// Sphere(radius: 0.1)
+    ///     .rigidBody()
+    ///     .continuousCollision()
+    ///     .ccdThreshold(3.0)  // Activate CCD at lower speeds
+    /// ```
+    public func ccdThreshold(_ threshold: Float) -> Self {
+        withDescriptor { descriptor in
+            descriptor.modifiers.simulation?.rigidBody?.ccd.velocityThreshold = max(0.1, threshold)
+        }
+    }
+
+    /// Apply a preset CCD configuration for projectiles.
+    /// Uses aggressive settings for bullets, arrows, and other fast objects.
+    ///
+    /// Usage:
+    /// ```swift
+    /// Sphere(radius: 0.02)  // Bullet
+    ///     .rigidBody(mass: 0.005)
+    ///     .projectileCCD()
+    /// ```
+    public func projectileCCD() -> Self {
+        withDescriptor { descriptor in
+            descriptor.modifiers.simulation?.rigidBody?.ccd = .projectile
         }
     }
 }

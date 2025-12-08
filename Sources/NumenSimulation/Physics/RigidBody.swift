@@ -210,6 +210,9 @@ public struct RigidBody: Sendable, Codable, Hashable {
     /// Axes on which rotation is frozen.
     public var freezeRotation: AxisMask
 
+    /// Continuous collision detection configuration.
+    public var ccd: CCDConfiguration
+
     public init(
         mass: Float = 1.0,
         isKinematic: Bool = false,
@@ -218,7 +221,8 @@ public struct RigidBody: Sendable, Codable, Hashable {
         gravityScale: Float = 1.0,
         angularDrag: Float = 0.05,
         inertiaTensor: InertiaTensor = .default,
-        freezeRotation: AxisMask = .none
+        freezeRotation: AxisMask = .none,
+        ccd: CCDConfiguration = .disabled
     ) {
         precondition(mass > 0 || isKinematic, "Dynamic rigid body must have positive mass")
         self.mass = max(mass, 0.001) // Prevent division by zero
@@ -235,6 +239,7 @@ public struct RigidBody: Sendable, Codable, Hashable {
         self.inertiaTensor = inertiaTensor
         self.pendingAngularImpulse = .zero
         self.freezeRotation = freezeRotation
+        self.ccd = ccd
     }
 
     /// Creates a kinematic rigid body (infinite mass, not affected by forces).
@@ -463,6 +468,7 @@ extension RigidBody {
             result.useGravity = other.useGravity
             result.inertiaTensor = other.inertiaTensor
             result.freezeRotation = other.freezeRotation
+            result.ccd = other.ccd
         }
 
         // Forces/impulses are transient, use target values

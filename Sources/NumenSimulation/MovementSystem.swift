@@ -2,13 +2,17 @@ import Foundation
 import NumenCore
 
 /// Deterministic movement integration and collision resolution for dynamic entities living inside a
-/// `WorldState`. The system is intentionally simple but provides well-defined extension points for
-/// swept volumes or continuous collision detection in future roadmap items.
+/// `WorldState`. Supports continuous collision detection (CCD) for fast-moving objects to prevent
+/// tunneling through thin geometry.
 public struct MovementSystem: Sendable {
     public var maxCollisionResolutionPasses: Int
 
-    public init(maxCollisionResolutionPasses: Int = 3) {
+    /// Whether continuous collision detection is enabled globally.
+    public var ccdEnabled: Bool
+
+    public init(maxCollisionResolutionPasses: Int = 3, ccdEnabled: Bool = true) {
         self.maxCollisionResolutionPasses = max(1, maxCollisionResolutionPasses)
+        self.ccdEnabled = ccdEnabled
     }
 
     /// Advances all dynamic entities by one fixed simulation step, clamping velocity against the
@@ -47,6 +51,15 @@ public struct MovementSystem: Sendable {
         }
 
         guard !motions.isEmpty else { return }
+
+        // Perform CCD for fast-moving rigid bodies
+        if ccdEnabled {
+            performContinuousCollisionDetection(
+                for: &motions,
+                in: world.collisionSpace,
+                deltaTime: deltaSeconds
+            )
+        }
 
         // Resolve collisions and collect current collision pairs + ground contacts
         var currentPairs: Set<WorldState.CollisionPair> = []
@@ -452,6 +465,101 @@ private extension MovementSystem {
         state.transform.position = state.transform.position + velocity * deltaSeconds
         state.kinematics = kinematics
         state.characterController = controller
+    }
+
+    // MARK: - Continuous Collision Detection
+
+    /// Performs continuous collision detection for fast-moving rigid bodies.
+    /// This prevents tunneling through thin geometry by detecting collisions
+    /// along the motion path and adjusting positions accordingly.
+    func performContinuousCollisionDetection(
+        for motions: inout [Motion],
+        in space: CollisionSpace,
+        deltaTime: Float
+    ) {
+        for index in motions.indices {
+            guard let rigidBody = motions[index].state.rigidBody,
+                  rigidBody.ccd.mode != .none,
+                  let bounds = motions[index].bounds else {
+                continue
+            }
+
+            let velocity = motions[index].state.kinematics.linearVelocity
+            let boundingRadius = max(bounds.halfExtents.x, max(bounds.halfExtents.y, bounds.halfExtents.z))
+
+            // Check if this entity needs CCD
+            guard ContinuousCollision.needsCCD(
+                velocity: velocity,
+                config: rigidBody.ccd,
+                boundingRadius: boundingRadius,
+                deltaTime: deltaTime
+            ) else {
+                continue
+            }
+
+            // Use substepping for speculative mode, simple sweep for sweep mode
+            switch rigidBody.ccd.mode {
+            case .none:
+                continue
+
+            case .sweep:
+                // Simple sweep: find earliest collision and stop there
+                if let collision = ContinuousCollision.sweepAgainstSolids(
+                    bounds: bounds,
+                    velocity: velocity,
+                    entityID: motions[index].entityID,
+                    solids: space.staticSolids,
+                    deltaTime: deltaTime
+                ) {
+                    // Move to collision point
+                    let safeTime = max(0, collision.timeOfImpact * deltaTime - rigidBody.ccd.skinWidth / max(velocity.length, 0.001))
+                    let newPosition = motions[index].state.transform.position + velocity * safeTime - velocity * deltaTime
+                    motions[index].state.transform.position = motions[index].state.transform.position + newPosition - motions[index].state.transform.position + velocity * safeTime
+
+                    // Actually: reset position to pre-integration, then move to safe position
+                    // Since integration already moved us, we need to correct
+                    let displacement = velocity * deltaTime
+                    let safeDisplacement = velocity * safeTime
+                    let correction = safeDisplacement - displacement
+                    motions[index].translate(by: correction)
+
+                    // Reflect velocity
+                    let normalVelocity = velocity.dot(collision.normal) * collision.normal
+                    let tangentVelocity = velocity - normalVelocity
+                    let restitution = motions[index].restitution
+                    motions[index].state.kinematics.linearVelocity = tangentVelocity - normalVelocity * restitution
+                }
+
+            case .speculative:
+                // Full substepping with multiple collision handling
+                let restitution = motions[index].restitution
+
+                // We need to work with pre-integration position for substepping
+                // Since integration already happened, we compute backward
+                let postIntegrationPosition = motions[index].state.transform.position
+                let preIntegrationPosition = postIntegrationPosition - velocity * deltaTime
+                let preIntegrationBounds = AxisAlignedBounds(
+                    center: preIntegrationPosition + (motions[index].state.collision?.offset ?? .zero),
+                    halfExtents: bounds.halfExtents
+                )
+
+                let result = ContinuousCollision.performSubstepping(
+                    position: preIntegrationPosition,
+                    velocity: velocity,
+                    bounds: preIntegrationBounds,
+                    entityID: motions[index].entityID,
+                    solids: space.staticSolids,
+                    config: rigidBody.ccd,
+                    deltaTime: deltaTime,
+                    restitution: restitution
+                )
+
+                // Apply result
+                motions[index].state.transform.position = result.position
+                motions[index].state.kinematics.linearVelocity = result.velocity
+                motions[index].refreshBounds()
+            }
+        }
     }
 
     mutating func resolveCollisions(

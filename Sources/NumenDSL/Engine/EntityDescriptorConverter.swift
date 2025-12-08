@@ -103,6 +103,21 @@ public struct EntityDescriptorConverter {
                     )
                 )
             }
+
+            // Convert rigid body configuration
+            if let rbConfig = sim.rigidBody {
+                state.rigidBody = RigidBody(
+                    mass: rbConfig.mass,
+                    isKinematic: rbConfig.isKinematic,
+                    linearDrag: rbConfig.linearDrag,
+                    useGravity: rbConfig.useGravity,
+                    gravityScale: rbConfig.gravityScale,
+                    angularDrag: rbConfig.angularDrag,
+                    inertiaTensor: rbConfig.inertiaTensor,
+                    freezeRotation: rbConfig.freezeRotation,
+                    ccd: rbConfig.ccd
+                )
+            }
         } else {
             // Visual-only entity
             state.flags = [.isVisible]
