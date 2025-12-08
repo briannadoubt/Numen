@@ -19,6 +19,7 @@ public struct EntityState: Sendable, Codable, Equatable {
     public var controllingPlayer: PlayerID?
     public var collision: Collision?
     public var characterController: CharacterController?
+    public var rigidBody: RigidBody?
 
     public init(
         id: EntityID,
@@ -28,7 +29,8 @@ public struct EntityState: Sendable, Codable, Equatable {
         flags: GameplayFlags = [],
         controllingPlayer: PlayerID? = nil,
         collision: Collision? = nil,
-        characterController: CharacterController? = nil
+        characterController: CharacterController? = nil,
+        rigidBody: RigidBody? = nil
     ) {
         self.id = id
         self.transform = transform
@@ -38,6 +40,7 @@ public struct EntityState: Sendable, Codable, Equatable {
         self.controllingPlayer = controllingPlayer
         self.collision = collision
         self.characterController = characterController
+        self.rigidBody = rigidBody
     }
 }
 
@@ -394,6 +397,13 @@ public extension EntityState {
             ))
         }
 
+        if let rigidBody {
+            payloads.append(.init(
+                identifier: ComponentIdentifierNamespace.rigidBody,
+                payload: encodeComponent(RigidBodyComponentPayload(rigidBody: rigidBody), encoder: encoder)
+            ))
+        }
+
         payloads.sort { $0.identifier.rawValue < $1.identifier.rawValue }
         return payloads
     }
@@ -427,6 +437,9 @@ public extension EntityState {
             case ComponentIdentifierNamespace.characterController:
                 let payload: CharacterControllerComponentPayload = decodeComponent(component, decoder: decoder)
                 characterController = payload.characterController
+            case ComponentIdentifierNamespace.rigidBody:
+                let payload: RigidBodyComponentPayload = decodeComponent(component, decoder: decoder)
+                rigidBody = payload.rigidBody
             default:
                 continue
             }
@@ -455,6 +468,19 @@ public extension EntityState {
             interpolatedCharacterController = nil
         }
 
+        // Interpolate rigid body if both have one
+        let interpolatedRigidBody: RigidBody?
+        switch (rigidBody, other.rigidBody) {
+        case let (.some(lhs), .some(rhs)):
+            interpolatedRigidBody = lhs.interpolated(to: rhs, t: clamped)
+        case let (.some(lhs), .none):
+            interpolatedRigidBody = clamped < 0.5 ? lhs : nil
+        case let (.none, .some(rhs)):
+            interpolatedRigidBody = clamped >= 0.5 ? rhs : nil
+        case (.none, .none):
+            interpolatedRigidBody = nil
+        }
+
         return EntityState(
             id: id,
             transform: transform.interpolated(to: other.transform, t: clamped),
@@ -462,7 +488,8 @@ public extension EntityState {
             attributes: attributes.interpolated(to: other.attributes, t: clamped),
             flags: clamped < 0.5 ? flags : other.flags,
             controllingPlayer: clamped < 0.5 ? controllingPlayer : other.controllingPlayer,
-            characterController: interpolatedCharacterController
+            characterController: interpolatedCharacterController,
+            rigidBody: interpolatedRigidBody
         )
     }
 }
@@ -475,6 +502,7 @@ private extension EntityState {
         static let gameplay = ComponentIdentifier(rawValue: "entity.gameplay")
         static let collision = ComponentIdentifier(rawValue: "entity.collision")
         static let characterController = ComponentIdentifier(rawValue: "entity.characterController")
+        static let rigidBody = ComponentIdentifier(rawValue: "entity.rigidBody")
     }
 
     struct TransformComponentPayload: Codable {
@@ -500,6 +528,10 @@ private extension EntityState {
 
     struct CharacterControllerComponentPayload: Codable {
         var characterController: CharacterController
+    }
+
+    struct RigidBodyComponentPayload: Codable {
+        var rigidBody: RigidBody
     }
 
     func encodeComponent<T: Encodable>(

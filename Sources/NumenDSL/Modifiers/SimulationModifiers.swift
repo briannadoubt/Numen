@@ -45,7 +45,45 @@ public struct SimulationModifiers: Sendable, Equatable {
     /// Character controller configuration (if this entity uses a character controller).
     public var characterController: CharacterControllerConfiguration?
 
+    /// Rigid body configuration (if this entity uses physics-based movement).
+    public var rigidBody: RigidBodyConfiguration?
+
     public init() {}
+}
+
+/// Configuration for rigid body physics.
+/// This is the DSL-side representation that gets converted to a RigidBody.
+public struct RigidBodyConfiguration: Sendable, Equatable {
+    /// Mass in kilograms. Must be positive for dynamic bodies.
+    public var mass: Float
+
+    /// Whether the body is kinematic (moved by code, not forces).
+    public var isKinematic: Bool
+
+    /// Linear drag coefficient. Opposes velocity.
+    public var linearDrag: Float
+
+    /// Whether gravity affects this body.
+    public var useGravity: Bool
+
+    /// Gravity scale multiplier (1.0 = normal gravity).
+    public var gravityScale: Float
+
+    public init(
+        mass: Float = 1.0,
+        isKinematic: Bool = false,
+        linearDrag: Float = 0.0,
+        useGravity: Bool = true,
+        gravityScale: Float = 1.0
+    ) {
+        self.mass = max(0.001, mass)
+        self.isKinematic = isKinematic
+        self.linearDrag = max(0, linearDrag)
+        self.useGravity = useGravity
+        self.gravityScale = gravityScale
+    }
+
+    public static let `default` = RigidBodyConfiguration()
 }
 
 /// Configuration for character controller behavior.
@@ -494,6 +532,97 @@ extension EntityModifiable {
         withDescriptor { descriptor in
             ensureSimulation(&descriptor)
             descriptor.modifiers.simulation?.characterController?.rootMotionBlend = SimMath.clamp01(blend)
+        }
+    }
+
+    // MARK: - Rigid Body Modifiers
+
+    /// Add a rigid body component with default parameters.
+    /// Enables physics-based movement where forces produce acceleration (F = ma).
+    ///
+    /// Usage:
+    /// ```swift
+    /// Box(size: 1)
+    ///     .simulatable()
+    ///     .rigidBody()
+    ///     .collider(.box(size: 1))
+    /// ```
+    public func rigidBody() -> Self {
+        withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.rigidBody = .default
+        }
+    }
+
+    /// Add a rigid body component with specified mass.
+    /// Mass affects how forces produce acceleration (a = F/m).
+    ///
+    /// Usage:
+    /// ```swift
+    /// Box(size: 1)
+    ///     .simulatable()
+    ///     .rigidBody(mass: 10)
+    ///     .collider(.box(size: 1))
+    /// ```
+    public func rigidBody(mass: Float) -> Self {
+        withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.rigidBody = RigidBodyConfiguration(mass: mass)
+        }
+    }
+
+    /// Add a rigid body component with custom parameters.
+    ///
+    /// Usage:
+    /// ```swift
+    /// Sphere(radius: 0.5)
+    ///     .simulatable()
+    ///     .rigidBody(mass: 5, drag: 0.1)
+    ///     .collider(.sphere(radius: 0.5))
+    /// ```
+    public func rigidBody(
+        mass: Float = 1.0,
+        drag: Float = 0.0,
+        useGravity: Bool = true,
+        gravityScale: Float = 1.0
+    ) -> Self {
+        withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.rigidBody = RigidBodyConfiguration(
+                mass: mass,
+                isKinematic: false,
+                linearDrag: drag,
+                useGravity: useGravity,
+                gravityScale: gravityScale
+            )
+        }
+    }
+
+    /// Add a kinematic rigid body (infinite mass, not affected by forces).
+    /// Kinematic bodies can push dynamic bodies but aren't pushed themselves.
+    ///
+    /// Usage:
+    /// ```swift
+    /// Box(size: 2)
+    ///     .simulatable()
+    ///     .kinematicBody()
+    ///     .collider(.box(size: 2))
+    /// ```
+    public func kinematicBody() -> Self {
+        withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.rigidBody = RigidBodyConfiguration(
+                mass: 1.0,
+                isKinematic: true
+            )
+        }
+    }
+
+    /// Add a rigid body component with a pre-built configuration.
+    public func rigidBody(_ config: RigidBodyConfiguration) -> Self {
+        withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.rigidBody = config
         }
     }
 }

@@ -157,6 +157,12 @@ private extension MovementSystem {
             return
         }
 
+        // Use rigid body integration if present
+        if state.rigidBody != nil {
+            integrateRigidBody(&state, deltaSeconds: deltaSeconds, gravity: gravity, parameters: parameters)
+            return
+        }
+
         var kinematics = state.kinematics
 
         // Get per-entity gravity scale (default 1.0 if not set)
@@ -191,6 +197,87 @@ private extension MovementSystem {
         kinematics.linearAcceleration = .zero
         state.transform.position = state.transform.position + velocity * deltaSeconds
         state.kinematics = kinematics
+    }
+
+    /// Integrates movement for entities with a rigid body component.
+    /// Uses force accumulation with F = ma.
+    func integrateRigidBody(
+        _ state: inout EntityState,
+        deltaSeconds: Float,
+        gravity: SimVec3,
+        parameters: InputApplication.Parameters
+    ) {
+        guard var rigidBody = state.rigidBody else { return }
+        var kinematics = state.kinematics
+
+        // Kinematic bodies don't respond to forces
+        if rigidBody.isKinematic {
+            // Just apply user-defined acceleration directly
+            var velocity = kinematics.linearVelocity + kinematics.linearAcceleration * deltaSeconds
+
+            let maxSpeed = kinematics.maxSpeedOverride ?? parameters.maxSpeed
+            if maxSpeed > 0 {
+                let planar = SimVec3(x: velocity.x, y: 0, z: velocity.z)
+                    .clampedMagnitude(maxLength: maxSpeed)
+                velocity = SimVec3(x: planar.x, y: velocity.y, z: planar.z)
+            }
+
+            kinematics.linearVelocity = velocity
+            kinematics.linearAcceleration = .zero
+            state.transform.position = state.transform.position + velocity * deltaSeconds
+            state.kinematics = kinematics
+            rigidBody.clearAll()
+            state.rigidBody = rigidBody
+            return
+        }
+
+        // Add gravity as a force (F = m * g)
+        if rigidBody.useGravity {
+            let gravityForce = gravity * rigidBody.mass * rigidBody.gravityScale
+            rigidBody.addForce(gravityForce)
+        }
+
+        // Add drag force based on current velocity
+        let dragForce = rigidBody.calculateDragForce(velocity: kinematics.linearVelocity)
+        rigidBody.addForce(dragForce)
+
+        // Compute acceleration from accumulated forces: a = F / m
+        let acceleration = rigidBody.computeAcceleration()
+
+        // Apply acceleration to velocity: v += a * dt
+        var velocity = kinematics.linearVelocity + acceleration * deltaSeconds
+
+        // Apply user-defined acceleration (from Kinematics)
+        velocity = velocity + kinematics.linearAcceleration * deltaSeconds
+
+        // Apply pending impulses: v += impulse / m
+        let impulseVelocityDelta = rigidBody.computeImpulseVelocityDelta()
+        velocity = velocity + impulseVelocityDelta
+
+        // Apply kinematics damping if set
+        let damping = SimMath.clamp(kinematics.damping, min: 0, max: 1)
+        if damping > 0 {
+            let dampingFactor = Foundation.pow(1.0 - damping, deltaSeconds * 60.0)
+            velocity = velocity * dampingFactor
+        }
+
+        // Clamp planar speed
+        let maxSpeed = kinematics.maxSpeedOverride ?? parameters.maxSpeed
+        if maxSpeed > 0 {
+            let planar = SimVec3(x: velocity.x, y: 0, z: velocity.z)
+                .clampedMagnitude(maxLength: maxSpeed)
+            velocity = SimVec3(x: planar.x, y: velocity.y, z: planar.z)
+        }
+
+        // Update state
+        kinematics.linearVelocity = velocity
+        kinematics.linearAcceleration = .zero
+        state.transform.position = state.transform.position + velocity * deltaSeconds
+        state.kinematics = kinematics
+
+        // Clear forces and impulses after integration
+        rigidBody.clearAll()
+        state.rigidBody = rigidBody
     }
 
     /// Key for per-entity friction attribute.
