@@ -591,3 +591,69 @@ public struct CachedContact: Sendable {
         self.age = age
     }
 }
+
+// MARK: - Physics Material Support
+
+public extension ContactConstraint {
+    /// Creates a contact constraint using physics materials.
+    ///
+    /// The materials are combined to determine friction and restitution.
+    /// - Parameters:
+    ///   - bodyA: Entity ID of the first body.
+    ///   - bodyB: Entity ID of the second body.
+    ///   - contactPoint: World-space contact point.
+    ///   - normal: Contact normal (from A toward B).
+    ///   - penetration: Penetration depth.
+    ///   - materialA: Physics material of body A.
+    ///   - materialB: Physics material of body B.
+    init(
+        bodyA: EntityID,
+        bodyB: EntityID,
+        contactPoint: SimVec3,
+        normal: SimVec3,
+        penetration: Float,
+        materialA: PhysicsMaterial,
+        materialB: PhysicsMaterial
+    ) {
+        let combined = PhysicsMaterial.combine(materialA, materialB)
+        self.init(
+            bodyA: bodyA,
+            bodyB: bodyB,
+            contactPoint: contactPoint,
+            normal: normal,
+            penetration: penetration,
+            restitution: combined.restitution,
+            friction: combined.dynamicFriction
+        )
+    }
+
+    /// Creates contact constraints from a manifold using physics materials.
+    ///
+    /// - Parameters:
+    ///   - manifold: Contact manifold from collision detection.
+    ///   - bodyA: Entity ID of the first body.
+    ///   - bodyB: Entity ID of the second body.
+    ///   - materialA: Physics material of body A.
+    ///   - materialB: Physics material of body B.
+    /// - Returns: Array of contact constraints.
+    static func fromManifold(
+        _ manifold: ContactManifold,
+        bodyA: EntityID,
+        bodyB: EntityID,
+        materialA: PhysicsMaterial,
+        materialB: PhysicsMaterial
+    ) -> [ContactConstraint] {
+        let combined = PhysicsMaterial.combine(materialA, materialB)
+        return manifold.points.map { point in
+            ContactConstraint(
+                bodyA: bodyA,
+                bodyB: bodyB,
+                contactPoint: point.position,
+                normal: point.normal,
+                penetration: point.depth,
+                restitution: combined.restitution,
+                friction: combined.dynamicFriction
+            )
+        }
+    }
+}
