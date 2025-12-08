@@ -213,6 +213,17 @@ public struct RigidBody: Sendable, Codable, Hashable {
     /// Continuous collision detection configuration.
     public var ccd: CCDConfiguration
 
+    // MARK: - Sleep State
+
+    /// Whether this body is currently sleeping (stationary optimization).
+    public var isSleeping: Bool
+
+    /// Whether this body can sleep. Set to false for player-controlled objects.
+    public var canSleep: Bool
+
+    /// Time the body has been below sleep thresholds (in seconds).
+    public var sleepTimer: Float
+
     public init(
         mass: Float = 1.0,
         isKinematic: Bool = false,
@@ -222,7 +233,8 @@ public struct RigidBody: Sendable, Codable, Hashable {
         angularDrag: Float = 0.05,
         inertiaTensor: InertiaTensor = .default,
         freezeRotation: AxisMask = .none,
-        ccd: CCDConfiguration = .disabled
+        ccd: CCDConfiguration = .disabled,
+        canSleep: Bool = true
     ) {
         precondition(mass > 0 || isKinematic, "Dynamic rigid body must have positive mass")
         self.mass = max(mass, 0.001) // Prevent division by zero
@@ -240,6 +252,9 @@ public struct RigidBody: Sendable, Codable, Hashable {
         self.pendingAngularImpulse = .zero
         self.freezeRotation = freezeRotation
         self.ccd = ccd
+        self.isSleeping = false
+        self.canSleep = canSleep
+        self.sleepTimer = 0
     }
 
     /// Creates a kinematic rigid body (infinite mass, not affected by forces).
@@ -252,6 +267,63 @@ public struct RigidBody: Sendable, Codable, Hashable {
         RigidBody(mass: mass, isKinematic: false, linearDrag: drag)
     }
 
+    // MARK: - Sleep Management
+
+    /// Wakes up a sleeping body.
+    ///
+    /// Call this when an external event should activate the body
+    /// (collision, force applied, user interaction, etc.).
+    public mutating func wake() {
+        guard isSleeping else { return }
+        isSleeping = false
+        sleepTimer = 0
+    }
+
+    /// Puts the body to sleep.
+    ///
+    /// Sleeping bodies skip force integration and most collision detection.
+    /// Bodies will not sleep if `canSleep` is false.
+    public mutating func sleep() {
+        guard canSleep && !isKinematic else { return }
+        isSleeping = true
+        angularVelocity = .zero
+        accumulatedForce = .zero
+        accumulatedTorque = .zero
+        pendingImpulse = .zero
+        pendingAngularImpulse = .zero
+    }
+
+    /// Updates sleep timer and returns whether the body should sleep.
+    ///
+    /// - Parameters:
+    ///   - linearVelocity: Current linear velocity.
+    ///   - config: Sleep configuration with thresholds.
+    ///   - deltaTime: Time step in seconds.
+    /// - Returns: True if the body should transition to sleep.
+    public mutating func updateSleepState(
+        linearVelocity: SimVec3,
+        config: SleepConfiguration,
+        deltaTime: Float
+    ) -> Bool {
+        guard canSleep && !isKinematic && !isSleeping else { return false }
+
+        let linearSpeed = linearVelocity.length
+        let angularSpeed = angularVelocity.length
+
+        // Check if below thresholds
+        if linearSpeed < config.linearThreshold && angularSpeed < config.angularThreshold {
+            sleepTimer += deltaTime
+            if sleepTimer >= config.timeThreshold {
+                return true
+            }
+        } else {
+            // Reset timer if above thresholds
+            sleepTimer = 0
+        }
+
+        return false
+    }
+
     // MARK: - Force Application
 
     /// Adds a force to the accumulator.
@@ -261,6 +333,11 @@ public struct RigidBody: Sendable, Codable, Hashable {
     ///   - mode: How to interpret the force (default: .force).
     public mutating func addForce(_ force: SimVec3, mode: ForceMode = .force) {
         guard !isKinematic else { return }
+
+        // Wake the body if force is significant
+        if force.lengthSquared > SimMath.defaultTolerance {
+            wake()
+        }
 
         switch mode {
         case .force:
@@ -310,6 +387,12 @@ public struct RigidBody: Sendable, Codable, Hashable {
     /// - Parameter impulse: The impulse vector (kg⋅m/s).
     public mutating func applyImpulse(_ impulse: SimVec3) {
         guard !isKinematic else { return }
+
+        // Wake the body if impulse is significant
+        if impulse.lengthSquared > SimMath.defaultTolerance {
+            wake()
+        }
+
         pendingImpulse = pendingImpulse + impulse
     }
 
@@ -325,6 +408,12 @@ public struct RigidBody: Sendable, Codable, Hashable {
         centerOfMass: SimVec3
     ) {
         guard !isKinematic else { return }
+
+        // Wake the body if impulse is significant
+        if impulse.lengthSquared > SimMath.defaultTolerance {
+            wake()
+        }
+
         pendingImpulse = pendingImpulse + impulse
 
         // Angular impulse: L = r × p
@@ -340,6 +429,12 @@ public struct RigidBody: Sendable, Codable, Hashable {
     /// - Parameter torque: The torque vector (N⋅m).
     public mutating func addTorque(_ torque: SimVec3) {
         guard !isKinematic else { return }
+
+        // Wake the body if torque is significant
+        if torque.lengthSquared > SimMath.defaultTolerance {
+            wake()
+        }
+
         accumulatedTorque = accumulatedTorque + torque
     }
 
@@ -348,6 +443,12 @@ public struct RigidBody: Sendable, Codable, Hashable {
     /// - Parameter angularImpulse: The angular impulse vector (kg⋅m²/s).
     public mutating func applyAngularImpulse(_ angularImpulse: SimVec3) {
         guard !isKinematic else { return }
+
+        // Wake the body if angular impulse is significant
+        if angularImpulse.lengthSquared > SimMath.defaultTolerance {
+            wake()
+        }
+
         pendingAngularImpulse = pendingAngularImpulse + angularImpulse
     }
 
@@ -469,7 +570,12 @@ extension RigidBody {
             result.inertiaTensor = other.inertiaTensor
             result.freezeRotation = other.freezeRotation
             result.ccd = other.ccd
+            result.isSleeping = other.isSleeping
+            result.canSleep = other.canSleep
         }
+
+        // Lerp sleep timer
+        result.sleepTimer = sleepTimer + (other.sleepTimer - sleepTimer) * clamped
 
         // Forces/impulses are transient, use target values
         result.accumulatedForce = other.accumulatedForce

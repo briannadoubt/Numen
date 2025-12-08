@@ -223,6 +223,14 @@ private extension MovementSystem {
         guard var rigidBody = state.rigidBody else { return }
         var kinematics = state.kinematics
 
+        // Sleeping bodies skip integration entirely
+        if rigidBody.isSleeping {
+            // Clear any accumulated forces (shouldn't have any, but be safe)
+            rigidBody.clearAll()
+            state.rigidBody = rigidBody
+            return
+        }
+
         // Kinematic bodies don't respond to forces
         if rigidBody.isKinematic {
             // Just apply user-defined acceleration directly
@@ -980,6 +988,20 @@ private extension MovementSystem {
                 // Skip physical resolution for triggers
                 if eitherIsTrigger {
                     continue
+                }
+
+                // Wake sleeping bodies on collision with awake bodies
+                let lhsSleeping = motions[lhsIndex].state.rigidBody?.isSleeping ?? false
+                let rhsSleeping = motions[rhsIndex].state.rigidBody?.isSleeping ?? false
+
+                if lhsSleeping || rhsSleeping {
+                    // Wake both bodies if either is sleeping
+                    if lhsSleeping {
+                        motions[lhsIndex].state.rigidBody?.wake()
+                    }
+                    if rhsSleeping {
+                        motions[rhsIndex].state.rigidBody?.wake()
+                    }
                 }
 
                 // Physical collision resolution
