@@ -288,6 +288,14 @@ public final class InputBridge: @unchecked Sendable {
         // Process the key
         processKeyInput(key, pressed: pressed)
 
+        // Track jump input (space bar)
+        if key == .space {
+            if pressed && !jumpCurrentlyHeld {
+                jumpPressedThisFrame = true
+            }
+            jumpCurrentlyHeld = pressed
+        }
+
         // If WASD/arrows, also update direction
         let direction = directionForKey(key, pressed: pressed)
         if let dir = direction {
@@ -336,6 +344,10 @@ public final class InputBridge: @unchecked Sendable {
     /// Accumulated WASD state for direction calculation.
     private var wasdState: [KeyboardKey: Bool] = [:]
 
+    /// Jump input state tracking.
+    private var jumpPressedThisFrame: Bool = false
+    private var jumpCurrentlyHeld: Bool = false
+
     private func directionForKey(_ key: KeyboardKey, pressed: Bool) -> DirectionInput? {
         guard isWASD(key) || isArrow(key) else { return nil }
 
@@ -361,6 +373,23 @@ public final class InputBridge: @unchecked Sendable {
         return DirectionInput(x: x, y: y)
     }
 
+    // MARK: - Jump Input
+
+    /// Returns whether jump was pressed this frame.
+    public func isJumpPressed() -> Bool {
+        jumpPressedThisFrame
+    }
+
+    /// Returns whether jump is currently held.
+    public func isJumpHeld() -> Bool {
+        jumpCurrentlyHeld
+    }
+
+    /// Clear the jump pressed flag (call after processing).
+    public func clearJumpPressed() {
+        jumpPressedThisFrame = false
+    }
+
     // MARK: - Reset
 
     /// Reset all input state.
@@ -370,5 +399,7 @@ public final class InputBridge: @unchecked Sendable {
         pendingActions.removeAll()
         wasdState.removeAll()
         keyStates.removeAll()
+        jumpPressedThisFrame = false
+        jumpCurrentlyHeld = false
     }
 }

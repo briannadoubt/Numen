@@ -150,37 +150,58 @@ public final class DSLEngineController: @unchecked Sendable {
     private func submitPendingInput() {
         guard let engine = engine else { return }
 
-        // Apply movement directly to world state (bypasses Axis input system for proper diagonal movement)
+        // Get current input state
         let movementVector = inputBridge.getCurrentMovementVector()
-        if !movementVector.isZero {
-            Task {
-                await engine.updateWorldForTesting { @Sendable world in
-                    // Cache parameters before iterating
-                    let acceleration = world.parameters.input.movementAcceleration
-                    let damping = world.parameters.input.velocityDamping
+        let jumpPressed = inputBridge.isJumpPressed()
+        let jumpHeld = inputBridge.isJumpHeld()
+        let cameraYaw = inputBridge.cameraYaw.radians
 
-                    // Find the locally controlled entity and apply movement acceleration
-                    var controlledEntityID: EntityID?
-                    for entity in world.orderedEntities {
-                        if entity.entityState.controllingPlayer != nil {
-                            controlledEntityID = entity.id
-                            break
-                        }
+        // Apply input to world state
+        Task {
+            await engine.updateWorldForTesting { @Sendable [movementVector, jumpPressed, jumpHeld, cameraYaw] world in
+                // Cache parameters before iterating
+                let acceleration = world.parameters.input.movementAcceleration
+                let damping = world.parameters.input.velocityDamping
+
+                // Find the locally controlled entity
+                var controlledEntityID: EntityID?
+                for entity in world.orderedEntities {
+                    if entity.entityState.controllingPlayer != nil {
+                        controlledEntityID = entity.id
+                        break
                     }
+                }
 
-                    if let entityID = controlledEntityID {
-                        world.modifyEntity(withID: entityID) { mutableEntity in
-                            var state = mutableEntity.entityState
+                if let entityID = controlledEntityID {
+                    world.modifyEntity(withID: entityID) { mutableEntity in
+                        var state = mutableEntity.entityState
+
+                        // Check if entity has a character controller
+                        if state.characterController != nil {
+                            // Use character controller input system
+                            // Convert world-space movement to 2D input (x = strafe, y = forward)
+                            let inputX = movementVector.x  // strafe
+                            let inputY = -movementVector.z // forward (negative Z is forward in world space)
+                            state.characterController?.movementInput = SimVec2(x: inputX, y: inputY)
+                            state.characterController?.cameraYaw = cameraYaw
+                            state.characterController?.jumpPressed = jumpPressed
+                            state.characterController?.jumpHeld = jumpHeld
+                        } else if !movementVector.isZero {
+                            // Use simple acceleration-based movement
                             let accel = movementVector.clampedMagnitude(maxLength: 1)
                                 .multiplied(by: acceleration)
                             state.kinematics.linearAcceleration = accel
                             state.kinematics.damping = damping
-                            mutableEntity.entityState = state
                         }
+
+                        mutableEntity.entityState = state
                     }
                 }
             }
         }
+
+        // Clear jump pressed state after submitting
+        inputBridge.clearJumpPressed()
 
         // Submit action payloads through normal channel
         let payloads = inputBridge.generateCommandPayloads()
