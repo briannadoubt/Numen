@@ -1,5 +1,6 @@
 import Foundation
 import NumenCore
+import NumenSimulation
 
 /// Configuration for simulation behavior of an entity.
 /// Applied via `.simulatable()` and related modifiers.
@@ -69,18 +70,33 @@ public struct RigidBodyConfiguration: Sendable, Equatable {
     /// Gravity scale multiplier (1.0 = normal gravity).
     public var gravityScale: Float
 
+    /// Angular drag coefficient. Opposes angular velocity.
+    public var angularDrag: Float
+
+    /// Inertia tensor for rotational dynamics.
+    public var inertiaTensor: InertiaTensor
+
+    /// Axes on which rotation is frozen.
+    public var freezeRotation: AxisMask
+
     public init(
         mass: Float = 1.0,
         isKinematic: Bool = false,
         linearDrag: Float = 0.0,
         useGravity: Bool = true,
-        gravityScale: Float = 1.0
+        gravityScale: Float = 1.0,
+        angularDrag: Float = 0.05,
+        inertiaTensor: InertiaTensor = .default,
+        freezeRotation: AxisMask = .none
     ) {
         self.mass = max(0.001, mass)
         self.isKinematic = isKinematic
         self.linearDrag = max(0, linearDrag)
         self.useGravity = useGravity
         self.gravityScale = gravityScale
+        self.angularDrag = max(0, angularDrag)
+        self.inertiaTensor = inertiaTensor
+        self.freezeRotation = freezeRotation
     }
 
     public static let `default` = RigidBodyConfiguration()
@@ -623,6 +639,113 @@ extension EntityModifiable {
         withDescriptor { descriptor in
             ensureSimulation(&descriptor)
             descriptor.modifiers.simulation?.rigidBody = config
+        }
+    }
+
+    // MARK: - Angular Properties Modifiers
+
+    /// Set the angular drag coefficient for the rigid body.
+    /// Higher values cause rotation to slow down faster.
+    ///
+    /// Usage:
+    /// ```swift
+    /// Box(size: 1)
+    ///     .rigidBody()
+    ///     .angularDrag(0.1)
+    /// ```
+    public func angularDrag(_ drag: Float) -> Self {
+        withDescriptor { descriptor in
+            descriptor.modifiers.simulation?.rigidBody?.angularDrag = max(0, drag)
+        }
+    }
+
+    /// Freeze rotation on specific axes.
+    /// The body won't rotate around frozen axes.
+    ///
+    /// Usage:
+    /// ```swift
+    /// Box(size: 1)
+    ///     .rigidBody()
+    ///     .freezeRotation(.y)  // Can only spin around Y axis
+    /// ```
+    public func freezeRotation(_ axes: AxisMask) -> Self {
+        withDescriptor { descriptor in
+            descriptor.modifiers.simulation?.rigidBody?.freezeRotation = axes
+        }
+    }
+
+    /// Set the inertia tensor for rotational dynamics.
+    /// Determines how the body resists rotation around each axis.
+    ///
+    /// Usage:
+    /// ```swift
+    /// Box(size: 1)
+    ///     .rigidBody()
+    ///     .inertiaTensor(.box(width: 1, height: 1, depth: 1, mass: 1))
+    /// ```
+    public func inertiaTensor(_ tensor: InertiaTensor) -> Self {
+        withDescriptor { descriptor in
+            descriptor.modifiers.simulation?.rigidBody?.inertiaTensor = tensor
+        }
+    }
+
+    /// Configure the inertia tensor for a sphere shape.
+    ///
+    /// Usage:
+    /// ```swift
+    /// Sphere(radius: 0.5)
+    ///     .rigidBody(mass: 1)
+    ///     .inertiaSphere(radius: 0.5)
+    /// ```
+    public func inertiaSphere(radius: Float) -> Self {
+        withDescriptor { descriptor in
+            let mass = descriptor.modifiers.simulation?.rigidBody?.mass ?? 1.0
+            descriptor.modifiers.simulation?.rigidBody?.inertiaTensor = .sphere(radius: radius, mass: mass)
+        }
+    }
+
+    /// Configure the inertia tensor for a box shape.
+    ///
+    /// Usage:
+    /// ```swift
+    /// Box(size: 1)
+    ///     .rigidBody(mass: 1)
+    ///     .inertiaBox(width: 1, height: 1, depth: 1)
+    /// ```
+    public func inertiaBox(width: Float, height: Float, depth: Float) -> Self {
+        withDescriptor { descriptor in
+            let mass = descriptor.modifiers.simulation?.rigidBody?.mass ?? 1.0
+            descriptor.modifiers.simulation?.rigidBody?.inertiaTensor = .box(width: width, height: height, depth: depth, mass: mass)
+        }
+    }
+
+    /// Configure the inertia tensor for a cylinder shape.
+    ///
+    /// Usage:
+    /// ```swift
+    /// Cylinder(radius: 0.5, height: 2)
+    ///     .rigidBody(mass: 1)
+    ///     .inertiaCylinder(radius: 0.5, height: 2)
+    /// ```
+    public func inertiaCylinder(radius: Float, height: Float) -> Self {
+        withDescriptor { descriptor in
+            let mass = descriptor.modifiers.simulation?.rigidBody?.mass ?? 1.0
+            descriptor.modifiers.simulation?.rigidBody?.inertiaTensor = .cylinder(radius: radius, height: height, mass: mass)
+        }
+    }
+
+    /// Configure the inertia tensor for a capsule shape.
+    ///
+    /// Usage:
+    /// ```swift
+    /// Model(named: "Character")
+    ///     .rigidBody(mass: 70)
+    ///     .inertiaCapsule(radius: 0.3, height: 1.8)
+    /// ```
+    public func inertiaCapsule(radius: Float, height: Float) -> Self {
+        withDescriptor { descriptor in
+            let mass = descriptor.modifiers.simulation?.rigidBody?.mass ?? 1.0
+            descriptor.modifiers.simulation?.rigidBody?.inertiaTensor = .capsule(radius: radius, height: height, mass: mass)
         }
     }
 }

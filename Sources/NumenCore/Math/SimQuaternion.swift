@@ -181,4 +181,69 @@ public extension SimQuaternion {
     static func * (lhs: SimQuaternion, rhs: SimQuaternion) -> SimQuaternion {
         lhs.multiplied(by: rhs)
     }
+
+    static func * (lhs: SimQuaternion, rhs: Float) -> SimQuaternion {
+        SimQuaternion(x: lhs.x * rhs, y: lhs.y * rhs, z: lhs.z * rhs, w: lhs.w * rhs)
+    }
+
+    static func + (lhs: SimQuaternion, rhs: SimQuaternion) -> SimQuaternion {
+        SimQuaternion(x: lhs.x + rhs.x, y: lhs.y + rhs.y, z: lhs.z + rhs.z, w: lhs.w + rhs.w)
+    }
+}
+
+// MARK: - Angular Velocity Integration
+
+public extension SimQuaternion {
+    /// Integrates rotation with angular velocity over a time step.
+    ///
+    /// Uses the standard quaternion derivative: q' = 0.5 * ω * q
+    /// where ω is treated as a pure quaternion (0, ωx, ωy, ωz).
+    ///
+    /// - Parameters:
+    ///   - angularVelocity: Angular velocity vector in radians per second (world space).
+    ///   - deltaTime: Time step in seconds.
+    /// - Returns: The new rotation quaternion, normalized.
+    func integrated(angularVelocity: SimVec3, deltaTime: Float) -> SimQuaternion {
+        // Convert angular velocity to a pure quaternion (w=0)
+        let omegaQuat = SimQuaternion(
+            x: angularVelocity.x,
+            y: angularVelocity.y,
+            z: angularVelocity.z,
+            w: 0
+        )
+
+        // Quaternion derivative: dq/dt = 0.5 * ω * q
+        let derivative = omegaQuat.multiplied(by: self) * 0.5
+
+        // Euler integration: q_new = q + dq/dt * dt
+        let result = self + derivative * deltaTime
+
+        // Normalize to maintain unit quaternion
+        return result.normalized()
+    }
+
+    /// Converts to Euler angles (yaw, pitch, roll) in radians.
+    /// Order: yaw (Y), pitch (X), roll (Z).
+    var eulerAngles: SimVec3 {
+        // Roll (Z-axis rotation)
+        let sinrCosp = 2.0 * (Double(w) * Double(z) + Double(x) * Double(y))
+        let cosrCosp = 1.0 - 2.0 * (Double(y) * Double(y) + Double(z) * Double(z))
+        let roll = Float(atan2(sinrCosp, cosrCosp))
+
+        // Pitch (X-axis rotation)
+        let sinp = 2.0 * (Double(w) * Double(x) - Double(z) * Double(y))
+        let pitch: Float
+        if abs(sinp) >= 1 {
+            pitch = Float(copysign(Double.pi / 2, sinp)) // Use 90 degrees if out of range
+        } else {
+            pitch = Float(asin(sinp))
+        }
+
+        // Yaw (Y-axis rotation)
+        let sinyCosp = 2.0 * (Double(w) * Double(y) + Double(z) * Double(x))
+        let cosyCosp = 1.0 - 2.0 * (Double(x) * Double(x) + Double(y) * Double(y))
+        let yaw = Float(atan2(sinyCosp, cosyCosp))
+
+        return SimVec3(x: pitch, y: yaw, z: roll)
+    }
 }

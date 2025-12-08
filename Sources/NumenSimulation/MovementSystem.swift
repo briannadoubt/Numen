@@ -200,7 +200,7 @@ private extension MovementSystem {
     }
 
     /// Integrates movement for entities with a rigid body component.
-    /// Uses force accumulation with F = ma.
+    /// Uses force accumulation with F = ma for linear, τ = Iα for angular.
     func integrateRigidBody(
         _ state: inout EntityState,
         deltaSeconds: Float,
@@ -230,6 +230,8 @@ private extension MovementSystem {
             state.rigidBody = rigidBody
             return
         }
+
+        // ==================== LINEAR DYNAMICS ====================
 
         // Add gravity as a force (F = m * g)
         if rigidBody.useGravity {
@@ -269,10 +271,46 @@ private extension MovementSystem {
             velocity = SimVec3(x: planar.x, y: velocity.y, z: planar.z)
         }
 
-        // Update state
+        // Update linear state
         kinematics.linearVelocity = velocity
         kinematics.linearAcceleration = .zero
         state.transform.position = state.transform.position + velocity * deltaSeconds
+
+        // ==================== ANGULAR DYNAMICS ====================
+
+        // Add angular drag torque
+        let angularDragTorque = rigidBody.calculateAngularDragTorque(angularVelocity: rigidBody.angularVelocity)
+        rigidBody.addTorque(angularDragTorque)
+
+        // Compute angular acceleration from accumulated torque: α = τ / I
+        let angularAcceleration = rigidBody.computeAngularAcceleration()
+
+        // Apply angular acceleration: ω += α * dt
+        var angularVelocity = rigidBody.angularVelocity + angularAcceleration * deltaSeconds
+
+        // Apply pending angular impulses: ω += L / I
+        let angularImpulseVelocityDelta = rigidBody.computeAngularImpulseVelocityDelta()
+        angularVelocity = angularVelocity + angularImpulseVelocityDelta
+
+        // Apply freeze rotation constraints
+        angularVelocity = rigidBody.applyFreezeConstraints(to: angularVelocity)
+
+        // Update angular velocity in rigid body
+        rigidBody.angularVelocity = angularVelocity
+
+        // Integrate orientation using quaternion math
+        if angularVelocity.x != 0 || angularVelocity.y != 0 || angularVelocity.z != 0 {
+            // Get or initialize orientation
+            let currentOrientation = state.orientation ?? SimQuaternion(simAngle: state.transform.rotation)
+            let newOrientation = currentOrientation.integrated(angularVelocity: angularVelocity, deltaTime: deltaSeconds)
+            state.orientation = newOrientation
+
+            // Sync yaw back to transform.rotation for compatibility
+            let euler = newOrientation.eulerAngles
+            state.transform.rotation = SimAngle(radians: euler.y)
+        }
+
+        // Update state
         state.kinematics = kinematics
 
         // Clear forces and impulses after integration

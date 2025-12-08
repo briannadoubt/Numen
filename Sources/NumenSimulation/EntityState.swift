@@ -21,6 +21,11 @@ public struct EntityState: Sendable, Codable, Equatable {
     public var characterController: CharacterController?
     public var rigidBody: RigidBody?
 
+    /// Full 3D orientation for entities with rotational dynamics.
+    /// When present, overrides transform.rotation for physics.
+    /// When nil, transform.rotation (yaw only) is used.
+    public var orientation: SimQuaternion?
+
     public init(
         id: EntityID,
         transform: SimTransform = .identity,
@@ -30,7 +35,8 @@ public struct EntityState: Sendable, Codable, Equatable {
         controllingPlayer: PlayerID? = nil,
         collision: Collision? = nil,
         characterController: CharacterController? = nil,
-        rigidBody: RigidBody? = nil
+        rigidBody: RigidBody? = nil,
+        orientation: SimQuaternion? = nil
     ) {
         self.id = id
         self.transform = transform
@@ -41,6 +47,7 @@ public struct EntityState: Sendable, Codable, Equatable {
         self.collision = collision
         self.characterController = characterController
         self.rigidBody = rigidBody
+        self.orientation = orientation
     }
 }
 
@@ -404,6 +411,13 @@ public extension EntityState {
             ))
         }
 
+        if let orientation {
+            payloads.append(.init(
+                identifier: ComponentIdentifierNamespace.orientation,
+                payload: encodeComponent(OrientationComponentPayload(orientation: orientation), encoder: encoder)
+            ))
+        }
+
         payloads.sort { $0.identifier.rawValue < $1.identifier.rawValue }
         return payloads
     }
@@ -440,6 +454,9 @@ public extension EntityState {
             case ComponentIdentifierNamespace.rigidBody:
                 let payload: RigidBodyComponentPayload = decodeComponent(component, decoder: decoder)
                 rigidBody = payload.rigidBody
+            case ComponentIdentifierNamespace.orientation:
+                let payload: OrientationComponentPayload = decodeComponent(component, decoder: decoder)
+                orientation = payload.orientation
             default:
                 continue
             }
@@ -481,6 +498,19 @@ public extension EntityState {
             interpolatedRigidBody = nil
         }
 
+        // Interpolate orientation using slerp
+        let interpolatedOrientation: SimQuaternion?
+        switch (orientation, other.orientation) {
+        case let (.some(lhs), .some(rhs)):
+            interpolatedOrientation = lhs.slerp(to: rhs, t: clamped)
+        case let (.some(lhs), .none):
+            interpolatedOrientation = clamped < 0.5 ? lhs : nil
+        case let (.none, .some(rhs)):
+            interpolatedOrientation = clamped >= 0.5 ? rhs : nil
+        case (.none, .none):
+            interpolatedOrientation = nil
+        }
+
         return EntityState(
             id: id,
             transform: transform.interpolated(to: other.transform, t: clamped),
@@ -489,7 +519,8 @@ public extension EntityState {
             flags: clamped < 0.5 ? flags : other.flags,
             controllingPlayer: clamped < 0.5 ? controllingPlayer : other.controllingPlayer,
             characterController: interpolatedCharacterController,
-            rigidBody: interpolatedRigidBody
+            rigidBody: interpolatedRigidBody,
+            orientation: interpolatedOrientation
         )
     }
 }
@@ -503,6 +534,7 @@ private extension EntityState {
         static let collision = ComponentIdentifier(rawValue: "entity.collision")
         static let characterController = ComponentIdentifier(rawValue: "entity.characterController")
         static let rigidBody = ComponentIdentifier(rawValue: "entity.rigidBody")
+        static let orientation = ComponentIdentifier(rawValue: "entity.orientation")
     }
 
     struct TransformComponentPayload: Codable {
@@ -532,6 +564,10 @@ private extension EntityState {
 
     struct RigidBodyComponentPayload: Codable {
         var rigidBody: RigidBody
+    }
+
+    struct OrientationComponentPayload: Codable {
+        var orientation: SimQuaternion
     }
 
     func encodeComponent<T: Encodable>(

@@ -1,6 +1,138 @@
 import Foundation
 import NumenCore
 
+// MARK: - Axis Mask
+
+/// Bitmask for specifying which axes are affected by an operation.
+@frozen
+public struct AxisMask: OptionSet, Sendable, Codable, Hashable {
+    public let rawValue: UInt8
+
+    public init(rawValue: UInt8) {
+        self.rawValue = rawValue
+    }
+
+    public static let x = AxisMask(rawValue: 1 << 0)
+    public static let y = AxisMask(rawValue: 1 << 1)
+    public static let z = AxisMask(rawValue: 1 << 2)
+
+    public static let none: AxisMask = []
+    public static let all: AxisMask = [.x, .y, .z]
+    public static let horizontal: AxisMask = [.x, .z]
+}
+
+// MARK: - Inertia Tensor
+
+/// Diagonal inertia tensor for rotational dynamics.
+///
+/// Stores the principal moments of inertia (Ixx, Iyy, Izz).
+/// For symmetric objects, this is sufficient; asymmetric objects
+/// would need a full 3x3 matrix.
+@frozen
+public struct InertiaTensor: Sendable, Codable, Hashable {
+    /// Principal moments of inertia (Ixx, Iyy, Izz).
+    public var diagonal: SimVec3
+
+    /// Cached inverse moments (1/Ixx, 1/Iyy, 1/Izz).
+    public private(set) var inverseDiagonal: SimVec3
+
+    public init(diagonal: SimVec3) {
+        self.diagonal = SimVec3(
+            x: max(diagonal.x, 0.001),
+            y: max(diagonal.y, 0.001),
+            z: max(diagonal.z, 0.001)
+        )
+        self.inverseDiagonal = SimVec3(
+            x: 1.0 / self.diagonal.x,
+            y: 1.0 / self.diagonal.y,
+            z: 1.0 / self.diagonal.z
+        )
+    }
+
+    /// Default inertia tensor (uniform sphere of radius 1, mass 1).
+    public static let `default` = InertiaTensor.sphere(radius: 1.0, mass: 1.0)
+
+    /// Creates an inertia tensor for a solid sphere.
+    /// I = (2/5) * m * r²
+    public static func sphere(radius: Float, mass: Float) -> InertiaTensor {
+        let i = (2.0 / 5.0) * mass * radius * radius
+        return InertiaTensor(diagonal: SimVec3(x: i, y: i, z: i))
+    }
+
+    /// Creates an inertia tensor for a hollow sphere (thin shell).
+    /// I = (2/3) * m * r²
+    public static func hollowSphere(radius: Float, mass: Float) -> InertiaTensor {
+        let i = (2.0 / 3.0) * mass * radius * radius
+        return InertiaTensor(diagonal: SimVec3(x: i, y: i, z: i))
+    }
+
+    /// Creates an inertia tensor for a solid box.
+    /// Ixx = (1/12) * m * (h² + d²)
+    /// Iyy = (1/12) * m * (w² + d²)
+    /// Izz = (1/12) * m * (w² + h²)
+    public static func box(width: Float, height: Float, depth: Float, mass: Float) -> InertiaTensor {
+        let w2 = width * width
+        let h2 = height * height
+        let d2 = depth * depth
+        let factor = (1.0 / 12.0) * mass
+        return InertiaTensor(diagonal: SimVec3(
+            x: factor * (h2 + d2),
+            y: factor * (w2 + d2),
+            z: factor * (w2 + h2)
+        ))
+    }
+
+    /// Creates an inertia tensor for a solid cylinder aligned along Y axis.
+    /// Iaxis = (1/2) * m * r²
+    /// Iperp = (1/12) * m * (3r² + h²)
+    public static func cylinder(radius: Float, height: Float, mass: Float) -> InertiaTensor {
+        let r2 = radius * radius
+        let h2 = height * height
+        let iAxis = 0.5 * mass * r2
+        let iPerp = (1.0 / 12.0) * mass * (3.0 * r2 + h2)
+        return InertiaTensor(diagonal: SimVec3(x: iPerp, y: iAxis, z: iPerp))
+    }
+
+    /// Creates an inertia tensor for a capsule aligned along Y axis.
+    /// Approximation: cylinder + two hemispheres.
+    public static func capsule(radius: Float, height: Float, mass: Float) -> InertiaTensor {
+        // Total height includes hemispheres
+        let cylinderHeight = max(0, height - 2.0 * radius)
+        let sphereVolume = (4.0 / 3.0) * Float.pi * radius * radius * radius
+        let cylinderVolume = Float.pi * radius * radius * cylinderHeight
+        let totalVolume = sphereVolume + cylinderVolume
+
+        let sphereMass = mass * (sphereVolume / totalVolume)
+        let cylinderMass = mass * (cylinderVolume / totalVolume)
+
+        // Cylinder contribution
+        let cylR2 = radius * radius
+        let cylH2 = cylinderHeight * cylinderHeight
+        let cylIAxis = 0.5 * cylinderMass * cylR2
+        let cylIPerp = (1.0 / 12.0) * cylinderMass * (3.0 * cylR2 + cylH2)
+
+        // Sphere contribution (two hemispheres = one sphere, offset from center)
+        let sphereI = (2.0 / 5.0) * sphereMass * cylR2
+        let offset = cylinderHeight * 0.5 + radius * 0.5
+        let sphereIPerp = sphereI + sphereMass * offset * offset // parallel axis theorem
+
+        return InertiaTensor(diagonal: SimVec3(
+            x: cylIPerp + sphereIPerp,
+            y: cylIAxis + sphereI,
+            z: cylIPerp + sphereIPerp
+        ))
+    }
+
+    /// Applies the inverse inertia tensor to a torque to get angular acceleration.
+    public func applyInverse(to torque: SimVec3) -> SimVec3 {
+        SimVec3(
+            x: torque.x * inverseDiagonal.x,
+            y: torque.y * inverseDiagonal.y,
+            z: torque.z * inverseDiagonal.z
+        )
+    }
+}
+
 // MARK: - Force Mode
 
 /// Defines how a force is applied to a rigid body.
@@ -61,12 +193,32 @@ public struct RigidBody: Sendable, Codable, Hashable {
     /// Gravity scale multiplier (1.0 = normal gravity).
     public var gravityScale: Float
 
+    // MARK: - Angular Properties
+
+    /// Angular velocity in radians per second (world space).
+    public var angularVelocity: SimVec3
+
+    /// Angular drag coefficient. Opposes angular velocity.
+    public var angularDrag: Float
+
+    /// Inertia tensor for rotational dynamics.
+    public var inertiaTensor: InertiaTensor
+
+    /// Pending angular impulse to be applied (cleared after application).
+    public var pendingAngularImpulse: SimVec3
+
+    /// Axes on which rotation is frozen.
+    public var freezeRotation: AxisMask
+
     public init(
         mass: Float = 1.0,
         isKinematic: Bool = false,
         linearDrag: Float = 0.0,
         useGravity: Bool = true,
-        gravityScale: Float = 1.0
+        gravityScale: Float = 1.0,
+        angularDrag: Float = 0.05,
+        inertiaTensor: InertiaTensor = .default,
+        freezeRotation: AxisMask = .none
     ) {
         precondition(mass > 0 || isKinematic, "Dynamic rigid body must have positive mass")
         self.mass = max(mass, 0.001) // Prevent division by zero
@@ -78,6 +230,11 @@ public struct RigidBody: Sendable, Codable, Hashable {
         self.linearDrag = max(0, linearDrag)
         self.useGravity = useGravity
         self.gravityScale = gravityScale
+        self.angularVelocity = .zero
+        self.angularDrag = max(0, angularDrag)
+        self.inertiaTensor = inertiaTensor
+        self.pendingAngularImpulse = .zero
+        self.freezeRotation = freezeRotation
     }
 
     /// Creates a kinematic rigid body (infinite mass, not affected by forces).
@@ -168,7 +325,25 @@ public struct RigidBody: Sendable, Codable, Hashable {
         // Angular impulse: L = r × p
         let r = point - centerOfMass
         let angularImpulse = r.cross(impulse)
-        accumulatedTorque = accumulatedTorque + angularImpulse
+        pendingAngularImpulse = pendingAngularImpulse + angularImpulse
+    }
+
+    // MARK: - Torque Application
+
+    /// Adds torque to the accumulator.
+    ///
+    /// - Parameter torque: The torque vector (N⋅m).
+    public mutating func addTorque(_ torque: SimVec3) {
+        guard !isKinematic else { return }
+        accumulatedTorque = accumulatedTorque + torque
+    }
+
+    /// Applies an angular impulse for instant angular velocity change.
+    ///
+    /// - Parameter angularImpulse: The angular impulse vector (kg⋅m²/s).
+    public mutating func applyAngularImpulse(_ angularImpulse: SimVec3) {
+        guard !isKinematic else { return }
+        pendingAngularImpulse = pendingAngularImpulse + angularImpulse
     }
 
     // MARK: - Integration
@@ -189,6 +364,44 @@ public struct RigidBody: Sendable, Codable, Hashable {
         return pendingImpulse * inverseMass
     }
 
+    /// Computes angular acceleration from accumulated torque.
+    ///
+    /// - Returns: Angular acceleration vector (α = τ / I).
+    public func computeAngularAcceleration() -> SimVec3 {
+        guard !isKinematic else { return .zero }
+        return inertiaTensor.applyInverse(to: accumulatedTorque)
+    }
+
+    /// Computes angular velocity change from pending angular impulse.
+    ///
+    /// - Returns: Angular velocity delta (Δω = L / I).
+    public func computeAngularImpulseVelocityDelta() -> SimVec3 {
+        guard !isKinematic else { return .zero }
+        return inertiaTensor.applyInverse(to: pendingAngularImpulse)
+    }
+
+    /// Applies freeze rotation constraints to angular velocity.
+    ///
+    /// - Parameter angularVelocity: The angular velocity to constrain.
+    /// - Returns: Constrained angular velocity with frozen axes zeroed.
+    public func applyFreezeConstraints(to angularVelocity: SimVec3) -> SimVec3 {
+        var result = angularVelocity
+        if freezeRotation.contains(.x) { result.x = 0 }
+        if freezeRotation.contains(.y) { result.y = 0 }
+        if freezeRotation.contains(.z) { result.z = 0 }
+        return result
+    }
+
+    /// Calculates angular drag torque based on current angular velocity.
+    ///
+    /// - Parameter angularVelocity: Current angular velocity.
+    /// - Returns: Angular drag torque.
+    public func calculateAngularDragTorque(angularVelocity: SimVec3) -> SimVec3 {
+        guard angularDrag > 0 else { return .zero }
+        // Simple linear angular drag: τ = -c * ω
+        return angularVelocity * (-angularDrag)
+    }
+
     /// Clears accumulated forces after integration.
     public mutating func clearForces() {
         accumulatedForce = .zero
@@ -198,6 +411,7 @@ public struct RigidBody: Sendable, Codable, Hashable {
     /// Clears pending impulses after application.
     public mutating func clearImpulses() {
         pendingImpulse = .zero
+        pendingAngularImpulse = .zero
     }
 
     /// Clears all forces and impulses.
@@ -240,17 +454,22 @@ extension RigidBody {
         result.mass = mass + (other.mass - mass) * clamped
         result.linearDrag = linearDrag + (other.linearDrag - linearDrag) * clamped
         result.gravityScale = gravityScale + (other.gravityScale - gravityScale) * clamped
+        result.angularDrag = angularDrag + (other.angularDrag - angularDrag) * clamped
+        result.angularVelocity = angularVelocity.lerp(to: other.angularVelocity, t: clamped)
 
         // Discrete values snap at t = 0.5
         if clamped >= 0.5 {
             result.isKinematic = other.isKinematic
             result.useGravity = other.useGravity
+            result.inertiaTensor = other.inertiaTensor
+            result.freezeRotation = other.freezeRotation
         }
 
         // Forces/impulses are transient, use target values
         result.accumulatedForce = other.accumulatedForce
         result.accumulatedTorque = other.accumulatedTorque
         result.pendingImpulse = other.pendingImpulse
+        result.pendingAngularImpulse = other.pendingAngularImpulse
 
         return result
     }
