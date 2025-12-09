@@ -1,7 +1,21 @@
 import Foundation
 import NumenCore
+import NumenNetwork
 import NumenRuntime
 import NumenSimulation
+
+/// Callback type for creating network transports.
+/// The engine controller calls this when a server endpoint is configured.
+///
+/// Parameters:
+/// - endpoint: The server endpoint to connect to
+/// - role: Whether this transport is for commands, snapshots, or time sync
+/// - engine: The NumenEngine to attach the transport to
+public typealias TransportFactory = @Sendable (
+    NetworkEndpoint,
+    NetworkConfiguration.EndpointRole,
+    NumenEngine
+) async -> Void
 
 /// Manages the NumenEngine lifecycle for a DSL scene.
 /// This controller creates, configures, and runs the engine automatically.
@@ -12,6 +26,7 @@ public final class DSLEngineController: @unchecked Sendable {
     private var engine: NumenEngine?
     private var entityMap: [EntityID: EntityDescriptor] = [:]
     private let converter = EntityDescriptorConverter()
+    private let transportFactory: TransportFactory?
 
     /// Input bridge for handling player input.
     public let inputBridge = InputBridge()
@@ -19,9 +34,21 @@ public final class DSLEngineController: @unchecked Sendable {
     /// Callbacks invoked on each renderer frame.
     public var onFrame: ((RendererFrame) -> Void)?
 
-    public init(compiledScene: CompiledScene, configuration: EngineConfiguration) {
+    /// Create a DSL engine controller.
+    ///
+    /// - Parameters:
+    ///   - compiledScene: The compiled scene to run
+    ///   - configuration: Engine configuration
+    ///   - transportFactory: Optional callback to create network transports for multiplayer.
+    ///                       If nil, no networking will be set up even if endpoints are configured.
+    public init(
+        compiledScene: CompiledScene,
+        configuration: EngineConfiguration,
+        transportFactory: TransportFactory? = nil
+    ) {
         self.compiledScene = compiledScene
         self.configuration = configuration
+        self.transportFactory = transportFactory
 
         // Build entity map for quick lookups
         for descriptor in compiledScene.entities {
@@ -62,6 +89,17 @@ public final class DSLEngineController: @unchecked Sendable {
         let newEngine = NumenEngine(config: configuration, hooks: hooks)
 
         engine = newEngine
+
+        // Set up network transports if a factory is provided and endpoints are configured
+        if let factory = transportFactory,
+           let endpoint = configuration.networking.commandEndpoint {
+            // For now, we use the same endpoint for all channels
+            // A more sophisticated setup could use different endpoints per role
+            await factory(endpoint, .commands, newEngine)
+            await factory(endpoint, .snapshots, newEngine)
+            await factory(endpoint, .timeSync, newEngine)
+        }
+
         await newEngine.start()
 
         // Get the local player ID AFTER start() since start() resets the player registry
@@ -135,6 +173,19 @@ public final class DSLEngineController: @unchecked Sendable {
         }
     }
 
+    /// Access the underlying NumenEngine for advanced configuration.
+    /// Use this to attach network transports for multiplayer.
+    ///
+    /// Example:
+    /// ```swift
+    /// if let engine = await engineController.getEngine() {
+    ///     await engine.attachTransport(myTransport, role: .commands)
+    /// }
+    /// ```
+    public func getEngine() async -> NumenEngine? {
+        engine
+    }
+
     /// Handle incoming renderer frames.
     private func handleFrame(_ frame: RendererFrame) {
         // Forward to external handler
@@ -145,6 +196,9 @@ public final class DSLEngineController: @unchecked Sendable {
 
         // Execute tick callbacks
         executeTickCallbacks(for: frame)
+
+        // Process simulation events (collisions, triggers, grounded/airborne)
+        processSimulationEvents(for: frame)
     }
 
     /// Submit accumulated input to the engine.
@@ -246,6 +300,214 @@ public final class DSLEngineController: @unchecked Sendable {
             )
             TickCallbackRegistry.shared.executeSceneCallback(context: context, callbackID: sceneCallbackID)
         }
+    }
+
+    /// Process simulation events and invoke registered callbacks.
+    private func processSimulationEvents(for frame: RendererFrame) {
+        guard !frame.events.isEmpty else { return }
+
+        let snapshot = frame.interpolatedSnapshot ?? frame.snapshot
+        let tick = frame.tick
+
+        for event in frame.events {
+            switch event.kind {
+            case .collision(let collision):
+                processCollisionEvent(collision, tick: tick, snapshot: snapshot)
+
+            case .grounded(let grounded):
+                processGroundedEvent(grounded, tick: tick, snapshot: snapshot)
+
+            case .airborne(let airborne):
+                processAirborneEvent(airborne, tick: tick, snapshot: snapshot)
+
+            case .playerCommand, .marker:
+                // These are not lifecycle events, skip
+                break
+            }
+        }
+    }
+
+    private func processCollisionEvent(
+        _ collision: WorldState.CollisionEvent,
+        tick: Tick,
+        snapshot: WorldSnapshot
+    ) {
+        // Find entity positions from snapshot
+        let posA = positionFromSnapshot(snapshot, entityID: collision.entityA) ?? .zero
+        let posB = positionFromSnapshot(snapshot, entityID: collision.entityB) ?? .zero
+
+        // Get tags for entities
+        let tagA = EntityTagRegistry.shared.tag(for: collision.entityA)
+        let tagB = EntityTagRegistry.shared.tag(for: collision.entityB)
+
+        // Find descriptors for both entities
+        let descriptorA = entityMap[collision.entityA]
+        let descriptorB = entityMap[collision.entityB]
+
+        // Process for entity A
+        if let descA = descriptorA, let lifecycle = descA.modifiers.lifecycle {
+            let contextA = EntityLifecycleContext(entityID: collision.entityA, tick: tick, position: posA)
+
+            if collision.isTrigger {
+                // Trigger event
+                let triggerEventType: TriggerEventType
+                switch collision.phase {
+                case .enter: triggerEventType = .enter
+                case .exit: triggerEventType = .exit
+                case .stay: triggerEventType = .stay
+                }
+
+                let triggerInfo = TriggerInfo(
+                    eventType: triggerEventType,
+                    otherEntityID: collision.entityB,
+                    otherTag: tagB
+                )
+
+                if triggerEventType == .enter, let callbackID = lifecycle.onTriggerEnterCallbackID {
+                    LifecycleCallbackRegistry.shared.executeTriggerCallback(
+                        id: callbackID,
+                        context: contextA,
+                        trigger: triggerInfo
+                    )
+                } else if triggerEventType == .exit, let callbackID = lifecycle.onTriggerExitCallbackID {
+                    LifecycleCallbackRegistry.shared.executeTriggerCallback(
+                        id: callbackID,
+                        context: contextA,
+                        trigger: triggerInfo
+                    )
+                }
+            } else if let callbackID = lifecycle.onCollisionCallbackID {
+                // Regular collision
+                let collisionInfo = CollisionInfo(
+                    otherEntityID: collision.entityB,
+                    contactPoint: collision.contactPoint,
+                    normal: collision.contactNormal,
+                    penetrationDepth: 0, // Not tracked in simulation events
+                    otherTag: tagB
+                )
+                LifecycleCallbackRegistry.shared.executeCollisionCallback(
+                    id: callbackID,
+                    context: contextA,
+                    collision: collisionInfo
+                )
+            }
+        }
+
+        // Process for entity B (symmetric)
+        if let descB = descriptorB, let lifecycle = descB.modifiers.lifecycle {
+            let contextB = EntityLifecycleContext(entityID: collision.entityB, tick: tick, position: posB)
+
+            if collision.isTrigger {
+                let triggerEventType: TriggerEventType
+                switch collision.phase {
+                case .enter: triggerEventType = .enter
+                case .exit: triggerEventType = .exit
+                case .stay: triggerEventType = .stay
+                }
+
+                let triggerInfo = TriggerInfo(
+                    eventType: triggerEventType,
+                    otherEntityID: collision.entityA,
+                    otherTag: tagA
+                )
+
+                if triggerEventType == .enter, let callbackID = lifecycle.onTriggerEnterCallbackID {
+                    LifecycleCallbackRegistry.shared.executeTriggerCallback(
+                        id: callbackID,
+                        context: contextB,
+                        trigger: triggerInfo
+                    )
+                } else if triggerEventType == .exit, let callbackID = lifecycle.onTriggerExitCallbackID {
+                    LifecycleCallbackRegistry.shared.executeTriggerCallback(
+                        id: callbackID,
+                        context: contextB,
+                        trigger: triggerInfo
+                    )
+                }
+            } else if let callbackID = lifecycle.onCollisionCallbackID {
+                let collisionInfo = CollisionInfo(
+                    otherEntityID: collision.entityA,
+                    contactPoint: collision.contactPoint,
+                    normal: collision.contactNormal.multiplied(by: -1), // Flip normal for B
+                    penetrationDepth: 0,
+                    otherTag: tagA
+                )
+                LifecycleCallbackRegistry.shared.executeCollisionCallback(
+                    id: callbackID,
+                    context: contextB,
+                    collision: collisionInfo
+                )
+            }
+        }
+    }
+
+    private func processGroundedEvent(
+        _ grounded: WorldState.GroundedEvent,
+        tick: Tick,
+        snapshot: WorldSnapshot
+    ) {
+        guard let descriptor = entityMap[grounded.entity],
+              let lifecycle = descriptor.modifiers.lifecycle,
+              let callbackID = lifecycle.onGroundedCallbackID else { return }
+
+        let position = positionFromSnapshot(snapshot, entityID: grounded.entity) ?? .zero
+        let context = EntityLifecycleContext(entityID: grounded.entity, tick: tick, position: position)
+
+        let groundTag = grounded.groundEntityID.flatMap { EntityTagRegistry.shared.tag(for: $0) }
+        let groundedInfo = GroundedInfo(
+            groundNormal: grounded.groundNormal,
+            groundEntityID: grounded.groundEntityID,
+            groundTag: groundTag,
+            impactVelocity: grounded.impactVelocity
+        )
+
+        LifecycleCallbackRegistry.shared.executeGroundedCallback(
+            id: callbackID,
+            context: context,
+            grounded: groundedInfo
+        )
+    }
+
+    private func processAirborneEvent(
+        _ airborne: WorldState.AirborneEvent,
+        tick: Tick,
+        snapshot: WorldSnapshot
+    ) {
+        guard let descriptor = entityMap[airborne.entity],
+              let lifecycle = descriptor.modifiers.lifecycle,
+              let callbackID = lifecycle.onAirborneCallbackID else { return }
+
+        let position = positionFromSnapshot(snapshot, entityID: airborne.entity) ?? .zero
+        let context = EntityLifecycleContext(entityID: airborne.entity, tick: tick, position: position)
+
+        let lastGroundTag = airborne.lastGroundEntityID.flatMap { EntityTagRegistry.shared.tag(for: $0) }
+        let airborneInfo = AirborneInfo(
+            lastGroundNormal: airborne.lastGroundNormal,
+            lastGroundEntityID: airborne.lastGroundEntityID,
+            lastGroundTag: lastGroundTag
+        )
+
+        LifecycleCallbackRegistry.shared.executeAirborneCallback(
+            id: callbackID,
+            context: context,
+            airborne: airborneInfo
+        )
+    }
+
+    private func positionFromSnapshot(_ snapshot: WorldSnapshot, entityID: EntityID) -> SimVec3? {
+        for entityState in snapshot.entities {
+            if entityState.entity == entityID {
+                for component in entityState.components {
+                    if component.identifier.rawValue == "entity.transform" {
+                        let data = Data(component.payload.bytes)
+                        if let payload = try? JSONDecoder().decode(TransformPayload.self, from: data) {
+                            return payload.transform.position
+                        }
+                    }
+                }
+            }
+        }
+        return nil
     }
 }
 

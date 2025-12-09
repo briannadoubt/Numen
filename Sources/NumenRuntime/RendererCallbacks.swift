@@ -24,6 +24,8 @@ public struct RendererFrame: Sendable, Equatable {
     public var interpolatedSnapshot: WorldSnapshot?
     /// Diagnostics describing how the interpolation buffer produced the snapshot.
     public var interpolation: TransformInterpolationDiagnostics?
+    /// Simulation events generated this frame (collisions, triggers, grounded, airborne).
+    public var events: [WorldState.PendingEvent]
 
     public init(
         snapshot: WorldSnapshot,
@@ -34,7 +36,8 @@ public struct RendererFrame: Sendable, Equatable {
         predictionWindow: PredictionWindow?,
         provenance: Provenance,
         interpolatedSnapshot: WorldSnapshot? = nil,
-        interpolation: TransformInterpolationDiagnostics? = nil
+        interpolation: TransformInterpolationDiagnostics? = nil,
+        events: [WorldState.PendingEvent] = []
     ) {
         self.snapshot = snapshot
         self.delta = delta
@@ -45,6 +48,7 @@ public struct RendererFrame: Sendable, Equatable {
         self.provenance = provenance
         self.interpolatedSnapshot = interpolatedSnapshot
         self.interpolation = interpolation
+        self.events = events
     }
 
     public var tick: Tick {

@@ -170,6 +170,9 @@ public struct SceneConfiguration: Sendable {
     /// Whether to show physics debug visualization (collision bounds, velocity arrows, etc.).
     public var showsPhysicsDebug: Bool = false
 
+    /// Network endpoint for multiplayer (server address for clients, or bind address for hosts).
+    public var serverEndpoint: NetworkEndpoint?
+
     public init() {}
 }
 

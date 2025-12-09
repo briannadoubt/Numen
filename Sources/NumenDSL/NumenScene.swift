@@ -174,6 +174,40 @@ public struct NumenScene: Sendable {
         return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
     }
 
+    /// Configure the server endpoint for multiplayer.
+    ///
+    /// For **host authority** mode: This is the address clients connect to.
+    /// For **dedicated server** mode: This is the server address to connect to as a client.
+    ///
+    /// Usage:
+    /// ```swift
+    /// // Host a game on localhost:9000
+    /// NumenScene {
+    ///     // entities...
+    /// }
+    /// .authority(.hostAuthority)
+    /// .server(host: "0.0.0.0", port: 9000)
+    ///
+    /// // Connect to a server
+    /// NumenScene {
+    ///     // entities...
+    /// }
+    /// .authority(.hostAuthority)
+    /// .server(host: "192.168.1.100", port: 9000)
+    /// ```
+    public func server(host: String, port: UInt16, transport: NetworkEndpoint.Transport = .webSocket) -> NumenScene {
+        var modified = sceneModifiers
+        modified.serverEndpoint = NetworkEndpoint(host: host, port: port, transport: transport)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Configure the server endpoint for multiplayer using a NetworkEndpoint.
+    public func server(_ endpoint: NetworkEndpoint) -> NumenScene {
+        var modified = sceneModifiers
+        modified.serverEndpoint = endpoint
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
     // MARK: - Compilation
 
     /// Compile the scene into a collected representation.
@@ -188,6 +222,7 @@ public struct NumenScene: Sendable {
         collector.configuration.gravity = sceneModifiers.gravity
         collector.configuration.worldBounds = sceneModifiers.worldBounds
         collector.configuration.showsPhysicsDebug = sceneModifiers.showsPhysicsDebug
+        collector.configuration.serverEndpoint = sceneModifiers.serverEndpoint
 
         // Collect all entities from content group
         contentGroup.collect(into: &collector)
@@ -205,6 +240,9 @@ public struct NumenScene: Sendable {
     public func buildConfiguration() -> EngineConfiguration {
         let compiled = compile()
 
+        // For multiplayer modes, use the same endpoint for all channels
+        let endpoint = compiled.configuration.serverEndpoint
+
         return EngineConfiguration(
             simulation: SimulationConfiguration(
                 ticksPerSecond: compiled.configuration.tickRate,
@@ -212,7 +250,10 @@ public struct NumenScene: Sendable {
                 gravity: compiled.configuration.gravity
             ),
             networking: NetworkConfiguration(
-                authorityMode: compiled.configuration.authority
+                authorityMode: compiled.configuration.authority,
+                commandEndpoint: endpoint,
+                snapshotEndpoint: endpoint,
+                timeSyncEndpoint: endpoint
             ),
             renderer: RealityKitHookConfiguration(
                 visuals: VisualOverlayConfiguration(
@@ -233,6 +274,7 @@ private struct SceneModifiers: Sendable {
     var worldBounds: WorldBoundsConfiguration?
     var sceneTickCallbackID: SceneTickCallbackID?
     var showsPhysicsDebug: Bool = false
+    var serverEndpoint: NetworkEndpoint?
 }
 
 /// The result of compiling a `NumenScene`.

@@ -37,15 +37,22 @@ import UIKit
 public struct NumenView: View {
     private let compiledScene: CompiledScene
     private let engineConfiguration: EngineConfiguration
+    private let transportFactory: TransportFactory?
     @State private var sceneController: SceneController?
     @State private var engineController: DSLEngineController?
     @State private var cameraController: DSLCameraController?
     @State private var isEngineStarted = false
 
     /// Create a NumenView from an existing NumenScene.
-    public init(scene: NumenScene) {
+    ///
+    /// - Parameters:
+    ///   - scene: The NumenScene to display
+    ///   - transportFactory: Optional callback to create network transports for multiplayer.
+    ///                       Required when using `.server()` modifier with `.hostAuthority` or `.dedicatedServer`.
+    public init(scene: NumenScene, transportFactory: TransportFactory? = nil) {
         self.compiledScene = scene.compile()
         self.engineConfiguration = scene.buildConfiguration()
+        self.transportFactory = transportFactory
     }
 
     /// Create a NumenView with declarative scene content.
@@ -57,6 +64,7 @@ public struct NumenView: View {
         let scene = NumenScene(descriptors: collector.entities)
         self.compiledScene = scene.compile()
         self.engineConfiguration = scene.buildConfiguration()
+        self.transportFactory = nil
     }
 
     public var body: some View {
@@ -88,7 +96,8 @@ public struct NumenView: View {
             // Create the engine controller for simulation
             let engine = DSLEngineController(
                 compiledScene: compiledScene,
-                configuration: engineConfiguration
+                configuration: engineConfiguration,
+                transportFactory: transportFactory
             )
 
             // Wire frame updates to both scene controller and camera
@@ -299,13 +308,15 @@ final class SceneController: Sendable {
     private let compiledScene: CompiledScene
     private let configuration: EngineConfiguration
     private let entityProvider: DSLEntityProvider
+    private let hybridPhysicsManager: HybridPhysicsManager
     private var rootEntity: Entity?
     private var entityMap: [EntityID: Entity] = [:]
 
     init(compiledScene: CompiledScene, configuration: EngineConfiguration) {
         self.compiledScene = compiledScene
         self.configuration = configuration
-        self.entityProvider = DSLEntityProvider()
+        self.hybridPhysicsManager = HybridPhysicsManager()
+        self.entityProvider = DSLEntityProvider(hybridPhysicsManager: hybridPhysicsManager)
     }
 
     /// Creates the root entity and all child entities from the compiled scene.
@@ -313,6 +324,9 @@ final class SceneController: Sendable {
     func createSceneRoot() -> Entity {
         let root = Entity()
         root.name = "NumenSceneRoot"
+
+        // Attach hybrid physics manager to root for debris spawning
+        hybridPhysicsManager.attach(to: root)
 
         // Register descriptors with the entity provider for engine integration
         entityProvider.registerDescriptors(compiledScene.entities)
@@ -329,6 +343,7 @@ final class SceneController: Sendable {
     }
 
     func cleanup() {
+        hybridPhysicsManager.reset()
         entityProvider.clearDescriptors()
         entityMap.removeAll()
         rootEntity?.removeFromParent()

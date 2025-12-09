@@ -206,6 +206,8 @@ public actor NumenEngine {
     private var interpolationBuffer = TransformInterpolationBuffer()
     private var predictionReconciler: PredictionReconciler
     private var replayRecorder: ReplayRecorder?
+    /// Events accumulated since the last renderer frame emission.
+    private var pendingFrameEvents: [WorldState.PendingEvent] = []
 
     public init(config: Config = .defaultDesktop, hooks: Hooks = Hooks()) {
         self.config = config
@@ -708,6 +710,10 @@ public actor NumenEngine {
             fixedTimeStep: simulation.configuration.fixedTimeStep,
             delayTicks: config.renderer.interpolationDelayTicks
         )
+        // Capture accumulated events and clear the buffer
+        let events = pendingFrameEvents
+        pendingFrameEvents.removeAll(keepingCapacity: true)
+
         return RendererFrame(
             snapshot: presentedSnapshot,
             delta: emission.delta,
@@ -717,7 +723,8 @@ public actor NumenEngine {
             predictionWindow: predictionWindow,
             provenance: provenance,
             interpolatedSnapshot: interpolationResult.interpolatedSnapshot,
-            interpolation: interpolationResult.diagnostics
+            interpolation: interpolationResult.diagnostics,
+            events: events
         )
     }
 
@@ -1440,6 +1447,10 @@ public actor NumenEngine {
         if stepResult.wasClamped {
             warnings.append(.clampedTickBudget(processed: stepResult.processedTicks))
         }
+
+        // Drain simulation events and accumulate for the next renderer frame
+        let drainedEvents = localWorld.drainPendingEvents()
+        pendingFrameEvents.append(contentsOf: drainedEvents)
 
         var lastTick: Tick?
         for event in stepResult.tickEvents {
