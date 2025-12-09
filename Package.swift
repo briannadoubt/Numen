@@ -132,6 +132,7 @@ let package = Package(
                 "NumenCore",
                 "NumenSimulation",
                 "NumenNetwork",
+                "NumenNetworkVapor",
                 "NumenRuntime",
                 .product(name: "Logging", package: "swift-log")
             ],

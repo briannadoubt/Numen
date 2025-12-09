@@ -145,7 +145,11 @@ public actor VaporWebSocketTransport: NetworkTransport {
     }
 
     private func startServer(host: String, port: Int, path: String) async {
-        let app = Application(.production)
+        // Use .production environment but override arguments to prevent Vapor
+        // from parsing our CLI flags (e.g., --commands, --snapshots)
+        var env = Environment.production
+        env.arguments = ["vapor"]
+        let app = Application(env)
         application = app
         hasShutDownApplication = false
         do {

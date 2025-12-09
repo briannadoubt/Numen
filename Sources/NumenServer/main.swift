@@ -3,6 +3,7 @@ import Foundation
 import Logging
 import NumenCore
 import NumenNetwork
+import NumenNetworkVapor
 import NumenRuntime
 import NumenSimulation
 
@@ -40,7 +41,20 @@ private func runServer(arguments: [String]) async -> Int32 {
 
         _ = metricsReporter // keep alive for the process lifetime
 
-        let lifecycle = ServerLifecycle(engine: NumenEngine(config: configuration, hooks: hooks))
+        let engine = NumenEngine(config: configuration, hooks: hooks)
+
+        // Create and attach network transports based on CLI options
+        let transportFactory = TransportFactory()
+        let transports = await transportFactory.createAndAttachTransports(
+            for: cliOptions,
+            configuration: configuration,
+            engine: engine
+        )
+
+        // Keep transports alive for the lifetime of the server
+        _ = transports
+
+        let lifecycle = ServerLifecycle(engine: engine)
         await lifecycle.run()
         return 0
     } catch {
