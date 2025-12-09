@@ -99,7 +99,9 @@ let package = Package(
         .target(
             name: "NumenNetworkVapor",
             dependencies: [
+                "NumenCore",
                 "NumenNetwork",
+                "NumenRuntime",
                 .product(name: "Logging", package: "swift-log"),
                 .product(name: "Vapor", package: "vapor")
             ],
