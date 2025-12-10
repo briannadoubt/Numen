@@ -1415,3 +1415,223 @@ private func spawnTriggerEntity(
 
     #expect(run1 == run2)
 }
+
+// MARK: - Attribute Regeneration Tests
+
+@Test func attributeRegenerationIncreasesValue() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1), gravity: .zero))
+
+    let entityID: EntityID = 500
+    var entity = spawnDynamicEntity(id: entityID, position: .zero, velocity: .zero)
+    // Health at 50/100, regen 10 per second
+    entity.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 50, minimum: 0, maximum: 100, regenPerSecond: 10),
+        for: EntityState.AttributeKey(rawValue: "health")
+    )
+    world.upsert(entity: entity)
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    let health = try #require(updated.attributes.value(for: EntityState.AttributeKey(rawValue: "health")))
+    // After 1 second with regen 10/sec: 50 + 10 = 60
+    #expect(abs(health.current - 60) < tolerance)
+}
+
+@Test func attributeRegenerationClampsToMaximum() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1), gravity: .zero))
+
+    let entityID: EntityID = 501
+    var entity = spawnDynamicEntity(id: entityID, position: .zero, velocity: .zero)
+    // Health at 95/100, regen 10 per second (would go to 105, should clamp to 100)
+    entity.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 95, minimum: 0, maximum: 100, regenPerSecond: 10),
+        for: EntityState.AttributeKey(rawValue: "health")
+    )
+    world.upsert(entity: entity)
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    let health = try #require(updated.attributes.value(for: EntityState.AttributeKey(rawValue: "health")))
+    // Should be clamped to max of 100
+    #expect(health.current == 100)
+}
+
+@Test func negativeRegenerationDecreasesValue() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1), gravity: .zero))
+
+    let entityID: EntityID = 502
+    var entity = spawnDynamicEntity(id: entityID, position: .zero, velocity: .zero)
+    // Poison effect: health drains at 5 per second
+    entity.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 80, minimum: 0, maximum: 100, regenPerSecond: -5),
+        for: EntityState.AttributeKey(rawValue: "health")
+    )
+    world.upsert(entity: entity)
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    let health = try #require(updated.attributes.value(for: EntityState.AttributeKey(rawValue: "health")))
+    // After 1 second with regen -5/sec: 80 - 5 = 75
+    #expect(abs(health.current - 75) < tolerance)
+}
+
+@Test func negativeRegenerationClampsToMinimum() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1), gravity: .zero))
+
+    let entityID: EntityID = 503
+    var entity = spawnDynamicEntity(id: entityID, position: .zero, velocity: .zero)
+    // Health at 3, drain at 10/sec (would go to -7, should clamp to 0)
+    entity.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 3, minimum: 0, maximum: 100, regenPerSecond: -10),
+        for: EntityState.AttributeKey(rawValue: "health")
+    )
+    world.upsert(entity: entity)
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    let health = try #require(updated.attributes.value(for: EntityState.AttributeKey(rawValue: "health")))
+    // Should be clamped to min of 0
+    #expect(health.current == 0)
+}
+
+@Test func zeroRegenerationDoesNotChangeValue() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1), gravity: .zero))
+
+    let entityID: EntityID = 504
+    var entity = spawnDynamicEntity(id: entityID, position: .zero, velocity: .zero)
+    // No regen
+    entity.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 50, minimum: 0, maximum: 100, regenPerSecond: 0),
+        for: EntityState.AttributeKey(rawValue: "mana")
+    )
+    world.upsert(entity: entity)
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    let mana = try #require(updated.attributes.value(for: EntityState.AttributeKey(rawValue: "mana")))
+    // Should remain at 50
+    #expect(mana.current == 50)
+}
+
+@Test func multipleAttributesRegenerateIndependently() async throws {
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1), gravity: .zero))
+
+    let entityID: EntityID = 505
+    var entity = spawnDynamicEntity(id: entityID, position: .zero, velocity: .zero)
+    // Health regens at 5/sec, mana at 10/sec, stamina at 20/sec
+    entity.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 50, minimum: 0, maximum: 100, regenPerSecond: 5),
+        for: EntityState.AttributeKey(rawValue: "health")
+    )
+    entity.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 30, minimum: 0, maximum: 100, regenPerSecond: 10),
+        for: EntityState.AttributeKey(rawValue: "mana")
+    )
+    entity.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 0, minimum: 0, maximum: 100, regenPerSecond: 20),
+        for: EntityState.AttributeKey(rawValue: "stamina")
+    )
+    world.upsert(entity: entity)
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    let updated = try #require(world.entity(withID: entityID)?.entityState)
+    let health = try #require(updated.attributes.value(for: EntityState.AttributeKey(rawValue: "health")))
+    let mana = try #require(updated.attributes.value(for: EntityState.AttributeKey(rawValue: "mana")))
+    let stamina = try #require(updated.attributes.value(for: EntityState.AttributeKey(rawValue: "stamina")))
+
+    #expect(abs(health.current - 55) < tolerance)  // 50 + 5
+    #expect(abs(mana.current - 40) < tolerance)    // 30 + 10
+    #expect(abs(stamina.current - 20) < tolerance) // 0 + 20
+}
+
+@Test func attributeRegenerationIsDeterministic() async throws {
+    func runSimulation() -> Float {
+        var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), gravity: .zero))
+
+        let entityID: EntityID = 506
+        var entity = spawnDynamicEntity(id: entityID, position: .zero, velocity: .zero)
+        entity.entityState.attributes.upsertValue(
+            EntityState.AttributeValue(current: 0, minimum: 0, maximum: 100, regenPerSecond: 10),
+            for: EntityState.AttributeKey(rawValue: "health")
+        )
+        world.upsert(entity: entity)
+
+        var system = MovementSystem()
+
+        // Run for 5 seconds (50 ticks at 10fps)
+        for _ in 0..<50 {
+            system.step(world: &world)
+            world.advanceTick()
+        }
+
+        return world.entity(withID: entityID)?.entityState.attributes
+            .value(for: EntityState.AttributeKey(rawValue: "health"))?.current ?? -1
+    }
+
+    let result1 = runSimulation()
+    let result2 = runSimulation()
+
+    #expect(result1 == result2)
+    // After 5 seconds at 10/sec = 50
+    #expect(abs(result1 - 50) < 0.1)
+}
+
+@Test func attributeRegenerationScalesWithDeltaTime() async throws {
+    // Test that regen works correctly with different tick rates
+    var world1 = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.1), gravity: .zero))  // 10 fps
+    var world2 = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(0.01), gravity: .zero)) // 100 fps
+
+    let entityID: EntityID = 507
+
+    // Setup world1
+    var entity1 = spawnDynamicEntity(id: entityID, position: .zero, velocity: .zero)
+    entity1.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 0, minimum: 0, maximum: 100, regenPerSecond: 10),
+        for: EntityState.AttributeKey(rawValue: "health")
+    )
+    world1.upsert(entity: entity1)
+
+    // Setup world2
+    var entity2 = spawnDynamicEntity(id: entityID, position: .zero, velocity: .zero)
+    entity2.entityState.attributes.upsertValue(
+        EntityState.AttributeValue(current: 0, minimum: 0, maximum: 100, regenPerSecond: 10),
+        for: EntityState.AttributeKey(rawValue: "health")
+    )
+    world2.upsert(entity: entity2)
+
+    var system1 = MovementSystem()
+    var system2 = MovementSystem()
+
+    // Run both for 1 second of simulation time
+    // world1: 10 ticks (0.1s each)
+    // world2: 100 ticks (0.01s each)
+    for _ in 0..<10 {
+        system1.step(world: &world1)
+        world1.advanceTick()
+    }
+    for _ in 0..<100 {
+        system2.step(world: &world2)
+        world2.advanceTick()
+    }
+
+    let health1 = world1.entity(withID: entityID)?.entityState.attributes
+        .value(for: EntityState.AttributeKey(rawValue: "health"))?.current ?? -1
+    let health2 = world2.entity(withID: entityID)?.entityState.attributes
+        .value(for: EntityState.AttributeKey(rawValue: "health"))?.current ?? -1
+
+    // Both should be approximately 10 (1 second at 10/sec)
+    #expect(abs(health1 - 10) < 0.1)
+    #expect(abs(health2 - 10) < 0.1)
+}

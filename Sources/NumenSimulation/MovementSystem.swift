@@ -26,6 +26,9 @@ public struct MovementSystem: Sendable {
         let deltaSeconds = Float(stepDelta.seconds)
         guard deltaSeconds > 0 else { return }
 
+        // Apply attribute regeneration for all entities
+        applyAttributeRegeneration(world: &world, deltaSeconds: deltaSeconds)
+
         let movementParameters = world.parameters.input
         let gravity = world.parameters.gravity
         let groundThreshold = world.parameters.groundThresholdCosine
@@ -166,6 +169,36 @@ struct CollisionDetail {
 private extension MovementSystem {
     /// Key for per-entity gravity scale attribute.
     static let gravityScaleKey = EntityState.AttributeKey(rawValue: "physics.gravityScale")
+
+    /// Applies regeneration to all entity attributes based on their regenPerSecond value.
+    /// This is called once per tick to deterministically update attribute values.
+    func applyAttributeRegeneration(world: inout WorldState, deltaSeconds: Float) {
+        guard deltaSeconds > 0 else { return }
+
+        for entity in world.orderedEntities {
+            var state = entity.entityState
+            var modified = false
+
+            for entry in state.attributes {
+                let regen = entry.value.regenPerSecond
+                guard regen != 0 else { continue }
+
+                let delta = regen * deltaSeconds
+                let newValue = entry.value.current + delta
+                // Clamping is handled by upsertValue
+                state.attributes.modifyValue(for: entry.key) { attr in
+                    attr.current = newValue
+                }
+                modified = true
+            }
+
+            if modified {
+                world.modifyEntity(withID: entity.id) { mutableEntity in
+                    mutableEntity.entityState = state
+                }
+            }
+        }
+    }
 
     /// Solves physics constraints (joints) between entities.
     mutating func solveConstraints(
