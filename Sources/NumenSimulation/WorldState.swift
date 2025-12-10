@@ -24,6 +24,9 @@ public struct WorldState: Sendable, Equatable {
     /// Collision pairs that were active at the end of the previous tick (used for enter/exit detection).
     var activeCollisionPairs: Set<CollisionPair>
 
+    /// Physics constraints (joints) connecting entities.
+    public var constraints: [AnyConstraint]
+
     public init(
         tick: Tick = .zero,
         timestamp: SimTime = .zero,
@@ -39,6 +42,7 @@ public struct WorldState: Sendable, Equatable {
         self.pendingEvents = []
         self.nextEventIdentifier = 0
         self.activeCollisionPairs = []
+        self.constraints = []
     }
 
     public static func == (lhs: WorldState, rhs: WorldState) -> Bool {
@@ -49,7 +53,8 @@ public struct WorldState: Sendable, Equatable {
         lhs.entityStorage == rhs.entityStorage &&
         lhs.pendingEvents == rhs.pendingEvents &&
         lhs.nextEventIdentifier == rhs.nextEventIdentifier &&
-        lhs.activeCollisionPairs == rhs.activeCollisionPairs
+        lhs.activeCollisionPairs == rhs.activeCollisionPairs &&
+        lhs.constraints.count == rhs.constraints.count  // Simplified equality for constraints
     }
 }
 
@@ -594,5 +599,31 @@ private extension WorldState {
                 indices[ordered[idx].id] = idx
             }
         }
+    }
+}
+
+// MARK: - Constraint Management
+
+public extension WorldState {
+    /// Adds a constraint to the world.
+    mutating func addConstraint(_ constraint: AnyConstraint) {
+        constraints.append(constraint)
+    }
+
+    /// Adds multiple constraints to the world.
+    mutating func addConstraints(_ newConstraints: [AnyConstraint]) {
+        constraints.append(contentsOf: newConstraints)
+    }
+
+    /// Removes all constraints involving the given entity.
+    mutating func removeConstraints(involving entityID: EntityID) {
+        constraints.removeAll { constraint in
+            constraint.bodyA == entityID || constraint.bodyB == entityID
+        }
+    }
+
+    /// Removes all constraints from the world.
+    mutating func removeAllConstraints() {
+        constraints.removeAll()
     }
 }

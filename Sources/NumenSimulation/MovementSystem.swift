@@ -10,9 +10,13 @@ public struct MovementSystem: Sendable {
     /// Whether continuous collision detection is enabled globally.
     public var ccdEnabled: Bool
 
+    /// Constraint solver for physics joints.
+    public var constraintSolver: ConstraintSolver
+
     public init(maxCollisionResolutionPasses: Int = 3, ccdEnabled: Bool = true) {
         self.maxCollisionResolutionPasses = max(1, maxCollisionResolutionPasses)
         self.ccdEnabled = ccdEnabled
+        self.constraintSolver = ConstraintSolver()
     }
 
     /// Advances all dynamic entities by one fixed simulation step, clamping velocity against the
@@ -51,6 +55,11 @@ public struct MovementSystem: Sendable {
         }
 
         guard !motions.isEmpty else { return }
+
+        // Solve physics constraints (joints)
+        if !world.constraints.isEmpty {
+            solveConstraints(for: &motions, constraints: world.constraints, deltaTime: deltaSeconds)
+        }
 
         // Perform CCD for fast-moving rigid bodies
         if ccdEnabled {
@@ -157,6 +166,55 @@ struct CollisionDetail {
 private extension MovementSystem {
     /// Key for per-entity gravity scale attribute.
     static let gravityScaleKey = EntityState.AttributeKey(rawValue: "physics.gravityScale")
+
+    /// Solves physics constraints (joints) between entities.
+    mutating func solveConstraints(
+        for motions: inout [Motion],
+        constraints: [AnyConstraint],
+        deltaTime: Float
+    ) {
+        guard !constraints.isEmpty else { return }
+
+        // Build solver bodies from motions
+        var solverBodies: [EntityID: SolverBody] = [:]
+        for motion in motions {
+            let rigidBody = motion.state.rigidBody ?? RigidBody(mass: 1.0)
+            let solverBody = SolverBody.from(
+                entityID: motion.entityID,
+                transform: motion.state.transform,
+                velocity: motion.state.kinematics.linearVelocity,
+                rigidBody: rigidBody,
+                orientation: motion.state.orientation ?? .identity
+            )
+            solverBodies[motion.entityID] = solverBody
+        }
+
+        // Convert AnyConstraint to [any Constraint] for the solver
+        let jointConstraints: [any Constraint] = constraints
+
+        // Empty contact constraints (collisions handled separately)
+        var contactConstraints: [ContactConstraint] = []
+
+        // Solve constraints
+        constraintSolver.solve(
+            bodies: &solverBodies,
+            contactConstraints: &contactConstraints,
+            jointConstraints: jointConstraints,
+            deltaTime: deltaTime
+        )
+
+        // Apply solver results back to motions
+        for index in motions.indices {
+            if let solverBody = solverBodies[motions[index].entityID] {
+                motions[index].state.transform = solverBody.transform
+                motions[index].state.kinematics.linearVelocity = solverBody.velocity
+                if motions[index].state.rigidBody != nil {
+                    motions[index].state.rigidBody?.angularVelocity = solverBody.angularVelocity
+                }
+                motions[index].refreshBounds()
+            }
+        }
+    }
 
     func integrate(
         _ state: inout EntityState,

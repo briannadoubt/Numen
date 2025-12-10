@@ -139,9 +139,13 @@ public final class DSLEngineController: @unchecked Sendable {
             worldBounds = nil
         }
 
+        // Convert joint descriptors to constraints
+        let jointConverter = JointDescriptorConverter()
+        let constraintsToRegister = jointConverter.convertAll(from: compiledScene)
+
         // Register simulatable entities with the world AFTER start()
         // (start() resets the world state, so we must add entities after)
-        await newEngine.updateWorldForTesting { @Sendable world in
+        await newEngine.updateWorldForTesting { @Sendable [constraintsToRegister] world in
             for entity in entitiesToRegister {
                 world.upsert(entity: entity)
             }
@@ -150,6 +154,9 @@ public final class DSLEngineController: @unchecked Sendable {
             if let bounds = worldBounds {
                 world.collisionSpace.worldBounds = bounds
             }
+
+            // Register physics constraints (joints)
+            world.addConstraints(constraintsToRegister)
         }
     }
 

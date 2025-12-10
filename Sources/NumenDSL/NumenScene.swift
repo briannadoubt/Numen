@@ -227,12 +227,21 @@ public struct NumenScene: Sendable {
         // Collect all entities from content group
         contentGroup.collect(into: &collector)
 
+        // Extract joint descriptors from entities
+        var joints: [JointDescriptor] = []
+        for entity in collector.entities {
+            if let jointMods = entity.modifiers.joints {
+                joints.append(contentsOf: jointMods.joints)
+            }
+        }
+
         return CompiledScene(
             entities: collector.entities,
             configuration: collector.configuration,
             sceneTickCallbackID: sceneModifiers.sceneTickCallbackID,
             networkCallbacks: networkCallbacks,
-            lifecycleCallbacks: lifecycleCallbacks
+            lifecycleCallbacks: lifecycleCallbacks,
+            joints: joints
         )
     }
 
@@ -285,17 +294,22 @@ public struct CompiledScene: Sendable {
     public let networkCallbacks: SceneNetworkCallbacks?
     public let lifecycleCallbacks: SceneLifecycleCallbacks?
 
+    /// Joint descriptors extracted from entities for constraint solving.
+    public let joints: [JointDescriptor]
+
     public init(
         entities: [EntityDescriptor],
         configuration: SceneConfiguration,
         sceneTickCallbackID: SceneTickCallbackID? = nil,
         networkCallbacks: SceneNetworkCallbacks? = nil,
-        lifecycleCallbacks: SceneLifecycleCallbacks? = nil
+        lifecycleCallbacks: SceneLifecycleCallbacks? = nil,
+        joints: [JointDescriptor] = []
     ) {
         self.entities = entities
         self.configuration = configuration
         self.sceneTickCallbackID = sceneTickCallbackID
         self.networkCallbacks = networkCallbacks
         self.lifecycleCallbacks = lifecycleCallbacks
+        self.joints = joints
     }
 }

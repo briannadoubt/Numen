@@ -1822,6 +1822,391 @@ struct LifecycleModifierTests {
     }
 }
 
+// MARK: - Physics Constraints DSL Tests (15.1)
+
+@Suite("Physics Constraints DSL Tests")
+struct PhysicsConstraintsDSLTests {
+
+    @Test(".hingeJoint() creates hinge joint descriptor")
+    func hingeJointCreatesDescriptor() {
+        @EntityRefBinding var anchor: EntityRef?
+
+        let scene = NumenScene {
+            Box(size: 1, color: .gray)
+                .simulatable()
+                .ref($anchor)
+
+            Box(size: 0.5, color: .red)
+                .simulatable()
+                .hingeJoint(to: anchor, axis: .y)
+        }
+
+        let compiled = scene.compile()
+
+        #expect(compiled.joints.count == 1)
+        let joint = compiled.joints.first!
+
+        if case .hinge(let axis, _) = joint.jointType {
+            #expect(axis.y == 1)
+        } else {
+            Issue.record("Expected hinge joint")
+        }
+    }
+
+    @Test(".hingeJoint() with limits creates constrained joint")
+    func hingeJointWithLimits() {
+        @EntityRefBinding var anchor: EntityRef?
+
+        let scene = NumenScene {
+            Box(size: 1, color: .gray)
+                .simulatable()
+                .ref($anchor)
+
+            Box(size: 0.5, color: .red)
+                .simulatable()
+                .hingeJoint(to: anchor, axis: .y, limits: .degrees(min: -90, max: 90))
+        }
+
+        let compiled = scene.compile()
+        let joint = compiled.joints.first!
+
+        if case .hinge(_, let limits) = joint.jointType {
+            #expect(limits != nil)
+            #expect(limits!.min == -Float.pi / 2)
+            #expect(limits!.max == Float.pi / 2)
+        } else {
+            Issue.record("Expected hinge joint with limits")
+        }
+    }
+
+    @Test(".ballJoint() creates ball joint descriptor")
+    func ballJointCreatesDescriptor() {
+        @EntityRefBinding var anchor: EntityRef?
+
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .gray)
+                .simulatable()
+                .ref($anchor)
+
+            Sphere(radius: 0.3, color: .blue)
+                .simulatable()
+                .ballJoint(to: anchor)
+        }
+
+        let compiled = scene.compile()
+
+        #expect(compiled.joints.count == 1)
+        if case .ball = compiled.joints.first!.jointType {
+            // Success
+        } else {
+            Issue.record("Expected ball joint")
+        }
+    }
+
+    @Test(".ballJoint() with swing limit")
+    func ballJointWithSwingLimit() {
+        @EntityRefBinding var anchor: EntityRef?
+
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .gray)
+                .simulatable()
+                .ref($anchor)
+
+            Sphere(radius: 0.3, color: .blue)
+                .simulatable()
+                .ballJoint(to: anchor, swingLimitDegrees: 45)
+        }
+
+        let compiled = scene.compile()
+        let joint = compiled.joints.first!
+
+        if case .ball(let swingLimit, _) = joint.jointType {
+            #expect(swingLimit != nil)
+            #expect(abs(swingLimit! - Float.pi / 4) < 0.01)
+        } else {
+            Issue.record("Expected ball joint")
+        }
+    }
+
+    @Test(".sliderJoint() creates slider joint descriptor")
+    func sliderJointCreatesDescriptor() {
+        @EntityRefBinding var rail: EntityRef?
+
+        let scene = NumenScene {
+            Box(size: 0.1, color: .gray)
+                .simulatable()
+                .ref($rail)
+
+            Box(size: 0.3, color: .green)
+                .simulatable()
+                .sliderJoint(to: rail, axis: .x)
+        }
+
+        let compiled = scene.compile()
+
+        #expect(compiled.joints.count == 1)
+        if case .slider(let axis, _) = compiled.joints.first!.jointType {
+            #expect(axis.x == 1)
+        } else {
+            Issue.record("Expected slider joint")
+        }
+    }
+
+    @Test(".distanceJoint() creates distance joint descriptor")
+    func distanceJointCreatesDescriptor() {
+        @EntityRefBinding var anchor: EntityRef?
+
+        let scene = NumenScene {
+            Sphere(radius: 0.1, color: .gray)
+                .simulatable()
+                .ref($anchor)
+
+            Sphere(radius: 0.2, color: .orange)
+                .simulatable()
+                .distanceJoint(to: anchor, distance: 2.0)
+        }
+
+        let compiled = scene.compile()
+
+        #expect(compiled.joints.count == 1)
+        if case .distance(let dist, _, _) = compiled.joints.first!.jointType {
+            #expect(dist == 2.0)
+        } else {
+            Issue.record("Expected distance joint")
+        }
+    }
+
+    @Test(".distanceJoint() with min/max range")
+    func distanceJointWithRange() {
+        @EntityRefBinding var anchor: EntityRef?
+
+        let scene = NumenScene {
+            Sphere(radius: 0.1, color: .gray)
+                .simulatable()
+                .ref($anchor)
+
+            Sphere(radius: 0.2, color: .orange)
+                .simulatable()
+                .distanceJoint(to: anchor, minDistance: 1.0, maxDistance: 3.0)
+        }
+
+        let compiled = scene.compile()
+        let joint = compiled.joints.first!
+
+        if case .distance(_, let minDist, let maxDist) = joint.jointType {
+            #expect(minDist == 1.0)
+            #expect(maxDist == 3.0)
+        } else {
+            Issue.record("Expected distance joint with range")
+        }
+    }
+
+    @Test(".springJoint() creates spring joint descriptor")
+    func springJointCreatesDescriptor() {
+        @EntityRefBinding var anchor: EntityRef?
+
+        let scene = NumenScene {
+            Sphere(radius: 0.1, color: .gray)
+                .simulatable()
+                .ref($anchor)
+
+            Sphere(radius: 0.3, color: .yellow)
+                .simulatable()
+                .springJoint(to: anchor, stiffness: 100, damping: 5, restLength: 2)
+        }
+
+        let compiled = scene.compile()
+
+        #expect(compiled.joints.count == 1)
+        if case .spring(let stiffness, let damping, let restLength) = compiled.joints.first!.jointType {
+            #expect(stiffness == 100)
+            #expect(damping == 5)
+            #expect(restLength == 2)
+        } else {
+            Issue.record("Expected spring joint")
+        }
+    }
+
+    @Test(".fixedJoint() creates fixed joint descriptor")
+    func fixedJointCreatesDescriptor() {
+        @EntityRefBinding var parent: EntityRef?
+
+        let scene = NumenScene {
+            Box(size: 1, color: .gray)
+                .simulatable()
+                .ref($parent)
+
+            Box(size: 0.3, color: .purple)
+                .simulatable()
+                .fixedJoint(to: parent)
+        }
+
+        let compiled = scene.compile()
+
+        #expect(compiled.joints.count == 1)
+        if case .fixed = compiled.joints.first!.jointType {
+            // Success
+        } else {
+            Issue.record("Expected fixed joint")
+        }
+    }
+
+    @Test(".breakable() adds break force to joint")
+    func breakableAddsBreakForce() {
+        @EntityRefBinding var anchor: EntityRef?
+
+        let scene = NumenScene {
+            Box(size: 1, color: .gray)
+                .simulatable()
+                .ref($anchor)
+
+            Box(size: 0.5, color: .red)
+                .simulatable()
+                .hingeJoint(to: anchor, axis: .y)
+                .breakable(force: 1000, torque: 500)
+        }
+
+        let compiled = scene.compile()
+        let joint = compiled.joints.first!
+
+        #expect(joint.breakForce == 1000)
+        #expect(joint.breakTorque == 500)
+    }
+
+    @Test("Joint with nil target connects to world")
+    func jointWithNilTargetConnectsToWorld() {
+        let scene = NumenScene {
+            Sphere(radius: 0.3, color: .blue)
+                .simulatable()
+                .springJoint(to: nil, stiffness: 50, damping: 2, restLength: 1)
+        }
+
+        let compiled = scene.compile()
+        let joint = compiled.joints.first!
+
+        #expect(joint.bodyA == nil)
+    }
+
+    @Test("Joint stores anchor points")
+    func jointStoresAnchorPoints() {
+        @EntityRefBinding var anchor: EntityRef?
+
+        let scene = NumenScene {
+            Box(size: 1, color: .gray)
+                .simulatable()
+                .ref($anchor)
+
+            Box(size: 0.5, color: .red)
+                .simulatable()
+                .hingeJoint(
+                    to: anchor,
+                    axis: .y,
+                    anchorA: SimVec3(x: 0, y: 0.5, z: 0),
+                    anchorB: SimVec3(x: 0, y: -0.25, z: 0)
+                )
+        }
+
+        let compiled = scene.compile()
+        let joint = compiled.joints.first!
+
+        #expect(joint.anchorA.y == 0.5)
+        #expect(joint.anchorB.y == -0.25)
+    }
+
+    @Test("Multiple joints can be attached to one entity")
+    func multipleJointsOnEntity() {
+        @EntityRefBinding var anchorA: EntityRef?
+        @EntityRefBinding var anchorB: EntityRef?
+
+        let scene = NumenScene {
+            Box(size: 0.5, color: .gray)
+                .simulatable()
+                .ref($anchorA)
+
+            Box(size: 0.5, color: .gray)
+                .position(x: 3)
+                .simulatable()
+                .ref($anchorB)
+
+            Box(size: 0.3, color: .red)
+                .position(x: 1.5)
+                .simulatable()
+                .springJoint(to: anchorA, stiffness: 100, damping: 5, restLength: 1.5)
+                .springJoint(to: anchorB, stiffness: 100, damping: 5, restLength: 1.5)
+        }
+
+        let compiled = scene.compile()
+
+        #expect(compiled.joints.count == 2)
+    }
+
+    @Test("JointLimits.degrees converts to radians")
+    func jointLimitsDegreesConverts() {
+        let limits = JointLimits.degrees(min: -90, max: 90)
+
+        #expect(abs(limits.min - (-Float.pi / 2)) < 0.001)
+        #expect(abs(limits.max - Float.pi / 2) < 0.001)
+    }
+
+    @Test("SimAxis enum provides correct vectors")
+    func simAxisVectors() {
+        #expect(SimAxis.x.vector.x == 1)
+        #expect(SimAxis.x.vector.y == 0)
+        #expect(SimAxis.x.vector.z == 0)
+
+        #expect(SimAxis.y.vector.x == 0)
+        #expect(SimAxis.y.vector.y == 1)
+        #expect(SimAxis.y.vector.z == 0)
+
+        #expect(SimAxis.z.vector.x == 0)
+        #expect(SimAxis.z.vector.y == 0)
+        #expect(SimAxis.z.vector.z == 1)
+    }
+
+    @Test("JointDescriptorConverter converts hinge joint")
+    func converterConvertsHingeJoint() {
+        let converter = JointDescriptorConverter()
+
+        let descriptor = JointDescriptor(
+            bodyB: EntityID(rawValue: 2),
+            bodyA: EntityRef(id: EntityID(rawValue: 1)),
+            jointType: .hinge(axis: SimVec3(x: 0, y: 1, z: 0), limits: nil)
+        )
+
+        let result = converter.convert(descriptor)
+
+        #expect(result != nil)
+        #expect(result?.bodyB.rawValue == 2)
+        #expect(result?.bodyA?.rawValue == 1)
+    }
+
+    @Test("JointDescriptorConverter converts all joints from scene")
+    func converterConvertsAllJoints() {
+        let converter = JointDescriptorConverter()
+
+        @EntityRefBinding var anchor: EntityRef?
+
+        let scene = NumenScene {
+            Box(size: 1, color: .gray)
+                .simulatable()
+                .ref($anchor)
+
+            Box(size: 0.3, color: .red)
+                .simulatable()
+                .hingeJoint(to: anchor, axis: .y)
+
+            Sphere(radius: 0.2, color: .blue)
+                .simulatable()
+                .springJoint(to: anchor, stiffness: 50, damping: 2, restLength: 1)
+        }
+
+        let compiled = scene.compile()
+        let constraints = converter.convertAll(from: compiled)
+
+        #expect(constraints.count == 2)
+    }
+}
+
 // MARK: - Physics Mode Modifier Tests (13.10)
 
 @Suite("Physics Mode Modifier Tests")

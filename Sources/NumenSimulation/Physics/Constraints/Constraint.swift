@@ -303,7 +303,7 @@ public extension Constraint {
 // MARK: - Any Constraint
 
 /// Type-erased wrapper for constraints.
-public struct AnyConstraint: Sendable {
+public struct AnyConstraint: Constraint, Sendable {
     private let _constraintType: ConstraintType
     private let _bodyA: EntityID?
     private let _bodyB: EntityID

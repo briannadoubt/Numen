@@ -143,6 +143,9 @@ public struct EntityModifiers: Sendable, Equatable {
     // Animation (Phase 12.5)
     public var animation: AnimationModifiers?
 
+    // Physics Joints (Phase 15.1)
+    public var joints: JointModifiers?
+
     public init() {}
 }
 
