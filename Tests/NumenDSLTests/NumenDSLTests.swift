@@ -2316,3 +2316,312 @@ struct PhysicsModeModifierTests {
         #expect(entity.modifiers.lifecycle?.tag == "ball")
     }
 }
+
+// MARK: - Entity Attributes DSL Tests (15.2)
+
+@Suite("Entity Attributes DSL Tests")
+struct EntityAttributesDSLTests {
+
+    @Test(".attribute(.health) sets health attribute")
+    func attributeHealthSets() {
+        let scene = NumenScene {
+            Sphere(radius: 0.3, color: .red)
+                .simulatable()
+                .attribute(.health, value: 100)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.attributes != nil)
+        #expect(entity.modifiers.attributes?.attributes.count == 1)
+
+        let config = entity.modifiers.attributes?.attributes.first
+        #expect(config?.key == .health)
+        #expect(config?.initialValue == 100)
+    }
+
+    @Test(".attribute() with min/max bounds")
+    func attributeWithMinMax() {
+        let scene = NumenScene {
+            Sphere(radius: 0.3, color: .red)
+                .simulatable()
+                .attribute(.health, value: 100, min: 0, max: 100)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+        let config = entity.modifiers.attributes?.attributes.first
+
+        #expect(config?.minimum == 0)
+        #expect(config?.maximum == 100)
+    }
+
+    @Test(".attribute() with regeneration")
+    func attributeWithRegen() {
+        let scene = NumenScene {
+            Sphere(radius: 0.3, color: .blue)
+                .simulatable()
+                .attribute(.mana, value: 50, max: 100, regen: 5.0)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+        let config = entity.modifiers.attributes?.attributes.first
+
+        #expect(config?.key == .mana)
+        #expect(config?.initialValue == 50)
+        #expect(config?.maximum == 100)
+        #expect(config?.regenPerSecond == 5.0)
+    }
+
+    @Test(".attribute() with full configuration")
+    func attributeFullConfig() {
+        let scene = NumenScene {
+            Sphere(radius: 0.3, color: .green)
+                .simulatable()
+                .attribute(.stamina, value: 80, min: 0, max: 100, regen: 10.0)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+        let config = entity.modifiers.attributes?.attributes.first
+
+        #expect(config?.key == .stamina)
+        #expect(config?.initialValue == 80)
+        #expect(config?.minimum == 0)
+        #expect(config?.maximum == 100)
+        #expect(config?.regenPerSecond == 10.0)
+    }
+
+    @Test("Custom string-based attribute key")
+    func customStringAttribute() {
+        let scene = NumenScene {
+            Box(size: 1, color: .gray)
+                .simulatable()
+                .attribute("fuel", value: 100, min: 0, max: 100)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+        let config = entity.modifiers.attributes?.attributes.first
+
+        #expect(config?.key.rawValue == "fuel")
+        #expect(config?.initialValue == 100)
+    }
+
+    @Test("Custom string-based attribute with regen")
+    func customStringAttributeWithRegen() {
+        let scene = NumenScene {
+            Box(size: 1, color: .gray)
+                .simulatable()
+                .attribute("shield", value: 50, max: 100, regen: 2.0)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+        let config = entity.modifiers.attributes?.attributes.first
+
+        #expect(config?.key.rawValue == "shield")
+        #expect(config?.regenPerSecond == 2.0)
+    }
+
+    @Test("Multiple chained attributes")
+    func multipleAttributes() {
+        let scene = NumenScene {
+            Sphere(radius: 0.5, color: .white)
+                .simulatable()
+                .attribute(AttributeKey.health, value: 100, max: 100, regen: 0)
+                .attribute(AttributeKey.mana, value: 50, max: 100, regen: 2.0)
+                .attribute(AttributeKey.stamina, value: 100, max: 100, regen: 10.0)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        #expect(entity.modifiers.attributes?.attributes.count == 3)
+
+        // Find each attribute by key
+        let healthConfig = entity.modifiers.attributes?.attributes.first { $0.key == AttributeKey.health }
+        let manaConfig = entity.modifiers.attributes?.attributes.first { $0.key == AttributeKey.mana }
+        let staminaConfig = entity.modifiers.attributes?.attributes.first { $0.key == AttributeKey.stamina }
+
+        #expect(healthConfig?.initialValue == 100)
+        #expect(manaConfig?.initialValue == 50)
+        #expect(manaConfig?.regenPerSecond == 2.0)
+        #expect(staminaConfig?.regenPerSecond == 10.0)
+    }
+
+    @Test("Built-in attribute keys exist")
+    func builtInAttributeKeys() {
+        #expect(AttributeKey.health.rawValue == "health")
+        #expect(AttributeKey.mana.rawValue == "mana")
+        #expect(AttributeKey.stamina.rawValue == "stamina")
+        #expect(AttributeKey.energy.rawValue == "energy")
+    }
+
+    @Test("AttributeKey is ExpressibleByStringLiteral")
+    func attributeKeyStringLiteral() {
+        let key: AttributeKey = "customKey"
+        #expect(key.rawValue == "customKey")
+    }
+
+    @Test("AttributeValueSnapshot percentage calculation")
+    func attributeValueSnapshotPercentage() {
+        let snapshot = AttributeValueSnapshot(
+            current: 75,
+            minimum: 0,
+            maximum: 100,
+            regenPerSecond: 0
+        )
+
+        #expect(snapshot.percentage == 0.75)
+        #expect(snapshot.isDepleted == false)
+        #expect(snapshot.isFull == false)
+    }
+
+    @Test("AttributeValueSnapshot depleted state")
+    func attributeValueSnapshotDepleted() {
+        let snapshot = AttributeValueSnapshot(
+            current: 0,
+            minimum: 0,
+            maximum: 100,
+            regenPerSecond: 5
+        )
+
+        #expect(snapshot.isDepleted == true)
+        #expect(snapshot.isFull == false)
+        #expect(snapshot.percentage == 0)
+    }
+
+    @Test("AttributeValueSnapshot full state")
+    func attributeValueSnapshotFull() {
+        let snapshot = AttributeValueSnapshot(
+            current: 100,
+            minimum: 0,
+            maximum: 100,
+            regenPerSecond: 0
+        )
+
+        #expect(snapshot.isDepleted == false)
+        #expect(snapshot.isFull == true)
+        #expect(snapshot.percentage == 1.0)
+    }
+
+    @Test("Attributes convert to EntityState")
+    func attributesConvertToEntityState() {
+        let converter = EntityDescriptorConverter()
+
+        let scene = NumenScene {
+            Sphere(radius: 0.3, color: .red)
+                .simulatable()
+                .attribute(.health, value: 100, min: 0, max: 100)
+                .attribute(.mana, value: 50, max: 100, regen: 5.0)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+        let state = converter.convert(entity)
+
+        // Check that attributes are in the EntityState
+        let healthKey = EntityState.AttributeKey(rawValue: "health")
+        let manaKey = EntityState.AttributeKey(rawValue: "mana")
+
+        let healthValue = state.attributes.value(for: healthKey)
+        let manaValue = state.attributes.value(for: manaKey)
+
+        #expect(healthValue != nil)
+        #expect(healthValue?.current == 100)
+        #expect(healthValue?.minimum == 0)
+        #expect(healthValue?.maximum == 100)
+
+        #expect(manaValue != nil)
+        #expect(manaValue?.current == 50)
+        #expect(manaValue?.maximum == 100)
+        #expect(manaValue?.regenPerSecond == 5.0)
+    }
+
+    @Test("Attribute modifier chains with other modifiers")
+    func attributeModifierChains() {
+        let scene = NumenScene {
+            Sphere(radius: 0.3, color: .red)
+                .position(y: 1)
+                .simulatable()
+                .collider(.sphere(radius: 0.3))
+                .attribute(AttributeKey.health, value: 100, max: 100, regen: 0)
+                .tag("player")
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        // Position
+        #expect(entity.transform.position.y == 1)
+
+        // Simulation
+        #expect(entity.modifiers.simulation?.isSimulated == true)
+
+        // Collider
+        if case .sphere(let radius) = entity.modifiers.simulation?.collider {
+            #expect(radius == 0.3)
+        } else {
+            Issue.record("Expected sphere collider")
+        }
+
+        // Attribute
+        #expect(entity.modifiers.attributes?.attributes.count == 1)
+
+        // Tag
+        #expect(entity.modifiers.lifecycle?.tag == "player")
+    }
+
+    @Test("EntityLifecycleContext attribute methods exist")
+    func entityLifecycleContextAttributeMethods() {
+        // Test that the context can be created with attribute query
+        let context = EntityLifecycleContext(
+            entityID: EntityID(rawValue: 1),
+            tick: Tick(rawValue: 1),
+            position: .zero,
+            attributeQuery: nil
+        )
+
+        // Without a provider, attribute returns nil
+        #expect(context.attribute(.health) == nil)
+        #expect(context.attributeValue(.health) == nil)
+    }
+
+    @Test("AttributeConfiguration stores all values")
+    func attributeConfigurationStoresValues() {
+        let config = AttributeConfiguration(
+            key: .health,
+            value: 80,
+            min: 10,
+            max: 150,
+            regen: 3.0
+        )
+
+        #expect(config.key == .health)
+        #expect(config.initialValue == 80)
+        #expect(config.minimum == 10)
+        #expect(config.maximum == 150)
+        #expect(config.regenPerSecond == 3.0)
+    }
+
+    @Test("AttributeModifiersStorage upserts correctly")
+    func attributeModifiersStorageUpserts() {
+        var storage = AttributeModifiersStorage()
+
+        storage.upsert(AttributeConfiguration(key: .health, value: 100))
+        #expect(storage.attributes.count == 1)
+
+        // Update same key
+        storage.upsert(AttributeConfiguration(key: .health, value: 80, max: 120))
+        #expect(storage.attributes.count == 1)
+        #expect(storage.attributes.first?.initialValue == 80)
+        #expect(storage.attributes.first?.maximum == 120)
+
+        // Add different key
+        storage.upsert(AttributeConfiguration(key: .mana, value: 50))
+        #expect(storage.attributes.count == 2)
+    }
+}

@@ -209,6 +209,21 @@ public struct EntityDescriptorConverter {
             }
         }
 
+        // Apply DSL attribute modifiers
+        if let attributeStorage = descriptor.modifiers.attributes {
+            for config in attributeStorage.attributes {
+                state.attributes.upsertValue(
+                    EntityState.AttributeValue(
+                        current: config.initialValue,
+                        minimum: config.minimum,
+                        maximum: config.maximum,
+                        regenPerSecond: config.regenPerSecond
+                    ),
+                    for: config.key.simulationKey
+                )
+            }
+        }
+
         return state
     }
 

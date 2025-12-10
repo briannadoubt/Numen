@@ -355,9 +355,17 @@ public final class DSLEngineController: @unchecked Sendable {
         let descriptorA = entityMap[collision.entityA]
         let descriptorB = entityMap[collision.entityB]
 
+        // Create attribute query provider for callbacks
+        let attributeQuery = SnapshotAttributeQueryProvider(snapshot: snapshot, engine: engine)
+
         // Process for entity A
         if let descA = descriptorA, let lifecycle = descA.modifiers.lifecycle {
-            let contextA = EntityLifecycleContext(entityID: collision.entityA, tick: tick, position: posA)
+            let contextA = EntityLifecycleContext(
+                entityID: collision.entityA,
+                tick: tick,
+                position: posA,
+                attributeQuery: attributeQuery
+            )
 
             if collision.isTrigger {
                 // Trigger event
@@ -406,7 +414,12 @@ public final class DSLEngineController: @unchecked Sendable {
 
         // Process for entity B (symmetric)
         if let descB = descriptorB, let lifecycle = descB.modifiers.lifecycle {
-            let contextB = EntityLifecycleContext(entityID: collision.entityB, tick: tick, position: posB)
+            let contextB = EntityLifecycleContext(
+                entityID: collision.entityB,
+                tick: tick,
+                position: posB,
+                attributeQuery: attributeQuery
+            )
 
             if collision.isTrigger {
                 let triggerEventType: TriggerEventType
@@ -462,7 +475,13 @@ public final class DSLEngineController: @unchecked Sendable {
               let callbackID = lifecycle.onGroundedCallbackID else { return }
 
         let position = positionFromSnapshot(snapshot, entityID: grounded.entity) ?? .zero
-        let context = EntityLifecycleContext(entityID: grounded.entity, tick: tick, position: position)
+        let attributeQuery = SnapshotAttributeQueryProvider(snapshot: snapshot, engine: engine)
+        let context = EntityLifecycleContext(
+            entityID: grounded.entity,
+            tick: tick,
+            position: position,
+            attributeQuery: attributeQuery
+        )
 
         let groundTag = grounded.groundEntityID.flatMap { EntityTagRegistry.shared.tag(for: $0) }
         let groundedInfo = GroundedInfo(
@@ -489,7 +508,13 @@ public final class DSLEngineController: @unchecked Sendable {
               let callbackID = lifecycle.onAirborneCallbackID else { return }
 
         let position = positionFromSnapshot(snapshot, entityID: airborne.entity) ?? .zero
-        let context = EntityLifecycleContext(entityID: airborne.entity, tick: tick, position: position)
+        let attributeQuery = SnapshotAttributeQueryProvider(snapshot: snapshot, engine: engine)
+        let context = EntityLifecycleContext(
+            entityID: airborne.entity,
+            tick: tick,
+            position: position,
+            attributeQuery: attributeQuery
+        )
 
         let lastGroundTag = airborne.lastGroundEntityID.flatMap { EntityTagRegistry.shared.tag(for: $0) }
         let airborneInfo = AirborneInfo(
@@ -631,4 +656,114 @@ private struct MotionPayload: Decodable {
 
 private struct KinematicsPayload: Decodable {
     var linearVelocity: SimVec3
+}
+
+private struct AttributesPayload: Decodable {
+    var attributes: DecodedAttributes
+}
+
+private struct DecodedAttributes: Decodable {
+    var entries: [DecodedAttributeEntry]
+}
+
+private struct DecodedAttributeEntry: Decodable {
+    var key: DecodedAttributeKey
+    var value: DecodedAttributeValue
+}
+
+private struct DecodedAttributeKey: Decodable {
+    var rawValue: String
+}
+
+private struct DecodedAttributeValue: Decodable {
+    var current: Float
+    var minimum: Float
+    var maximum: Float
+    var regenPerSecond: Float
+}
+
+// MARK: - Attribute Query Provider Implementation
+
+/// Provides attribute query capabilities from a simulation snapshot.
+/// Also queues attribute change requests for the next tick.
+final class SnapshotAttributeQueryProvider: AttributeQueryProvider, @unchecked Sendable {
+    private let snapshot: WorldSnapshot
+    private let engine: NumenEngine?
+    private let lock = NSLock()
+    private var pendingChanges: [(EntityID, AttributeKey, Float)] = []
+
+    init(snapshot: WorldSnapshot, engine: NumenEngine?) {
+        self.snapshot = snapshot
+        self.engine = engine
+    }
+
+    func attribute(_ key: AttributeKey, for entityID: EntityID) -> Float? {
+        attributeValue(key, for: entityID)?.current
+    }
+
+    func attributeValue(_ key: AttributeKey, for entityID: EntityID) -> AttributeValueSnapshot? {
+        guard let entityState = snapshot.entities.first(where: { $0.entity == entityID }) else {
+            return nil
+        }
+
+        for component in entityState.components {
+            if component.identifier.rawValue == "entity.attributes" {
+                let data = Data(component.payload.bytes)
+                guard let payload = try? JSONDecoder().decode(AttributesPayload.self, from: data) else {
+                    continue
+                }
+
+                for entry in payload.attributes.entries {
+                    if entry.key.rawValue == key.rawValue {
+                        return AttributeValueSnapshot(
+                            current: entry.value.current,
+                            minimum: entry.value.minimum,
+                            maximum: entry.value.maximum,
+                            regenPerSecond: entry.value.regenPerSecond
+                        )
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    func requestAttributeChange(entityID: EntityID, key: AttributeKey, value: Float) {
+        lock.lock()
+        pendingChanges.append((entityID, key, value))
+        lock.unlock()
+
+        // Apply the change asynchronously
+        guard let engine = engine else { return }
+
+        Task {
+            await engine.updateWorldForTesting { [key, value] world in
+                world.modifyEntity(withID: entityID) { mutableEntity in
+                    var state = mutableEntity.entityState
+                    // Find or create the attribute and update it
+                    let simKey = EntityState.AttributeKey(rawValue: key.rawValue)
+                    if let existing = state.attributes.value(for: simKey) {
+                        // Clamp to existing bounds
+                        let clamped = SimMath.clamp(value, min: existing.minimum, max: existing.maximum)
+                        state.attributes.upsertValue(
+                            EntityState.AttributeValue(
+                                current: clamped,
+                                minimum: existing.minimum,
+                                maximum: existing.maximum,
+                                regenPerSecond: existing.regenPerSecond
+                            ),
+                            for: simKey
+                        )
+                    } else {
+                        // Create new attribute with default bounds
+                        state.attributes.upsertValue(
+                            EntityState.AttributeValue(current: value, minimum: 0, maximum: 100),
+                            for: simKey
+                        )
+                    }
+                    mutableEntity.entityState = state
+                }
+            }
+        }
+    }
 }

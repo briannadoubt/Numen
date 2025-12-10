@@ -146,6 +146,9 @@ public struct EntityModifiers: Sendable, Equatable {
     // Physics Joints (Phase 15.1)
     public var joints: JointModifiers?
 
+    // Entity Attributes (Phase 15.2)
+    public var attributes: AttributeModifiersStorage?
+
     public init() {}
 }
 

@@ -11,11 +11,63 @@ public struct EntityLifecycleContext: Sendable {
     public let tick: Tick
     /// The entity's current position.
     public let position: SimVec3
+    /// Attribute query provider for reading entity attributes.
+    private let attributeQuery: AttributeQueryProvider?
 
-    public init(entityID: EntityID, tick: Tick, position: SimVec3) {
+    public init(
+        entityID: EntityID,
+        tick: Tick,
+        position: SimVec3,
+        attributeQuery: AttributeQueryProvider? = nil
+    ) {
         self.entityID = entityID
         self.tick = tick
         self.position = position
+        self.attributeQuery = attributeQuery
+    }
+
+    // MARK: - Attribute Access
+
+    /// Get the current value of an attribute.
+    ///
+    /// Example:
+    /// ```swift
+    /// .onCollision { context, info in
+    ///     if let health = context.attribute(.health) {
+    ///         print("Health: \(health)")
+    ///     }
+    /// }
+    /// ```
+    public func attribute(_ key: AttributeKey) -> Float? {
+        attributeQuery?.attribute(key, for: entityID)
+    }
+
+    /// Get the full attribute value including min, max, and regen rate.
+    public func attributeValue(_ key: AttributeKey) -> AttributeValueSnapshot? {
+        attributeQuery?.attributeValue(key, for: entityID)
+    }
+
+    /// Request an attribute change for the next tick.
+    /// Changes are queued and applied during the next simulation step.
+    ///
+    /// Example:
+    /// ```swift
+    /// .onCollision { context, info in
+    ///     if let health = context.attribute(.health) {
+    ///         context.setAttribute(.health, value: health - 10)
+    ///     }
+    /// }
+    /// ```
+    public func setAttribute(_ key: AttributeKey, value: Float) {
+        attributeQuery?.requestAttributeChange(entityID: entityID, key: key, value: value)
+    }
+
+    /// Adjust an attribute by a delta value.
+    /// Convenience method equivalent to `setAttribute(key, value: current + delta)`.
+    public func adjustAttribute(_ key: AttributeKey, by delta: Float) {
+        if let current = attribute(key) {
+            setAttribute(key, value: current + delta)
+        }
     }
 }
 
