@@ -3754,3 +3754,192 @@ struct NetworkConfigurationDSLTests {
         #expect(config.networking.sessionRouting.idleTimeoutSeconds == 45)
     }
 }
+
+// MARK: - Prediction Configuration DSL Tests (15.6)
+
+@Suite("Prediction Configuration DSL Tests")
+struct PredictionConfigurationDSLTests {
+
+    @Test(".prediction(enabled:) toggles prediction")
+    func predictionEnabledModifier() {
+        let enabledScene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .prediction(enabled: true)
+
+        let enabledConfig = enabledScene.buildConfiguration()
+        #expect(enabledConfig.prediction.isPredictionEnabled == true)
+
+        let disabledScene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .prediction(enabled: false)
+
+        let disabledConfig = disabledScene.buildConfiguration()
+        #expect(disabledConfig.prediction.isPredictionEnabled == false)
+    }
+
+    @Test(".prediction(maxTicks:) sets lookahead limit")
+    func predictionMaxTicksModifier() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .prediction(maxTicks: 8)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.maxPredictionTicks == 8)
+
+        let config = scene.buildConfiguration()
+        #expect(config.prediction.maxPredictionTicks == 8)
+    }
+
+    @Test(".reconciliation(lookbackTicks:) sets rollback window")
+    func reconciliationLookbackModifier() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .reconciliation(lookbackTicks: 16)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.reconciliationLookbackTicks == 16)
+
+        let config = scene.buildConfiguration()
+        #expect(config.prediction.reconciliationLookbackTicks == 16)
+    }
+
+    @Test(".correctionSmoothing(ticks:) sets blending duration")
+    func correctionSmoothingModifier() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .correctionSmoothing(ticks: 4)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.correctionSmoothingTicks == 4)
+
+        let config = scene.buildConfiguration()
+        #expect(config.prediction.correctionSmoothingTicks == 4)
+    }
+
+    @Test(".correctionThreshold(position:) sets snap threshold")
+    func correctionThresholdModifier() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .correctionThreshold(position: 0.5)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.correctionPositionThreshold == 0.5)
+
+        let config = scene.buildConfiguration()
+        #expect(config.prediction.correctionPositionThreshold == 0.5)
+    }
+
+    @Test(".prediction(enabled:maxTicks:reconciliation:) sets full config")
+    func predictionFullConfigModifier() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .prediction(
+            enabled: true,
+            maxTicks: 10,
+            reconciliation: ReconciliationConfiguration(
+                lookbackTicks: 20,
+                smoothingTicks: 5,
+                positionThreshold: 0.3
+            )
+        )
+
+        let config = scene.buildConfiguration()
+
+        #expect(config.prediction.isPredictionEnabled == true)
+        #expect(config.prediction.maxPredictionTicks == 10)
+        #expect(config.prediction.allowsStateReconciliation == true)
+        #expect(config.prediction.reconciliationLookbackTicks == 20)
+        #expect(config.prediction.correctionSmoothingTicks == 5)
+        #expect(config.prediction.correctionPositionThreshold == 0.3)
+    }
+
+    @Test("Multiple prediction modifiers combine correctly")
+    func combinedPredictionModifiers() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .prediction(enabled: true)
+        .prediction(maxTicks: 12)
+        .reconciliation(lookbackTicks: 24)
+        .correctionSmoothing(ticks: 6)
+        .correctionThreshold(position: 0.2)
+
+        let config = scene.buildConfiguration()
+
+        #expect(config.prediction.isPredictionEnabled == true)
+        #expect(config.prediction.maxPredictionTicks == 12)
+        #expect(config.prediction.reconciliationLookbackTicks == 24)
+        #expect(config.prediction.correctionSmoothingTicks == 6)
+        #expect(config.prediction.correctionPositionThreshold == 0.2)
+    }
+
+    @Test("Default prediction values are used when modifiers not applied")
+    func defaultPredictionValuesWithoutModifiers() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+
+        let config = scene.buildConfiguration()
+
+        // PredictionConfiguration defaults
+        #expect(config.prediction.isPredictionEnabled == true)
+        #expect(config.prediction.allowsStateReconciliation == true)
+        #expect(config.prediction.maxPredictionTicks == 6)
+        #expect(config.prediction.reconciliationLookbackTicks == 12)
+        #expect(config.prediction.correctionSmoothingTicks == 2)
+        #expect(config.prediction.correctionPositionThreshold == 0.05)
+    }
+
+    @Test("ReconciliationConfiguration has correct default values")
+    func reconciliationConfigurationDefaults() {
+        let config = ReconciliationConfiguration.default
+        #expect(config.lookbackTicks == 12)
+        #expect(config.smoothingTicks == 2)
+        #expect(config.positionThreshold == 0.05)
+    }
+
+    @Test("Prediction disabled waits for server confirmation")
+    func predictionDisabledForTurnBased() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .prediction(enabled: false)
+
+        let config = scene.buildConfiguration()
+        #expect(config.prediction.isPredictionEnabled == false)
+    }
+
+    @Test("Prediction and network configuration work together")
+    func predictionAndNetworkTogether() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .authority(.hostAuthority)
+        .server(host: "localhost", port: 9000)
+        // Network config
+        .bandwidth(maxBytesPerTick: 4096)
+        .sessionTimeout(seconds: 30)
+        // Prediction config
+        .prediction(enabled: true, maxTicks: 8)
+        .correctionSmoothing(ticks: 4)
+
+        let config = scene.buildConfiguration()
+
+        // Network
+        #expect(config.networking.authorityMode == .hostAuthority)
+        #expect(config.networking.snapshotBroadcast.maxBytesPerTick == 4096)
+        #expect(config.networking.sessionRouting.idleTimeoutSeconds == 30)
+
+        // Prediction
+        #expect(config.prediction.isPredictionEnabled == true)
+        #expect(config.prediction.maxPredictionTicks == 8)
+        #expect(config.prediction.correctionSmoothingTicks == 4)
+    }
+}

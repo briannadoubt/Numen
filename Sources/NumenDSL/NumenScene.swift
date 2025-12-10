@@ -452,6 +452,115 @@ public struct NumenScene: Sendable {
         return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
     }
 
+    // MARK: - Prediction Configuration (15.6)
+
+    /// Enable or disable client-side prediction.
+    ///
+    /// When enabled (default), clients predict local player movement for responsive controls.
+    /// When disabled, clients wait for server confirmation (useful for turn-based games).
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .prediction(enabled: true)   // Responsive local controls
+    /// .prediction(enabled: false)  // Wait for server (turn-based)
+    /// ```
+    public func prediction(enabled: Bool) -> NumenScene {
+        var modified = sceneModifiers
+        modified.predictionEnabled = enabled
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Set the maximum ticks to predict ahead.
+    ///
+    /// Higher values allow more aggressive prediction but increase reconciliation complexity.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .prediction(maxTicks: 8)  // Predict up to 8 ticks ahead
+    /// ```
+    public func prediction(maxTicks: UInt16) -> NumenScene {
+        var modified = sceneModifiers
+        modified.maxPredictionTicks = maxTicks
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Configure prediction with full settings.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .prediction(
+    ///     enabled: true,
+    ///     maxTicks: 10,
+    ///     reconciliation: .init(
+    ///         lookbackTicks: 20,
+    ///         smoothingTicks: 5,
+    ///         positionThreshold: 0.3
+    ///     )
+    /// )
+    /// ```
+    public func prediction(
+        enabled: Bool = true,
+        maxTicks: UInt16 = 6,
+        reconciliation: ReconciliationConfiguration = .default
+    ) -> NumenScene {
+        var modified = sceneModifiers
+        modified.predictionEnabled = enabled
+        modified.maxPredictionTicks = maxTicks
+        modified.reconciliationEnabled = true
+        modified.reconciliationLookbackTicks = reconciliation.lookbackTicks
+        modified.correctionSmoothingTicks = reconciliation.smoothingTicks
+        modified.correctionPositionThreshold = reconciliation.positionThreshold
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Set the reconciliation lookback window.
+    ///
+    /// Determines how many ticks of history are kept for rollback correction.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .reconciliation(lookbackTicks: 16)  // Keep 16 ticks of history
+    /// ```
+    public func reconciliation(lookbackTicks: UInt16) -> NumenScene {
+        var modified = sceneModifiers
+        modified.reconciliationLookbackTicks = lookbackTicks
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Set the correction smoothing duration.
+    ///
+    /// Controls how many ticks corrections are blended over to mask visual pops.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .correctionSmoothing(ticks: 4)  // Blend corrections over 4 ticks
+    /// ```
+    public func correctionSmoothing(ticks: UInt16) -> NumenScene {
+        var modified = sceneModifiers
+        modified.correctionSmoothingTicks = ticks
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Set the correction position threshold.
+    ///
+    /// Corrections smaller than this threshold are skipped to prevent visual jitter.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .correctionThreshold(position: 0.5)  // Snap if error > 0.5 units
+    /// ```
+    public func correctionThreshold(position: Float) -> NumenScene {
+        var modified = sceneModifiers
+        modified.correctionPositionThreshold = position
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
     // MARK: - Compilation
 
     /// Compile the scene into a collected representation.
@@ -486,6 +595,14 @@ public struct NumenScene: Sendable {
         collector.configuration.sessionTimeoutSeconds = sceneModifiers.sessionTimeoutSeconds
         collector.configuration.maxCommandsPerTick = sceneModifiers.maxCommandsPerTick
         collector.configuration.compressionThresholdRatio = sceneModifiers.compressionThresholdRatio
+
+        // Prediction Configuration (15.6)
+        collector.configuration.predictionEnabled = sceneModifiers.predictionEnabled
+        collector.configuration.reconciliationEnabled = sceneModifiers.reconciliationEnabled
+        collector.configuration.maxPredictionTicks = sceneModifiers.maxPredictionTicks
+        collector.configuration.reconciliationLookbackTicks = sceneModifiers.reconciliationLookbackTicks
+        collector.configuration.correctionSmoothingTicks = sceneModifiers.correctionSmoothingTicks
+        collector.configuration.correctionPositionThreshold = sceneModifiers.correctionPositionThreshold
 
         // Collect all entities from content group
         contentGroup.collect(into: &collector)
@@ -533,6 +650,9 @@ public struct NumenScene: Sendable {
         // Build session routing configuration (15.5)
         let sessionRouting = buildSessionRoutingConfiguration(from: config)
 
+        // Build prediction configuration (15.6)
+        let prediction = buildPredictionConfiguration(from: config)
+
         return EngineConfiguration(
             simulation: SimulationConfiguration(
                 ticksPerSecond: config.tickRate,
@@ -544,6 +664,7 @@ public struct NumenScene: Sendable {
                 solver: solver,
                 inputDefaults: inputDefaults
             ),
+            prediction: prediction,
             networking: NetworkConfiguration(
                 authorityMode: config.authority,
                 commandEndpoint: endpoint,
@@ -636,6 +757,20 @@ public struct NumenScene: Sendable {
             idleTimeoutSeconds: config.sessionTimeoutSeconds ?? 15
         )
     }
+
+    /// Build PredictionConfiguration from scene configuration.
+    private func buildPredictionConfiguration(
+        from config: SceneConfiguration
+    ) -> PredictionConfiguration {
+        PredictionConfiguration(
+            isPredictionEnabled: config.predictionEnabled ?? true,
+            allowsStateReconciliation: config.reconciliationEnabled ?? true,
+            maxPredictionTicks: config.maxPredictionTicks ?? 6,
+            reconciliationLookbackTicks: config.reconciliationLookbackTicks ?? 12,
+            correctionSmoothingTicks: config.correctionSmoothingTicks ?? 2,
+            correctionPositionThreshold: config.correctionPositionThreshold ?? 0.05
+        )
+    }
 }
 
 /// Scene-level modifiers storage.
@@ -668,6 +803,14 @@ private struct SceneModifiers: Sendable {
     var sessionTimeoutSeconds: TimeInterval?
     var maxCommandsPerTick: Int?
     var compressionThresholdRatio: Double?
+
+    // Prediction Configuration (15.6)
+    var predictionEnabled: Bool?
+    var reconciliationEnabled: Bool?
+    var maxPredictionTicks: UInt16?
+    var reconciliationLookbackTicks: UInt16?
+    var correctionSmoothingTicks: UInt16?
+    var correctionPositionThreshold: Float?
 }
 
 /// The result of compiling a `NumenScene`.

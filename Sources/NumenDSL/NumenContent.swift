@@ -231,6 +231,26 @@ public struct SceneConfiguration: Sendable {
     /// Minimum compression savings ratio (0-1) to use delta compression.
     public var compressionThresholdRatio: Double?
 
+    // MARK: - Prediction Configuration (15.6)
+
+    /// Whether client-side prediction is enabled.
+    public var predictionEnabled: Bool?
+
+    /// Whether state reconciliation is allowed.
+    public var reconciliationEnabled: Bool?
+
+    /// Maximum ticks to predict ahead.
+    public var maxPredictionTicks: UInt16?
+
+    /// Number of ticks of history to keep for reconciliation.
+    public var reconciliationLookbackTicks: UInt16?
+
+    /// Number of ticks to blend corrections over.
+    public var correctionSmoothingTicks: UInt16?
+
+    /// Position threshold (world units) below which corrections are skipped.
+    public var correctionPositionThreshold: Float?
+
     public init() {}
 }
 
@@ -279,6 +299,30 @@ public struct NetworkLODConfiguration: Sendable, Equatable {
         self.falloffDistance = falloffDistance
         self.farTickStride = farTickStride
     }
+}
+
+/// Reconciliation configuration for client-side prediction correction.
+public struct ReconciliationConfiguration: Sendable, Equatable {
+    /// Number of ticks of history to keep for reconciliation rollback.
+    public var lookbackTicks: UInt16
+
+    /// Number of ticks to blend corrections over.
+    public var smoothingTicks: UInt16
+
+    /// Position threshold (world units) below which corrections are skipped.
+    public var positionThreshold: Float
+
+    public init(
+        lookbackTicks: UInt16 = 12,
+        smoothingTicks: UInt16 = 2,
+        positionThreshold: Float = 0.05
+    ) {
+        self.lookbackTicks = lookbackTicks
+        self.smoothingTicks = smoothingTicks
+        self.positionThreshold = positionThreshold
+    }
+
+    public static let `default` = ReconciliationConfiguration()
 }
 
 /// Configuration for world collision bounds.
