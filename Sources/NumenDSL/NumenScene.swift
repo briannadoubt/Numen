@@ -561,6 +561,31 @@ public struct NumenScene: Sendable {
         return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
     }
 
+    // MARK: - Broad Phase Configuration (15.7)
+
+    /// Set the broad phase collision detection algorithm.
+    ///
+    /// Different algorithms have different performance characteristics:
+    /// - `.uniformGrid(cellSize:)` — Good for uniformly distributed objects
+    /// - `.dynamicBVH` — General purpose, good for clustered objects
+    /// - `.sweepAndPrune(axis:)` — Good for side-scrollers
+    /// - `.automatic` — Let the engine choose based on world characteristics
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .broadPhase(.uniformGrid(cellSize: 2.0))  // Good for uniform density
+    /// // or
+    /// .broadPhase(.dynamicBVH)  // Good for clustered objects
+    /// // or
+    /// .broadPhase(.sweepAndPrune(axis: .x))  // Good for side-scrollers
+    /// ```
+    public func broadPhase(_ preset: BroadPhasePreset) -> NumenScene {
+        var modified = sceneModifiers
+        modified.broadPhase = preset
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
     // MARK: - Compilation
 
     /// Compile the scene into a collected representation.
@@ -603,6 +628,9 @@ public struct NumenScene: Sendable {
         collector.configuration.reconciliationLookbackTicks = sceneModifiers.reconciliationLookbackTicks
         collector.configuration.correctionSmoothingTicks = sceneModifiers.correctionSmoothingTicks
         collector.configuration.correctionPositionThreshold = sceneModifiers.correctionPositionThreshold
+
+        // Broad Phase Configuration (15.7)
+        collector.configuration.broadPhase = sceneModifiers.broadPhase
 
         // Collect all entities from content group
         contentGroup.collect(into: &collector)
@@ -662,7 +690,8 @@ public struct NumenScene: Sendable {
                 randomSeed: config.randomSeed ?? 0,
                 maxEntityCount: config.maxEntities ?? 2_048,
                 solver: solver,
-                inputDefaults: inputDefaults
+                inputDefaults: inputDefaults,
+                broadPhase: buildBroadPhaseSettings(from: config)
             ),
             prediction: prediction,
             networking: NetworkConfiguration(
@@ -771,6 +800,32 @@ public struct NumenScene: Sendable {
             correctionPositionThreshold: config.correctionPositionThreshold ?? 0.05
         )
     }
+
+    /// Build BroadPhaseSettings from scene configuration.
+    private func buildBroadPhaseSettings(
+        from config: SceneConfiguration
+    ) -> BroadPhaseSettings {
+        guard let preset = config.broadPhase else {
+            return BroadPhaseSettings()  // Default: dynamicBVH
+        }
+
+        switch preset {
+        case .uniformGrid(let cellSize):
+            return BroadPhaseSettings(algorithm: .uniformGrid, gridCellSize: cellSize)
+        case .dynamicBVH:
+            return .dynamicBVH
+        case .sweepAndPrune(let axis):
+            let axisIndex: Int
+            switch axis {
+            case .x: axisIndex = 0
+            case .y: axisIndex = 1
+            case .z: axisIndex = 2
+            }
+            return BroadPhaseSettings(algorithm: .sweepAndPrune, sweepAxis: axisIndex)
+        case .automatic:
+            return BroadPhaseSettings()
+        }
+    }
 }
 
 /// Scene-level modifiers storage.
@@ -811,6 +866,9 @@ private struct SceneModifiers: Sendable {
     var reconciliationLookbackTicks: UInt16?
     var correctionSmoothingTicks: UInt16?
     var correctionPositionThreshold: Float?
+
+    // Broad Phase Configuration (15.7)
+    var broadPhase: BroadPhasePreset?
 }
 
 /// The result of compiling a `NumenScene`.

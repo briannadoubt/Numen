@@ -54,6 +54,51 @@ public struct InputDefaults: Sendable, Codable, Equatable {
     }
 }
 
+/// Broad phase collision detection algorithm settings.
+@frozen
+public struct BroadPhaseSettings: Sendable, Codable, Equatable {
+    /// The algorithm type to use.
+    public enum Algorithm: String, Sendable, Codable, Equatable {
+        /// Brute force O(N²) - only for very small numbers of objects.
+        case bruteForce
+        /// Uniform spatial grid - good for uniformly distributed objects.
+        case uniformGrid
+        /// Dynamic bounding volume hierarchy - general purpose.
+        case dynamicBVH
+        /// Sweep and prune along a specific axis - good for side-scrollers.
+        case sweepAndPrune
+    }
+
+    /// The algorithm to use.
+    public var algorithm: Algorithm
+
+    /// Cell size for uniform grid algorithm.
+    public var gridCellSize: Float
+
+    /// Axis for sweep-and-prune algorithm (0 = x, 1 = y, 2 = z).
+    public var sweepAxis: Int
+
+    public init(
+        algorithm: Algorithm = .dynamicBVH,
+        gridCellSize: Float = 2.0,
+        sweepAxis: Int = 0
+    ) {
+        self.algorithm = algorithm
+        self.gridCellSize = max(0.1, gridCellSize)
+        self.sweepAxis = sweepAxis.clamped(to: 0...2)
+    }
+
+    public static let uniformGrid = BroadPhaseSettings(algorithm: .uniformGrid)
+    public static let dynamicBVH = BroadPhaseSettings(algorithm: .dynamicBVH)
+    public static let sweepAndPrune = BroadPhaseSettings(algorithm: .sweepAndPrune)
+}
+
+private extension Int {
+    func clamped(to range: ClosedRange<Int>) -> Int {
+        Swift.min(Swift.max(self, range.lowerBound), range.upperBound)
+    }
+}
+
 /// Describes who is authoritative for the current simulation session. The runtime selects
 /// scheduling and networking policies based on this mode per project/ARCHITECTURE.md §6.
 public enum EngineAuthorityMode: String, Codable, Sendable {
@@ -96,6 +141,11 @@ public struct SimulationConfiguration: Sendable, Codable, Equatable {
     /// Global input parameter defaults.
     public var inputDefaults: InputDefaults
 
+    // MARK: - Broad Phase Configuration (15.7)
+
+    /// Broad phase collision detection algorithm configuration.
+    public var broadPhase: BroadPhaseSettings
+
     public init(
         ticksPerSecond: UInt16 = 60,
         interpolationDelayTicks: UInt16 = 2,
@@ -106,7 +156,8 @@ public struct SimulationConfiguration: Sendable, Codable, Equatable {
         randomSeed: UInt64 = 0,
         maxEntityCount: Int = 2_048,
         solver: SolverSettings = SolverSettings(),
-        inputDefaults: InputDefaults = InputDefaults()
+        inputDefaults: InputDefaults = InputDefaults(),
+        broadPhase: BroadPhaseSettings = BroadPhaseSettings()
     ) {
         precondition(ticksPerSecond > 0, "ticksPerSecond must be greater than zero")
         self.ticksPerSecond = ticksPerSecond
@@ -119,6 +170,7 @@ public struct SimulationConfiguration: Sendable, Codable, Equatable {
         self.maxEntityCount = maxEntityCount
         self.solver = solver
         self.inputDefaults = inputDefaults
+        self.broadPhase = broadPhase
     }
 
     /// Duration of a single deterministic simulation step expressed in microseconds.
@@ -137,6 +189,7 @@ public struct SimulationConfiguration: Sendable, Codable, Equatable {
         case maxEntityCount
         case solver
         case inputDefaults
+        case broadPhase
     }
 
     public init(from decoder: Decoder) throws {
@@ -151,6 +204,7 @@ public struct SimulationConfiguration: Sendable, Codable, Equatable {
         maxEntityCount = try container.decodeIfPresent(Int.self, forKey: .maxEntityCount) ?? 2_048
         solver = try container.decodeIfPresent(SolverSettings.self, forKey: .solver) ?? SolverSettings()
         inputDefaults = try container.decodeIfPresent(InputDefaults.self, forKey: .inputDefaults) ?? InputDefaults()
+        broadPhase = try container.decodeIfPresent(BroadPhaseSettings.self, forKey: .broadPhase) ?? BroadPhaseSettings()
     }
 }
 

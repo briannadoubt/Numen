@@ -16,6 +16,23 @@ public enum DSLPhysicsMode: String, Sendable, Codable, Hashable {
     case `static`
 }
 
+/// Sleep behavior configuration for an entity.
+public struct SleepBehaviorConfiguration: Sendable, Equatable {
+    /// Whether sleep is disabled (entity is always awake).
+    public var preventSleep: Bool
+
+    /// Velocity threshold below which the entity may sleep.
+    public var threshold: Float?
+
+    public init(preventSleep: Bool = false, threshold: Float? = nil) {
+        self.preventSleep = preventSleep
+        self.threshold = threshold
+    }
+
+    /// Configuration that prevents the entity from ever sleeping.
+    public static let alwaysAwake = SleepBehaviorConfiguration(preventSleep: true)
+}
+
 /// Configuration for simulation behavior of an entity.
 /// Applied via `.simulatable()` and related modifiers.
 public struct SimulationModifiers: Sendable, Equatable {
@@ -28,6 +45,18 @@ public struct SimulationModifiers: Sendable, Equatable {
 
     /// Initial velocity when spawned.
     public var initialVelocity: SimVec3 = .zero
+
+    /// Initial impulse to apply at spawn (instant velocity change).
+    public var initialImpulse: SimVec3?
+
+    /// Initial force to apply at spawn (continuous push).
+    public var initialForce: SimVec3?
+
+    /// Initial angular impulse to apply at spawn (instant spin).
+    public var initialAngularImpulse: SimVec3?
+
+    /// Sleep configuration for this entity.
+    public var sleepConfiguration: SleepBehaviorConfiguration?
 
     /// Mass affects physics interactions (future use).
     public var mass: Float = 1.0
@@ -440,6 +469,118 @@ extension EntityModifiable {
             ensureSimulation(&descriptor)
             descriptor.modifiers.simulation?.gravityScale = scale
         }
+    }
+
+    // MARK: - Sleep Configuration (15.7)
+
+    /// Set the sleep velocity threshold for this entity.
+    ///
+    /// Entities with velocity below this threshold may be put to sleep
+    /// to optimize simulation performance.
+    ///
+    /// Usage:
+    /// ```swift
+    /// Box(size: 1.0)
+    ///     .simulatable()
+    ///     .sleep(threshold: 0.01)  // Sleep when velocity < 0.01
+    /// ```
+    public func sleep(threshold: Float) -> Self {
+        withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.sleepConfiguration = SleepBehaviorConfiguration(
+                preventSleep: false,
+                threshold: threshold
+            )
+        }
+    }
+
+    /// Prevent this entity from ever sleeping.
+    ///
+    /// The entity will always be actively simulated, even when stationary.
+    /// Use sparingly as this affects performance.
+    ///
+    /// Usage:
+    /// ```swift
+    /// Sphere(radius: 0.5)
+    ///     .simulatable()
+    ///     .preventSleep()  // Never goes to sleep
+    /// ```
+    public func preventSleep() -> Self {
+        withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.sleepConfiguration = .alwaysAwake
+        }
+    }
+
+    // MARK: - Initial Forces/Impulses (15.7)
+
+    /// Apply a continuous force to this entity at spawn.
+    ///
+    /// Forces are applied over time and produce acceleration based on mass (F = ma).
+    /// The force is applied during the first tick after spawn.
+    ///
+    /// Usage:
+    /// ```swift
+    /// Box(size: 1.0)
+    ///     .simulatable()
+    ///     .initialForce(SimVec3(x: 0, y: 10, z: 0))  // Upward force
+    /// ```
+    public func initialForce(_ force: SimVec3) -> Self {
+        withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.initialForce = force
+        }
+    }
+
+    /// Apply a continuous force using components.
+    public func initialForce(x: Float = 0, y: Float = 0, z: Float = 0) -> Self {
+        initialForce(SimVec3(x: x, y: y, z: z))
+    }
+
+    /// Apply an instant impulse to this entity at spawn.
+    ///
+    /// Impulses immediately change velocity (instant velocity change).
+    /// The impulse is applied during the first tick after spawn.
+    ///
+    /// Usage:
+    /// ```swift
+    /// Sphere(radius: 0.3)
+    ///     .simulatable()
+    ///     .initialImpulse(SimVec3(x: 5, y: 3, z: 0))  // Launch velocity
+    /// ```
+    public func initialImpulse(_ impulse: SimVec3) -> Self {
+        withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.initialImpulse = impulse
+        }
+    }
+
+    /// Apply an instant impulse using components.
+    public func initialImpulse(x: Float = 0, y: Float = 0, z: Float = 0) -> Self {
+        initialImpulse(SimVec3(x: x, y: y, z: z))
+    }
+
+    /// Apply an instant angular impulse to this entity at spawn.
+    ///
+    /// Angular impulses immediately give the entity rotational velocity (spin).
+    /// The impulse is applied during the first tick after spawn.
+    ///
+    /// Usage:
+    /// ```swift
+    /// Box(size: 1.0)
+    ///     .simulatable()
+    ///     .initialAngularImpulse(SimVec3(x: 0, y: 2, z: 0))  // Spin around Y
+    /// ```
+    public func initialAngularImpulse(_ impulse: SimVec3) -> Self {
+        withDescriptor { descriptor in
+            ensureSimulation(&descriptor)
+            descriptor.modifiers.simulation?.initialAngularImpulse = impulse
+        }
+    }
+
+    /// Apply an instant angular impulse using components.
+    public func initialAngularImpulse(x: Float = 0, y: Float = 0, z: Float = 0) -> Self {
+        initialAngularImpulse(SimVec3(x: x, y: y, z: z))
     }
 
     /// Add a character controller to this entity with default parameters.

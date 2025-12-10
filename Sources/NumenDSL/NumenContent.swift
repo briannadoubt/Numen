@@ -251,7 +251,27 @@ public struct SceneConfiguration: Sendable {
     /// Position threshold (world units) below which corrections are skipped.
     public var correctionPositionThreshold: Float?
 
+    // MARK: - Broad Phase Configuration (15.7)
+
+    /// Broad phase algorithm selection for collision detection.
+    public var broadPhase: BroadPhasePreset?
+
     public init() {}
+}
+
+/// Broad phase algorithm presets for collision detection.
+public enum BroadPhasePreset: Sendable, Equatable {
+    /// Uniform spatial grid - good for uniformly distributed objects.
+    case uniformGrid(cellSize: Float)
+
+    /// Dynamic bounding volume hierarchy - general purpose, good for clustered objects.
+    case dynamicBVH
+
+    /// Sweep and prune along a specific axis - good for side-scrollers.
+    case sweepAndPrune(axis: SimAxis)
+
+    /// Use default broad phase algorithm.
+    case automatic
 }
 
 /// Physics solver quality presets.

@@ -3943,3 +3943,242 @@ struct PredictionConfigurationDSLTests {
         #expect(config.prediction.correctionSmoothingTicks == 4)
     }
 }
+
+// MARK: - Physics Behavior DSL Tests (15.7)
+
+@Suite("Physics Behavior DSL Tests")
+struct PhysicsBehaviorDSLTests {
+
+    // MARK: - Sleep Configuration Tests
+
+    @Test(".sleep(threshold:) sets sleep velocity threshold")
+    func sleepThresholdModifier() {
+        let entity = Sphere(radius: 0.2, color: .blue)
+            .simulatable()
+            .sleep(threshold: 0.01)
+
+        let scene = NumenScene { entity }
+        let compiled = scene.compile()
+
+        guard let simulation = compiled.entities.first?.modifiers.simulation else {
+            Issue.record("No simulation modifiers found")
+            return
+        }
+
+        #expect(simulation.sleepConfiguration?.threshold == 0.01)
+        #expect(simulation.sleepConfiguration?.preventSleep == false)
+    }
+
+    @Test(".preventSleep() keeps entity always awake")
+    func preventSleepModifier() {
+        let entity = Sphere(radius: 0.2, color: .blue)
+            .simulatable()
+            .preventSleep()
+
+        let scene = NumenScene { entity }
+        let compiled = scene.compile()
+
+        guard let simulation = compiled.entities.first?.modifiers.simulation else {
+            Issue.record("No simulation modifiers found")
+            return
+        }
+
+        #expect(simulation.sleepConfiguration?.preventSleep == true)
+    }
+
+    // MARK: - Initial Force/Impulse Tests
+
+    @Test(".initialForce(_:) sets spawn force")
+    func initialForceModifier() {
+        let entity = Sphere(radius: 0.2, color: .blue)
+            .simulatable()
+            .initialForce(SimVec3(x: 0, y: 10, z: 0))
+
+        let scene = NumenScene { entity }
+        let compiled = scene.compile()
+
+        guard let simulation = compiled.entities.first?.modifiers.simulation else {
+            Issue.record("No simulation modifiers found")
+            return
+        }
+
+        #expect(simulation.initialForce?.y == 10)
+    }
+
+    @Test(".initialForce(x:y:z:) sets spawn force with components")
+    func initialForceComponentsModifier() {
+        let entity = Sphere(radius: 0.2, color: .blue)
+            .simulatable()
+            .initialForce(x: 5, y: 10, z: -3)
+
+        let scene = NumenScene { entity }
+        let compiled = scene.compile()
+
+        guard let simulation = compiled.entities.first?.modifiers.simulation else {
+            Issue.record("No simulation modifiers found")
+            return
+        }
+
+        #expect(simulation.initialForce?.x == 5)
+        #expect(simulation.initialForce?.y == 10)
+        #expect(simulation.initialForce?.z == -3)
+    }
+
+    @Test(".initialImpulse(_:) sets spawn impulse")
+    func initialImpulseModifier() {
+        let entity = Sphere(radius: 0.2, color: .blue)
+            .simulatable()
+            .initialImpulse(SimVec3(x: 5, y: 3, z: 0))
+
+        let scene = NumenScene { entity }
+        let compiled = scene.compile()
+
+        guard let simulation = compiled.entities.first?.modifiers.simulation else {
+            Issue.record("No simulation modifiers found")
+            return
+        }
+
+        #expect(simulation.initialImpulse?.x == 5)
+        #expect(simulation.initialImpulse?.y == 3)
+    }
+
+    @Test(".initialAngularImpulse(_:) sets spawn spin")
+    func initialAngularImpulseModifier() {
+        let entity = Box(size: 1.0, color: .blue)
+            .simulatable()
+            .initialAngularImpulse(SimVec3(x: 0, y: 2, z: 0))
+
+        let scene = NumenScene { entity }
+        let compiled = scene.compile()
+
+        guard let simulation = compiled.entities.first?.modifiers.simulation else {
+            Issue.record("No simulation modifiers found")
+            return
+        }
+
+        #expect(simulation.initialAngularImpulse?.y == 2)
+    }
+
+    // MARK: - Broad Phase Tests
+
+    @Test(".broadPhase(.uniformGrid) sets uniform grid algorithm")
+    func broadPhaseUniformGridModifier() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .broadPhase(.uniformGrid(cellSize: 2.0))
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.broadPhase != nil)
+
+        let config = scene.buildConfiguration()
+        #expect(config.simulation.broadPhase.algorithm == .uniformGrid)
+        #expect(config.simulation.broadPhase.gridCellSize == 2.0)
+    }
+
+    @Test(".broadPhase(.dynamicBVH) sets BVH algorithm")
+    func broadPhaseDynamicBVHModifier() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .broadPhase(.dynamicBVH)
+
+        let config = scene.buildConfiguration()
+        #expect(config.simulation.broadPhase.algorithm == .dynamicBVH)
+    }
+
+    @Test(".broadPhase(.sweepAndPrune) sets sweep-and-prune algorithm")
+    func broadPhaseSweepAndPruneModifier() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .broadPhase(.sweepAndPrune(axis: .x))
+
+        let config = scene.buildConfiguration()
+        #expect(config.simulation.broadPhase.algorithm == .sweepAndPrune)
+        #expect(config.simulation.broadPhase.sweepAxis == 0)
+    }
+
+    @Test(".broadPhase(.sweepAndPrune(axis: .y)) uses Y axis")
+    func broadPhaseSweepAndPruneYAxis() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .broadPhase(.sweepAndPrune(axis: .y))
+
+        let config = scene.buildConfiguration()
+        #expect(config.simulation.broadPhase.sweepAxis == 1)
+    }
+
+    @Test(".broadPhase(.automatic) uses default algorithm")
+    func broadPhaseAutomaticModifier() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .broadPhase(.automatic)
+
+        let config = scene.buildConfiguration()
+        // Default is dynamicBVH
+        #expect(config.simulation.broadPhase.algorithm == .dynamicBVH)
+    }
+
+    @Test("Default broad phase is dynamicBVH")
+    func defaultBroadPhase() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+
+        let config = scene.buildConfiguration()
+        #expect(config.simulation.broadPhase.algorithm == .dynamicBVH)
+    }
+
+    // MARK: - Combined Tests
+
+    @Test("Combined physics behavior modifiers")
+    func combinedPhysicsBehaviorModifiers() {
+        let entity = Sphere(radius: 0.3, color: .red)
+            .simulatable()
+            .mass(2.0)
+            .preventSleep()
+            .initialImpulse(x: 10, y: 5, z: 0)
+            .initialAngularImpulse(x: 0, y: 1, z: 0)
+
+        let scene = NumenScene { entity }
+        .broadPhase(.uniformGrid(cellSize: 3.0))
+
+        let compiled = scene.compile()
+        guard let simulation = compiled.entities.first?.modifiers.simulation else {
+            Issue.record("No simulation modifiers found")
+            return
+        }
+
+        #expect(simulation.mass == 2.0)
+        #expect(simulation.sleepConfiguration?.preventSleep == true)
+        #expect(simulation.initialImpulse?.x == 10)
+        #expect(simulation.initialImpulse?.y == 5)
+        #expect(simulation.initialAngularImpulse?.y == 1)
+
+        let config = scene.buildConfiguration()
+        #expect(config.simulation.broadPhase.algorithm == .uniformGrid)
+        #expect(config.simulation.broadPhase.gridCellSize == 3.0)
+    }
+
+    @Test("SleepBehaviorConfiguration.alwaysAwake preset")
+    func sleepBehaviorAlwaysAwakePreset() {
+        let config = SleepBehaviorConfiguration.alwaysAwake
+        #expect(config.preventSleep == true)
+        #expect(config.threshold == nil)
+    }
+
+    @Test("BroadPhaseSettings static presets")
+    func broadPhaseSettingsPresets() {
+        let uniformGrid = BroadPhaseSettings.uniformGrid
+        #expect(uniformGrid.algorithm == .uniformGrid)
+
+        let dynamicBVH = BroadPhaseSettings.dynamicBVH
+        #expect(dynamicBVH.algorithm == .dynamicBVH)
+
+        let sweepAndPrune = BroadPhaseSettings.sweepAndPrune
+        #expect(sweepAndPrune.algorithm == .sweepAndPrune)
+    }
+}
