@@ -3560,3 +3560,197 @@ struct WorldConfigurationDSLTests {
         #expect(defaults.damping == 0.98)
     }
 }
+
+// MARK: - Network Configuration DSL Tests (15.5)
+
+@Suite("Network Configuration DSL Tests")
+struct NetworkConfigurationDSLTests {
+
+    @Test(".bandwidth sets maximum bytes per tick")
+    func bandwidthModifier() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .bandwidth(maxBytesPerTick: 4096)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.maxBytesPerTick == 4096)
+
+        let config = scene.buildConfiguration()
+        #expect(config.networking.snapshotBroadcast.maxBytesPerTick == 4096)
+    }
+
+    @Test(".snapshotRate sets snapshot cadence")
+    func snapshotRateModifier() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .snapshotRate(ticksPerSnapshot: 2)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.snapshotCadenceTicks == 2)
+
+        let config = scene.buildConfiguration()
+        #expect(config.networking.snapshotBroadcast.cadenceOverrideTicks == 2)
+    }
+
+    @Test(".networkLOD sets distance-based decimation")
+    func networkLODModifier() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .networkLOD(falloffDistance: 50.0, farTickStride: 4)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.networkLOD?.falloffDistance == 50.0)
+        #expect(compiled.configuration.networkLOD?.farTickStride == 4)
+
+        let config = scene.buildConfiguration()
+        #expect(config.networking.snapshotBroadcast.lodFalloffDistance == 50.0)
+        #expect(config.networking.snapshotBroadcast.farDistanceTickStride == 4)
+    }
+
+    @Test(".prioritizeByProximity sets entity prioritization")
+    func prioritizeByProximityModifier() {
+        let disabledScene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .prioritizeByProximity(false)
+
+        let disabledConfig = disabledScene.buildConfiguration()
+        #expect(disabledConfig.networking.snapshotBroadcast.prioritizeByProximity == false)
+
+        let enabledScene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .prioritizeByProximity(true)
+
+        let enabledConfig = enabledScene.buildConfiguration()
+        #expect(enabledConfig.networking.snapshotBroadcast.prioritizeByProximity == true)
+    }
+
+    @Test(".sessionTimeout sets idle client timeout")
+    func sessionTimeoutModifier() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .sessionTimeout(seconds: 30)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.sessionTimeoutSeconds == 30)
+
+        let config = scene.buildConfiguration()
+        #expect(config.networking.sessionRouting.idleTimeoutSeconds == 30)
+    }
+
+    @Test(".commandThrottle sets max commands per tick")
+    func commandThrottleModifier() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .commandThrottle(maxPerTick: 10)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.maxCommandsPerTick == 10)
+
+        let config = scene.buildConfiguration()
+        #expect(config.networking.sessionRouting.maxCommandsPerTick == 10)
+    }
+
+    @Test(".compressionThreshold sets delta compression ratio")
+    func compressionThresholdModifier() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .compressionThreshold(ratio: 0.8)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.compressionThresholdRatio == 0.8)
+
+        let config = scene.buildConfiguration()
+        #expect(config.networking.snapshotBroadcast.minimumCompressionSavingsRatio == 0.8)
+    }
+
+    @Test("Multiple network configuration modifiers combine correctly")
+    func combinedNetworkConfigurationModifiers() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .server(host: "0.0.0.0", port: 9000)
+        .bandwidth(maxBytesPerTick: 8192)
+        .snapshotRate(ticksPerSnapshot: 1)
+        .networkLOD(falloffDistance: 100.0, farTickStride: 3)
+        .prioritizeByProximity(true)
+        .sessionTimeout(seconds: 60)
+        .commandThrottle(maxPerTick: 15)
+        .compressionThreshold(ratio: 0.75)
+
+        let config = scene.buildConfiguration()
+
+        #expect(config.networking.snapshotBroadcast.maxBytesPerTick == 8192)
+        #expect(config.networking.snapshotBroadcast.cadenceOverrideTicks == 1)
+        #expect(config.networking.snapshotBroadcast.lodFalloffDistance == 100.0)
+        #expect(config.networking.snapshotBroadcast.farDistanceTickStride == 3)
+        #expect(config.networking.snapshotBroadcast.prioritizeByProximity == true)
+        #expect(config.networking.snapshotBroadcast.minimumCompressionSavingsRatio == 0.75)
+        #expect(config.networking.sessionRouting.idleTimeoutSeconds == 60)
+        #expect(config.networking.sessionRouting.maxCommandsPerTick == 15)
+    }
+
+    @Test("Default network values are used when modifiers not applied")
+    func defaultNetworkValuesWithoutModifiers() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+
+        let config = scene.buildConfiguration()
+
+        // Defaults from SnapshotBroadcastConfiguration
+        #expect(config.networking.snapshotBroadcast.maxBytesPerTick == .max)
+        #expect(config.networking.snapshotBroadcast.cadenceOverrideTicks == nil)
+        #expect(config.networking.snapshotBroadcast.lodFalloffDistance == 0)
+        #expect(config.networking.snapshotBroadcast.farDistanceTickStride == 1)
+        #expect(config.networking.snapshotBroadcast.prioritizeByProximity == true)
+        #expect(config.networking.snapshotBroadcast.minimumCompressionSavingsRatio == 0)
+
+        // Defaults from SessionRoutingConfiguration
+        #expect(config.networking.sessionRouting.maxCommandsPerTick == 32)
+        #expect(config.networking.sessionRouting.idleTimeoutSeconds == 15)
+    }
+
+    @Test("NetworkLODConfiguration has correct default values")
+    func networkLODConfigurationDefaults() {
+        let lod = NetworkLODConfiguration()
+        #expect(lod.falloffDistance == 100.0)
+        #expect(lod.farTickStride == 3)
+    }
+
+    @Test("Network and world configuration modifiers work together")
+    func networkAndWorldConfigurationTogether() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .authority(.hostAuthority)
+        .server(host: "0.0.0.0", port: 9000)
+        // World config
+        .randomSeed(12345)
+        .solverQuality(.highQuality)
+        // Network config
+        .bandwidth(maxBytesPerTick: 4096)
+        .sessionTimeout(seconds: 45)
+
+        let config = scene.buildConfiguration()
+
+        // Authority and endpoint
+        #expect(config.networking.authorityMode == .hostAuthority)
+        #expect(config.networking.commandEndpoint?.port == 9000)
+
+        // World config
+        #expect(config.simulation.randomSeed == 12345)
+        #expect(config.simulation.solver.velocityIterations == 10)
+
+        // Network config
+        #expect(config.networking.snapshotBroadcast.maxBytesPerTick == 4096)
+        #expect(config.networking.sessionRouting.idleTimeoutSeconds == 45)
+    }
+}

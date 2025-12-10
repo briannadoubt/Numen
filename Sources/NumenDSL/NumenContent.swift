@@ -208,6 +208,29 @@ public struct SceneConfiguration: Sendable {
     /// Global input parameters (max speed, damping).
     public var inputParameters: InputParameterDefaults?
 
+    // MARK: - Network Configuration (15.5)
+
+    /// Maximum bytes to send per tick (bandwidth throttling).
+    public var maxBytesPerTick: Int?
+
+    /// Snapshot emission cadence in ticks (1 = every tick, 2 = every other tick).
+    public var snapshotCadenceTicks: UInt32?
+
+    /// Network LOD configuration for distance-based decimation.
+    public var networkLOD: NetworkLODConfiguration?
+
+    /// Whether to prioritize snapshot sends by proximity.
+    public var prioritizeByProximity: Bool?
+
+    /// Idle client timeout in seconds.
+    public var sessionTimeoutSeconds: TimeInterval?
+
+    /// Maximum commands per client per tick.
+    public var maxCommandsPerTick: Int?
+
+    /// Minimum compression savings ratio (0-1) to use delta compression.
+    public var compressionThresholdRatio: Double?
+
     public init() {}
 }
 
@@ -240,6 +263,21 @@ public struct InputParameterDefaults: Sendable, Equatable {
     public init(maxSpeed: Float = 10.0, damping: Float = 0.98) {
         self.maxSpeed = maxSpeed
         self.damping = damping
+    }
+}
+
+/// Network LOD configuration for distance-based snapshot decimation.
+public struct NetworkLODConfiguration: Sendable, Equatable {
+    /// Distance (in world units) after which a client is considered "far"
+    /// and snapshot sends may be decimated.
+    public var falloffDistance: Float
+
+    /// How many ticks to skip for far clients (1 = no decimation).
+    public var farTickStride: UInt16
+
+    public init(falloffDistance: Float = 100.0, farTickStride: UInt16 = 3) {
+        self.falloffDistance = falloffDistance
+        self.farTickStride = farTickStride
     }
 }
 

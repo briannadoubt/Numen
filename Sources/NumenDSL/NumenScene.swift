@@ -1,3 +1,4 @@
+import Foundation
 import NumenCore
 import NumenRuntime
 
@@ -341,6 +342,116 @@ public struct NumenScene: Sendable {
         return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
     }
 
+    // MARK: - Network Configuration (15.5)
+
+    /// Set maximum bandwidth per tick.
+    ///
+    /// Limits how many bytes are sent to each client per tick.
+    /// Default is unlimited.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .bandwidth(maxBytesPerTick: 4096)  // 4KB per tick max
+    /// ```
+    public func bandwidth(maxBytesPerTick: Int) -> NumenScene {
+        var modified = sceneModifiers
+        modified.maxBytesPerTick = maxBytesPerTick
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Set the snapshot emission rate.
+    ///
+    /// Controls how frequently snapshots are sent to clients.
+    /// 1 = every tick, 2 = every other tick, etc.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .snapshotRate(ticksPerSnapshot: 2)  // Every other tick
+    /// ```
+    public func snapshotRate(ticksPerSnapshot: UInt32) -> NumenScene {
+        var modified = sceneModifiers
+        modified.snapshotCadenceTicks = ticksPerSnapshot
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Configure network level-of-detail for large worlds.
+    ///
+    /// Reduces snapshot frequency for clients that are far from the action.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .networkLOD(falloffDistance: 50.0, farTickStride: 4)  // Start LOD beyond 50 units
+    /// ```
+    public func networkLOD(falloffDistance: Float, farTickStride: UInt16) -> NumenScene {
+        var modified = sceneModifiers
+        modified.networkLOD = NetworkLODConfiguration(falloffDistance: falloffDistance, farTickStride: farTickStride)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Enable or disable proximity-based entity prioritization.
+    ///
+    /// When enabled, snapshot sends prioritize entities closer to each client.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .prioritizeByProximity(true)
+    /// ```
+    public func prioritizeByProximity(_ enabled: Bool) -> NumenScene {
+        var modified = sceneModifiers
+        modified.prioritizeByProximity = enabled
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Set the idle client timeout.
+    ///
+    /// Clients that don't send commands for this duration are disconnected.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .sessionTimeout(seconds: 30)  // Disconnect idle clients after 30s
+    /// ```
+    public func sessionTimeout(seconds: TimeInterval) -> NumenScene {
+        var modified = sceneModifiers
+        modified.sessionTimeoutSeconds = seconds
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Set the maximum commands accepted per client per tick.
+    ///
+    /// Prevents clients from flooding the server with commands.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .commandThrottle(maxPerTick: 10)  // Max 10 commands per client per tick
+    /// ```
+    public func commandThrottle(maxPerTick: Int) -> NumenScene {
+        var modified = sceneModifiers
+        modified.maxCommandsPerTick = maxPerTick
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Set the compression threshold for delta compression.
+    ///
+    /// Delta compression is only used if it saves at least this ratio of bytes.
+    /// A ratio of 0.8 means compression is only used if it saves 20%+ bytes.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .compressionThreshold(ratio: 0.8)  // Only compress if saves 20%+
+    /// ```
+    public func compressionThreshold(ratio: Double) -> NumenScene {
+        var modified = sceneModifiers
+        modified.compressionThresholdRatio = ratio
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
     // MARK: - Compilation
 
     /// Compile the scene into a collected representation.
@@ -366,6 +477,15 @@ public struct NumenScene: Sendable {
         collector.configuration.solverBaumgarte = sceneModifiers.solverBaumgarte
         collector.configuration.solverWarmStarting = sceneModifiers.solverWarmStarting
         collector.configuration.inputParameters = sceneModifiers.inputParameters
+
+        // Network Configuration (15.5)
+        collector.configuration.maxBytesPerTick = sceneModifiers.maxBytesPerTick
+        collector.configuration.snapshotCadenceTicks = sceneModifiers.snapshotCadenceTicks
+        collector.configuration.networkLOD = sceneModifiers.networkLOD
+        collector.configuration.prioritizeByProximity = sceneModifiers.prioritizeByProximity
+        collector.configuration.sessionTimeoutSeconds = sceneModifiers.sessionTimeoutSeconds
+        collector.configuration.maxCommandsPerTick = sceneModifiers.maxCommandsPerTick
+        collector.configuration.compressionThresholdRatio = sceneModifiers.compressionThresholdRatio
 
         // Collect all entities from content group
         contentGroup.collect(into: &collector)
@@ -407,6 +527,12 @@ public struct NumenScene: Sendable {
             inputDefaults = InputDefaults()
         }
 
+        // Build snapshot broadcast configuration (15.5)
+        let snapshotBroadcast = buildSnapshotBroadcastConfiguration(from: config)
+
+        // Build session routing configuration (15.5)
+        let sessionRouting = buildSessionRoutingConfiguration(from: config)
+
         return EngineConfiguration(
             simulation: SimulationConfiguration(
                 ticksPerSecond: config.tickRate,
@@ -422,7 +548,9 @@ public struct NumenScene: Sendable {
                 authorityMode: config.authority,
                 commandEndpoint: endpoint,
                 snapshotEndpoint: endpoint,
-                timeSyncEndpoint: endpoint
+                timeSyncEndpoint: endpoint,
+                snapshotBroadcast: snapshotBroadcast,
+                sessionRouting: sessionRouting
             ),
             renderer: RealityKitHookConfiguration(
                 visuals: VisualOverlayConfiguration(
@@ -484,6 +612,30 @@ public struct NumenScene: Sendable {
 
         return solver
     }
+
+    /// Build SnapshotBroadcastConfiguration from scene configuration.
+    private func buildSnapshotBroadcastConfiguration(
+        from config: SceneConfiguration
+    ) -> NetworkConfiguration.SnapshotBroadcastConfiguration {
+        NetworkConfiguration.SnapshotBroadcastConfiguration(
+            maxBytesPerTick: config.maxBytesPerTick ?? .max,
+            cadenceOverrideTicks: config.snapshotCadenceTicks,
+            lodFalloffDistance: config.networkLOD?.falloffDistance ?? 0,
+            farDistanceTickStride: config.networkLOD?.farTickStride ?? 1,
+            prioritizeByProximity: config.prioritizeByProximity ?? true,
+            minimumCompressionSavingsRatio: config.compressionThresholdRatio ?? 0
+        )
+    }
+
+    /// Build SessionRoutingConfiguration from scene configuration.
+    private func buildSessionRoutingConfiguration(
+        from config: SceneConfiguration
+    ) -> NetworkConfiguration.SessionRoutingConfiguration {
+        NetworkConfiguration.SessionRoutingConfiguration(
+            maxCommandsPerTick: config.maxCommandsPerTick ?? 32,
+            idleTimeoutSeconds: config.sessionTimeoutSeconds ?? 15
+        )
+    }
 }
 
 /// Scene-level modifiers storage.
@@ -507,6 +659,15 @@ private struct SceneModifiers: Sendable {
     var solverBaumgarte: Float?
     var solverWarmStarting: Bool?
     var inputParameters: InputParameterDefaults?
+
+    // Network Configuration (15.5)
+    var maxBytesPerTick: Int?
+    var snapshotCadenceTicks: UInt32?
+    var networkLOD: NetworkLODConfiguration?
+    var prioritizeByProximity: Bool?
+    var sessionTimeoutSeconds: TimeInterval?
+    var maxCommandsPerTick: Int?
+    var compressionThresholdRatio: Double?
 }
 
 /// The result of compiling a `NumenScene`.
