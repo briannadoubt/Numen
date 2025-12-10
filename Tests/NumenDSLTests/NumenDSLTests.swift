@@ -3365,3 +3365,198 @@ struct AnimationDSLAdvancedTests {
         }
     }
 }
+
+// MARK: - World Configuration DSL Tests (15.4)
+
+@Suite("World Configuration DSL Tests")
+struct WorldConfigurationDSLTests {
+
+    @Test(".randomSeed sets deterministic random seed")
+    func randomSeedModifier() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .randomSeed(12345)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.randomSeed == 12345)
+
+        let config = scene.buildConfiguration()
+        #expect(config.simulation.randomSeed == 12345)
+    }
+
+    @Test(".maxEntities sets entity capacity limit")
+    func maxEntitiesModifier() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .maxEntities(1000)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.maxEntities == 1000)
+
+        let config = scene.buildConfiguration()
+        #expect(config.simulation.maxEntityCount == 1000)
+    }
+
+    @Test(".groundThreshold sets slope detection threshold")
+    func groundThresholdModifier() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .groundThreshold(cos: 0.5)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.groundThresholdCosine == 0.5)
+
+        let config = scene.buildConfiguration()
+        #expect(config.simulation.groundThresholdCosine == 0.5)
+    }
+
+    @Test(".solverQuality sets physics solver presets")
+    func solverQualityPresetModifiers() {
+        // Test fast preset
+        let fastScene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .solverQuality(.fast)
+
+        let fastConfig = fastScene.buildConfiguration()
+        #expect(fastConfig.simulation.solver.velocityIterations == 4)
+        #expect(fastConfig.simulation.solver.positionIterations == 2)
+
+        // Test high quality preset
+        let hqScene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .solverQuality(.highQuality)
+
+        let hqConfig = hqScene.buildConfiguration()
+        #expect(hqConfig.simulation.solver.velocityIterations == 10)
+        #expect(hqConfig.simulation.solver.positionIterations == 4)
+
+        // Test custom preset
+        let customScene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .solverQuality(.custom(velocityIterations: 8, positionIterations: 3))
+
+        let customConfig = customScene.buildConfiguration()
+        #expect(customConfig.simulation.solver.velocityIterations == 8)
+        #expect(customConfig.simulation.solver.positionIterations == 3)
+    }
+
+    @Test(".solverIterations sets custom iteration counts")
+    func solverIterationsModifier() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .solverIterations(velocity: 12, position: 5)
+
+        let config = scene.buildConfiguration()
+        #expect(config.simulation.solver.velocityIterations == 12)
+        #expect(config.simulation.solver.positionIterations == 5)
+    }
+
+    @Test(".solverStabilization sets Baumgarte factor")
+    func solverStabilizationModifier() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .solverStabilization(baumgarte: 0.3)
+
+        let config = scene.buildConfiguration()
+        #expect(config.simulation.solver.baumgarte == 0.3)
+    }
+
+    @Test(".solverWarmStarting enables/disables warm starting")
+    func solverWarmStartingModifier() {
+        let disabledScene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .solverWarmStarting(enabled: false)
+
+        let disabledConfig = disabledScene.buildConfiguration()
+        #expect(disabledConfig.simulation.solver.warmStarting == false)
+
+        let enabledScene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .solverWarmStarting(enabled: true)
+
+        let enabledConfig = enabledScene.buildConfiguration()
+        #expect(enabledConfig.simulation.solver.warmStarting == true)
+    }
+
+    @Test(".inputParameters sets global input defaults")
+    func inputParametersModifier() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .inputParameters(maxSpeedDefault: 15.0, dampingDefault: 0.95)
+
+        let config = scene.buildConfiguration()
+        #expect(config.simulation.inputDefaults.maxSpeed == 15.0)
+        #expect(config.simulation.inputDefaults.damping == 0.95)
+    }
+
+    @Test("Multiple world configuration modifiers combine correctly")
+    func combinedWorldConfigurationModifiers() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .randomSeed(42)
+        .maxEntities(500)
+        .groundThreshold(cos: 0.6)
+        .solverQuality(.highQuality)
+        .solverStabilization(baumgarte: 0.25)
+        .inputParameters(maxSpeedDefault: 8.0, dampingDefault: 0.99)
+
+        let config = scene.buildConfiguration()
+
+        // All values should be set
+        #expect(config.simulation.randomSeed == 42)
+        #expect(config.simulation.maxEntityCount == 500)
+        #expect(config.simulation.groundThresholdCosine == 0.6)
+        #expect(config.simulation.solver.velocityIterations == 10)  // highQuality
+        #expect(config.simulation.solver.positionIterations == 4)   // highQuality
+        #expect(config.simulation.solver.baumgarte == 0.25)         // overridden
+        #expect(config.simulation.inputDefaults.maxSpeed == 8.0)
+        #expect(config.simulation.inputDefaults.damping == 0.99)
+    }
+
+    @Test("Default values are used when modifiers not applied")
+    func defaultValuesWithoutModifiers() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+
+        let config = scene.buildConfiguration()
+
+        // Defaults
+        #expect(config.simulation.randomSeed == 0)
+        #expect(config.simulation.maxEntityCount == 2_048)
+        #expect(config.simulation.groundThresholdCosine == 0.707)
+        #expect(config.simulation.solver.velocityIterations == 8)  // balanced default
+        #expect(config.simulation.solver.positionIterations == 3)
+        #expect(config.simulation.solver.warmStarting == true)
+        #expect(config.simulation.inputDefaults.maxSpeed == 10.0)
+        #expect(config.simulation.inputDefaults.damping == 0.98)
+    }
+
+    @Test("SolverQualityPreset enum values are correct")
+    func solverQualityPresetEnumValues() {
+        #expect(SolverQualityPreset.fast == .fast)
+        #expect(SolverQualityPreset.balanced == .balanced)
+        #expect(SolverQualityPreset.highQuality == .highQuality)
+        #expect(SolverQualityPreset.custom(velocityIterations: 5, positionIterations: 2) ==
+                SolverQualityPreset.custom(velocityIterations: 5, positionIterations: 2))
+    }
+
+    @Test("InputParameterDefaults has correct default values")
+    func inputParameterDefaultsDefaultValues() {
+        let defaults = InputParameterDefaults()
+        #expect(defaults.maxSpeed == 10.0)
+        #expect(defaults.damping == 0.98)
+    }
+}

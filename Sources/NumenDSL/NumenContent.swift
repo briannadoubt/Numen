@@ -179,7 +179,68 @@ public struct SceneConfiguration: Sendable {
     /// Network endpoint for multiplayer (server address for clients, or bind address for hosts).
     public var serverEndpoint: NetworkEndpoint?
 
+    // MARK: - World Configuration (15.4)
+
+    /// Deterministic random seed for the simulation.
+    /// Same seed produces identical simulation results.
+    public var randomSeed: UInt64?
+
+    /// Maximum entity count for the world.
+    public var maxEntities: Int?
+
+    /// Cosine of the maximum angle (from vertical) that counts as "ground".
+    /// Default is cos(45°) ≈ 0.707. Surfaces with normal.y >= this threshold
+    /// are considered walkable ground. Lower values allow steeper slopes.
+    public var groundThresholdCosine: Float?
+
+    /// Physics solver quality preset.
+    public var solverQuality: SolverQualityPreset?
+
+    /// Custom solver iterations (overrides solverQuality preset if set).
+    public var solverIterations: (velocity: Int, position: Int)?
+
+    /// Baumgarte stabilization factor for position correction.
+    public var solverBaumgarte: Float?
+
+    /// Whether warm starting is enabled for the solver.
+    public var solverWarmStarting: Bool?
+
+    /// Global input parameters (max speed, damping).
+    public var inputParameters: InputParameterDefaults?
+
     public init() {}
+}
+
+/// Physics solver quality presets.
+public enum SolverQualityPreset: Sendable, Equatable {
+    /// Fast configuration for mobile/performance-constrained scenarios.
+    /// 4 velocity iterations, 2 position iterations.
+    case fast
+
+    /// Balanced configuration for most games.
+    /// 6 velocity iterations, 3 position iterations.
+    case balanced
+
+    /// High quality configuration for precise simulations.
+    /// 10 velocity iterations, 4 position iterations.
+    case highQuality
+
+    /// Custom configuration with explicit iteration counts.
+    case custom(velocityIterations: Int, positionIterations: Int)
+}
+
+/// Global input parameter defaults for the scene.
+public struct InputParameterDefaults: Sendable, Equatable {
+    /// Default maximum movement speed.
+    public var maxSpeed: Float
+
+    /// Default damping factor for velocity.
+    public var damping: Float
+
+    public init(maxSpeed: Float = 10.0, damping: Float = 0.98) {
+        self.maxSpeed = maxSpeed
+        self.damping = damping
+    }
 }
 
 /// Configuration for world collision bounds.

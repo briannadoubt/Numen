@@ -1,5 +1,59 @@
 import Foundation
 
+/// Physics solver settings for SimulationConfiguration.
+/// Controls constraint solver behavior and quality.
+@frozen
+public struct SolverSettings: Sendable, Codable, Equatable {
+    /// Number of velocity constraint iterations.
+    public var velocityIterations: Int
+
+    /// Number of position correction iterations.
+    public var positionIterations: Int
+
+    /// Baumgarte stabilization factor for position correction.
+    /// Range [0, 1]: 0 = no correction, 1 = full correction per step.
+    public var baumgarte: Float
+
+    /// Whether to use warm starting from previous frame.
+    public var warmStarting: Bool
+
+    public init(
+        velocityIterations: Int = 8,
+        positionIterations: Int = 3,
+        baumgarte: Float = 0.2,
+        warmStarting: Bool = true
+    ) {
+        self.velocityIterations = velocityIterations
+        self.positionIterations = positionIterations
+        self.baumgarte = baumgarte
+        self.warmStarting = warmStarting
+    }
+
+    /// Fast configuration for mobile/performance-constrained scenarios.
+    public static let fast = SolverSettings(velocityIterations: 4, positionIterations: 2, baumgarte: 0.15)
+
+    /// Balanced configuration for most games.
+    public static let balanced = SolverSettings()
+
+    /// High quality configuration for precise simulations.
+    public static let highQuality = SolverSettings(velocityIterations: 10, positionIterations: 4, baumgarte: 0.3)
+}
+
+/// Global input parameter defaults.
+@frozen
+public struct InputDefaults: Sendable, Codable, Equatable {
+    /// Default maximum movement speed.
+    public var maxSpeed: Float
+
+    /// Default damping factor for velocity.
+    public var damping: Float
+
+    public init(maxSpeed: Float = 10.0, damping: Float = 0.98) {
+        self.maxSpeed = maxSpeed
+        self.damping = damping
+    }
+}
+
 /// Describes who is authoritative for the current simulation session. The runtime selects
 /// scheduling and networking policies based on this mode per project/ARCHITECTURE.md §6.
 public enum EngineAuthorityMode: String, Codable, Sendable {
@@ -27,13 +81,32 @@ public struct SimulationConfiguration: Sendable, Codable, Equatable {
     /// are considered walkable ground. Lower values allow steeper slopes.
     public var groundThresholdCosine: Float
 
+    // MARK: - World Configuration (15.4)
+
+    /// Deterministic random seed for the simulation.
+    /// Same seed produces identical simulation results.
+    public var randomSeed: UInt64
+
+    /// Maximum entity count for the world.
+    public var maxEntityCount: Int
+
+    /// Physics solver configuration.
+    public var solver: SolverSettings
+
+    /// Global input parameter defaults.
+    public var inputDefaults: InputDefaults
+
     public init(
         ticksPerSecond: UInt16 = 60,
         interpolationDelayTicks: UInt16 = 2,
         maxStepBatchesPerFrame: UInt8 = 2,
         jitterBufferTicks: UInt8 = 4,
         gravity: SimVec3 = SimVec3(x: 0, y: -9.81, z: 0),
-        groundThresholdCosine: Float = 0.707
+        groundThresholdCosine: Float = 0.707,
+        randomSeed: UInt64 = 0,
+        maxEntityCount: Int = 2_048,
+        solver: SolverSettings = SolverSettings(),
+        inputDefaults: InputDefaults = InputDefaults()
     ) {
         precondition(ticksPerSecond > 0, "ticksPerSecond must be greater than zero")
         self.ticksPerSecond = ticksPerSecond
@@ -42,6 +115,10 @@ public struct SimulationConfiguration: Sendable, Codable, Equatable {
         self.jitterBufferTicks = jitterBufferTicks
         self.gravity = gravity
         self.groundThresholdCosine = groundThresholdCosine
+        self.randomSeed = randomSeed
+        self.maxEntityCount = maxEntityCount
+        self.solver = solver
+        self.inputDefaults = inputDefaults
     }
 
     /// Duration of a single deterministic simulation step expressed in microseconds.
@@ -56,6 +133,10 @@ public struct SimulationConfiguration: Sendable, Codable, Equatable {
         case jitterBufferTicks
         case gravity
         case groundThresholdCosine
+        case randomSeed
+        case maxEntityCount
+        case solver
+        case inputDefaults
     }
 
     public init(from decoder: Decoder) throws {
@@ -66,6 +147,10 @@ public struct SimulationConfiguration: Sendable, Codable, Equatable {
         jitterBufferTicks = try container.decode(UInt8.self, forKey: .jitterBufferTicks)
         gravity = try container.decodeIfPresent(SimVec3.self, forKey: .gravity) ?? SimVec3(x: 0, y: -9.81, z: 0)
         groundThresholdCosine = try container.decodeIfPresent(Float.self, forKey: .groundThresholdCosine) ?? 0.707
+        randomSeed = try container.decodeIfPresent(UInt64.self, forKey: .randomSeed) ?? 0
+        maxEntityCount = try container.decodeIfPresent(Int.self, forKey: .maxEntityCount) ?? 2_048
+        solver = try container.decodeIfPresent(SolverSettings.self, forKey: .solver) ?? SolverSettings()
+        inputDefaults = try container.decodeIfPresent(InputDefaults.self, forKey: .inputDefaults) ?? InputDefaults()
     }
 }
 

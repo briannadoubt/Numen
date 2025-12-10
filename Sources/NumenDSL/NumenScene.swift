@@ -208,6 +208,139 @@ public struct NumenScene: Sendable {
         return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
     }
 
+    // MARK: - World Configuration (15.4)
+
+    /// Set a deterministic random seed for the simulation.
+    ///
+    /// Same seed produces identical simulation results.
+    /// Different seeds produce different (but deterministic) results.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene {
+    ///     // entities...
+    /// }
+    /// .randomSeed(12345)
+    /// ```
+    public func randomSeed(_ seed: UInt64) -> NumenScene {
+        var modified = sceneModifiers
+        modified.randomSeed = seed
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Set the maximum entity count for the world.
+    ///
+    /// Spawning beyond this limit will fail.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene {
+    ///     // entities...
+    /// }
+    /// .maxEntities(1000)
+    /// ```
+    public func maxEntities(_ count: Int) -> NumenScene {
+        var modified = sceneModifiers
+        modified.maxEntities = count
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Set the ground threshold cosine for slope detection.
+    ///
+    /// Surfaces with normal.y >= this threshold are considered walkable ground.
+    /// Default is cos(45°) ≈ 0.707. Lower values allow steeper slopes.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene {
+    ///     // entities...
+    /// }
+    /// .groundThreshold(cos: 0.5)  // ~60° slopes
+    /// ```
+    public func groundThreshold(cos cosine: Float) -> NumenScene {
+        var modified = sceneModifiers
+        modified.groundThresholdCosine = cosine
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Set the physics solver quality using a preset.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .solverQuality(.highQuality)  // More iterations, stable stacking
+    /// // or
+    /// .solverQuality(.fast)  // Fewer iterations, better performance
+    /// // or
+    /// .solverQuality(.custom(velocityIterations: 8, positionIterations: 3))
+    /// ```
+    public func solverQuality(_ preset: SolverQualityPreset) -> NumenScene {
+        var modified = sceneModifiers
+        modified.solverQuality = preset
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Set custom solver iteration counts.
+    ///
+    /// Higher values produce more accurate physics but are more expensive.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .solverIterations(velocity: 10, position: 4)
+    /// ```
+    public func solverIterations(velocity: Int, position: Int) -> NumenScene {
+        var modified = sceneModifiers
+        modified.solverIterations = (velocity: velocity, position: position)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Set the Baumgarte stabilization factor for position correction.
+    ///
+    /// Range [0, 1]: 0 = no correction, 1 = full correction per step.
+    /// Typical value: 0.1-0.3
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .solverStabilization(baumgarte: 0.2)
+    /// ```
+    public func solverStabilization(baumgarte: Float) -> NumenScene {
+        var modified = sceneModifiers
+        modified.solverBaumgarte = baumgarte
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Enable or disable warm starting for the solver.
+    ///
+    /// Warm starting significantly improves convergence for stable contacts.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .solverWarmStarting(enabled: true)
+    /// ```
+    public func solverWarmStarting(enabled: Bool) -> NumenScene {
+        var modified = sceneModifiers
+        modified.solverWarmStarting = enabled
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Set global input parameter defaults for the scene.
+    ///
+    /// These defaults apply to all controllable entities unless overridden.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .inputParameters(maxSpeedDefault: 10.0, dampingDefault: 0.98)
+    /// ```
+    public func inputParameters(maxSpeedDefault: Float = 10.0, dampingDefault: Float = 0.98) -> NumenScene {
+        var modified = sceneModifiers
+        modified.inputParameters = InputParameterDefaults(maxSpeed: maxSpeedDefault, damping: dampingDefault)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
     // MARK: - Compilation
 
     /// Compile the scene into a collected representation.
@@ -223,6 +356,16 @@ public struct NumenScene: Sendable {
         collector.configuration.worldBounds = sceneModifiers.worldBounds
         collector.configuration.showsPhysicsDebug = sceneModifiers.showsPhysicsDebug
         collector.configuration.serverEndpoint = sceneModifiers.serverEndpoint
+
+        // World Configuration (15.4)
+        collector.configuration.randomSeed = sceneModifiers.randomSeed
+        collector.configuration.maxEntities = sceneModifiers.maxEntities
+        collector.configuration.groundThresholdCosine = sceneModifiers.groundThresholdCosine
+        collector.configuration.solverQuality = sceneModifiers.solverQuality
+        collector.configuration.solverIterations = sceneModifiers.solverIterations
+        collector.configuration.solverBaumgarte = sceneModifiers.solverBaumgarte
+        collector.configuration.solverWarmStarting = sceneModifiers.solverWarmStarting
+        collector.configuration.inputParameters = sceneModifiers.inputParameters
 
         // Collect all entities from content group
         contentGroup.collect(into: &collector)
@@ -248,28 +391,98 @@ public struct NumenScene: Sendable {
     /// Build an `EngineConfiguration` from this scene.
     public func buildConfiguration() -> EngineConfiguration {
         let compiled = compile()
+        let config = compiled.configuration
 
         // For multiplayer modes, use the same endpoint for all channels
-        let endpoint = compiled.configuration.serverEndpoint
+        let endpoint = config.serverEndpoint
+
+        // Build solver settings from scene configuration
+        let solver = buildSolverSettings(from: config)
+
+        // Build input defaults
+        let inputDefaults: InputDefaults
+        if let params = config.inputParameters {
+            inputDefaults = InputDefaults(maxSpeed: params.maxSpeed, damping: params.damping)
+        } else {
+            inputDefaults = InputDefaults()
+        }
 
         return EngineConfiguration(
             simulation: SimulationConfiguration(
-                ticksPerSecond: compiled.configuration.tickRate,
-                interpolationDelayTicks: compiled.configuration.interpolationDelay,
-                gravity: compiled.configuration.gravity
+                ticksPerSecond: config.tickRate,
+                interpolationDelayTicks: config.interpolationDelay,
+                gravity: config.gravity,
+                groundThresholdCosine: config.groundThresholdCosine ?? 0.707,
+                randomSeed: config.randomSeed ?? 0,
+                maxEntityCount: config.maxEntities ?? 2_048,
+                solver: solver,
+                inputDefaults: inputDefaults
             ),
             networking: NetworkConfiguration(
-                authorityMode: compiled.configuration.authority,
+                authorityMode: config.authority,
                 commandEndpoint: endpoint,
                 snapshotEndpoint: endpoint,
                 timeSyncEndpoint: endpoint
             ),
             renderer: RealityKitHookConfiguration(
                 visuals: VisualOverlayConfiguration(
-                    showsPhysicsDebug: compiled.configuration.showsPhysicsDebug
+                    showsPhysicsDebug: config.showsPhysicsDebug
                 )
             )
         )
+    }
+
+    /// Build SolverSettings from scene configuration.
+    private func buildSolverSettings(from config: SceneConfiguration) -> SolverSettings {
+        // Start with defaults or preset
+        var solver: SolverSettings
+
+        // Apply solver quality preset if specified
+        if let preset = config.solverQuality {
+            switch preset {
+            case .fast:
+                solver = .fast
+            case .balanced:
+                solver = .balanced
+            case .highQuality:
+                solver = .highQuality
+            case .custom(let velocity, let position):
+                solver = SolverSettings(velocityIterations: velocity, positionIterations: position)
+            }
+        } else {
+            solver = .balanced
+        }
+
+        // Apply explicit iteration overrides if specified
+        if let iterations = config.solverIterations {
+            solver = SolverSettings(
+                velocityIterations: iterations.velocity,
+                positionIterations: iterations.position,
+                baumgarte: solver.baumgarte,
+                warmStarting: solver.warmStarting
+            )
+        }
+
+        // Apply individual setting overrides
+        if let baumgarte = config.solverBaumgarte {
+            solver = SolverSettings(
+                velocityIterations: solver.velocityIterations,
+                positionIterations: solver.positionIterations,
+                baumgarte: baumgarte,
+                warmStarting: solver.warmStarting
+            )
+        }
+
+        if let warmStarting = config.solverWarmStarting {
+            solver = SolverSettings(
+                velocityIterations: solver.velocityIterations,
+                positionIterations: solver.positionIterations,
+                baumgarte: solver.baumgarte,
+                warmStarting: warmStarting
+            )
+        }
+
+        return solver
     }
 }
 
@@ -284,6 +497,16 @@ private struct SceneModifiers: Sendable {
     var sceneTickCallbackID: SceneTickCallbackID?
     var showsPhysicsDebug: Bool = false
     var serverEndpoint: NetworkEndpoint?
+
+    // World Configuration (15.4)
+    var randomSeed: UInt64?
+    var maxEntities: Int?
+    var groundThresholdCosine: Float?
+    var solverQuality: SolverQualityPreset?
+    var solverIterations: (velocity: Int, position: Int)?
+    var solverBaumgarte: Float?
+    var solverWarmStarting: Bool?
+    var inputParameters: InputParameterDefaults?
 }
 
 /// The result of compiling a `NumenScene`.

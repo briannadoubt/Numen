@@ -452,10 +452,29 @@ public extension WorldState {
 public extension WorldState.Parameters {
     /// Builds parameter payloads that match a concrete `SimulationConfiguration`, ensuring the
     /// simulation tick duration stays consistent across runtime, networking, and persistence code.
+    /// Uses all world configuration values from the SimulationConfiguration.
     init(
         simulation configuration: SimulationConfiguration,
-        randomSeed: UInt64 = 0,
-        maxEntityCount: Int = 2_048,
+        snapshotVersion: UInt32 = WorldSnapshot.initialVersion,
+        input: InputApplication.Parameters = .standard
+    ) {
+        self.init(
+            fixedTimeStep: configuration.fixedTimeStep,
+            randomSeed: configuration.randomSeed,
+            maxEntityCount: configuration.maxEntityCount,
+            snapshotVersion: snapshotVersion,
+            input: input,
+            gravity: configuration.gravity,
+            groundThresholdCosine: configuration.groundThresholdCosine
+        )
+    }
+
+    /// Legacy initializer with explicit randomSeed and maxEntityCount parameters.
+    /// Prefer the simpler initializer that reads from SimulationConfiguration.
+    init(
+        simulation configuration: SimulationConfiguration,
+        randomSeed: UInt64,
+        maxEntityCount: Int,
         snapshotVersion: UInt32 = WorldSnapshot.initialVersion,
         input: InputApplication.Parameters = .standard
     ) {
