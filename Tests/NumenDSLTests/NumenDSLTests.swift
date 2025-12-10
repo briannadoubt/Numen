@@ -2625,3 +2625,593 @@ struct EntityAttributesDSLTests {
         #expect(storage.attributes.count == 2)
     }
 }
+
+// MARK: - Animation DSL Tests (Phase 15.3)
+
+@Suite("Animation DSL Advanced Tests")
+struct AnimationDSLAdvancedTests {
+
+    // MARK: - 1D Blend Tree Tests
+
+    @Test("blendTree1D creates blend tree with nodes")
+    func blendTree1DCreatesNodes() {
+        // Create a 1D blend tree directly to test its storage
+        let tree = BlendTree1D(
+            parameter: "speed",
+            entries: [
+                BlendTree1DEntry("idle", at: 0.0),
+                BlendTree1DEntry("walk", at: 0.5),
+                BlendTree1DEntry("run", at: 1.0)
+            ]
+        )
+
+        #expect(tree.parameterName == "speed")
+        #expect(tree.entries.count == 3)
+
+        // Entries should be sorted by threshold
+        #expect(tree.entries[0].threshold == 0.0)
+        #expect(tree.entries[0].clipID.rawValue == "idle")
+        #expect(tree.entries[1].threshold == 0.5)
+        #expect(tree.entries[1].clipID.rawValue == "walk")
+        #expect(tree.entries[2].threshold == 1.0)
+        #expect(tree.entries[2].clipID.rawValue == "run")
+    }
+
+    @Test("blendTree1D computes weights correctly")
+    func blendTree1DComputesWeights() {
+        let tree = BlendTree1D(
+            parameter: "speed",
+            entries: [
+                BlendTree1DEntry("idle", at: 0.0),
+                BlendTree1DEntry("walk", at: 0.5),
+                BlendTree1DEntry("run", at: 1.0)
+            ]
+        )
+
+        // At threshold values - single weight
+        let weights0 = tree.computeWeights(for: 0.0)
+        #expect(weights0.count == 1)
+        #expect(weights0[0].index == 0)
+        #expect(weights0[0].weight == 1.0)
+
+        let weights1 = tree.computeWeights(for: 1.0)
+        #expect(weights1.count == 1)
+        #expect(weights1[0].index == 2)
+
+        // Between thresholds - two weights blended
+        let weights025 = tree.computeWeights(for: 0.25)
+        #expect(weights025.count == 2)
+        #expect(weights025[0].index == 0)
+        #expect(weights025[1].index == 1)
+        // 0.25 is halfway between 0.0 and 0.5
+        #expect(abs(weights025[0].weight - 0.5) < 0.001)
+        #expect(abs(weights025[1].weight - 0.5) < 0.001)
+
+        // Below minimum
+        let weightsBelowMin = tree.computeWeights(for: -0.5)
+        #expect(weightsBelowMin.count == 1)
+        #expect(weightsBelowMin[0].index == 0)
+
+        // Above maximum
+        let weightsAboveMax = tree.computeWeights(for: 2.0)
+        #expect(weightsAboveMax.count == 1)
+        #expect(weightsAboveMax[0].index == 2)
+    }
+
+    @Test("BlendNode creates valid simulation entry")
+    func blendNodeCreatesEntry() {
+        let node = BlendNode(threshold: 0.75, animation: "jog", speed: 1.5)
+
+        let entry = node.entry
+        #expect(entry.threshold == 0.75)
+        #expect(entry.clipID.rawValue == "jog")
+        #expect(entry.speed == 1.5)
+    }
+
+    // MARK: - 2D Blend Tree Tests
+
+    @Test("blendTree2D creates blend tree with nodes")
+    func blendTree2DCreatesNodes() {
+        // Create a 2D blend tree directly to store it
+        let tree = BlendTree2D(
+            paramX: "moveX",
+            paramY: "moveY",
+            entries: [
+                BlendTree2DEntry("idle", x: 0, y: 0),
+                BlendTree2DEntry("forward", x: 0, y: 1),
+                BlendTree2DEntry("backward", x: 0, y: -1),
+                BlendTree2DEntry("strafeLeft", x: -1, y: 0),
+                BlendTree2DEntry("strafeRight", x: 1, y: 0)
+            ]
+        )
+
+        #expect(tree.parameterX == "moveX")
+        #expect(tree.parameterY == "moveY")
+        #expect(tree.entries.count == 5)
+    }
+
+    @Test("blendTree2D computes weights with inverse distance")
+    func blendTree2DComputesWeights() {
+        let tree = BlendTree2D(
+            paramX: "x",
+            paramY: "y",
+            entries: [
+                BlendTree2DEntry("center", x: 0, y: 0),
+                BlendTree2DEntry("right", x: 1, y: 0),
+                BlendTree2DEntry("up", x: 0, y: 1)
+            ]
+        )
+
+        // At exact position
+        let weightsCenter = tree.computeWeights(forX: 0, y: 0)
+        #expect(weightsCenter.count == 1)
+        #expect(weightsCenter[0].index == 0)
+        #expect(weightsCenter[0].weight == 1.0)
+
+        // Equidistant from center and right
+        let weightsMid = tree.computeWeights(forX: 0.5, y: 0)
+        #expect(weightsMid.count >= 2)
+
+        // All weights should sum to 1.0
+        let totalWeight = weightsMid.reduce(0.0) { $0 + $1.weight }
+        #expect(abs(totalWeight - 1.0) < 0.001)
+    }
+
+    @Test("BlendNode2D creates valid simulation entry")
+    func blendNode2DCreatesEntry() {
+        let node = BlendNode2D(x: -0.5, y: 0.7, animation: "diagonalMove", speed: 0.9)
+
+        let entry = node.entry
+        #expect(entry.x == -0.5)
+        #expect(entry.y == 0.7)
+        #expect(entry.clipID.rawValue == "diagonalMove")
+        #expect(entry.speed == 0.9)
+    }
+
+    // MARK: - Bone Mask Preset Tests
+
+    @Test("BoneMaskPreset converts to simulation masks")
+    func boneMaskPresetConverts() {
+        #expect(BoneMaskPreset.fullBody.simulationMask.maskType == .all)
+
+        let upperBody = BoneMaskPreset.upperBody.simulationMask
+        if case .subtree(let root) = upperBody.maskType {
+            #expect(root == "spine")
+        } else {
+            Issue.record("Expected subtree mask")
+        }
+
+        let custom = BoneMaskPreset.custom(["leftHand", "rightHand"])
+        if case .include(let bones) = custom.simulationMask.maskType {
+            #expect(bones.contains("leftHand"))
+            #expect(bones.contains("rightHand"))
+        } else {
+            Issue.record("Expected include mask")
+        }
+    }
+
+    // MARK: - Animation Layer Tests
+
+    @Test("animationLayer creates layer configuration")
+    func animationLayerCreatesConfiguration() {
+        let scene = NumenScene {
+            Model(named: "character")
+                .animationLayer("base") {
+                    LayerClip("idle", loops: true)
+                }
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        let layers = entity.modifiers.animation?.advancedLayers
+        #expect(layers?.count == 1)
+
+        let baseLayer = layers?.first
+        #expect(baseLayer?.name == "base")
+        #expect(baseLayer?.mask == .fullBody)
+        #expect(baseLayer?.blendMode == .override)
+        #expect(baseLayer?.weight == 1.0)
+    }
+
+    @Test("animationLayer with mask and blendMode")
+    func animationLayerWithMaskAndBlendMode() {
+        let scene = NumenScene {
+            Model(named: "character")
+                .animationLayer("upper", mask: .upperBody, blendMode: .override, weight: 0.8) {
+                    LayerClip("wave")
+                }
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        let layers = entity.modifiers.animation?.advancedLayers
+        let layer = layers?.first
+
+        #expect(layer?.mask == .upperBody)
+        #expect(layer?.blendMode == .override)
+        #expect(layer?.weight == 0.8)
+    }
+
+    @Test("multiple animation layers stack correctly")
+    func multipleAnimationLayersStack() {
+        let scene = NumenScene {
+            Model(named: "character")
+                .animationLayer("base") {
+                    LayerClip("idle")
+                }
+                .animationLayer("upper", mask: .upperBody) {
+                    LayerClip("wave")
+                }
+                .animationLayer("head", mask: .head, weight: 0.5) {
+                    LayerClip("lookAround")
+                }
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        let layers = entity.modifiers.animation?.advancedLayers
+        #expect(layers?.count == 3)
+        #expect(layers?[0].name == "base")
+        #expect(layers?[1].name == "upper")
+        #expect(layers?[2].name == "head")
+    }
+
+    @Test("LayerStateMachine creates state machine content")
+    func layerStateMachineCreatesContent() {
+        // Pre-build state machine to avoid nested result builder issues
+        var smDef = AnimationStateMachineDefinition()
+        AnimState("idle", clip: "idle").apply(to: &smDef)
+        AnimState("walk", clip: "walk").apply(to: &smDef)
+        AnimTransition(from: "idle", to: "walk").when("isMoving", equals: true).apply(to: &smDef)
+
+        let scene = NumenScene {
+            Model(named: "character")
+                .animationLayer("locomotion") {
+                    LayerStateMachine(definition: smDef)
+                }
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        let layers = entity.modifiers.animation?.advancedLayers
+        let layer = layers?.first
+        #expect(layer != nil)
+
+        if case .stateMachine(let def) = layer?.content {
+            #expect(def.states.count == 2)
+            #expect(def.transitions.count == 1)
+        } else {
+            Issue.record("Expected state machine content")
+        }
+    }
+
+    @Test("LayerBlendTree1D creates blend tree content")
+    func layerBlendTree1DCreatesContent() {
+        // Use pre-built tree init to avoid nested result builder issues
+        let tree = BlendTree1D(
+            parameter: "speed",
+            entries: [
+                BlendTree1DEntry("idle", at: 0),
+                BlendTree1DEntry("run", at: 1)
+            ]
+        )
+
+        let scene = NumenScene {
+            Model(named: "character")
+                .animationLayer("locomotion") {
+                    LayerBlendTree1D(tree: tree)
+                }
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        let layers = entity.modifiers.animation?.advancedLayers
+        let layer = layers?.first
+
+        if case .blendTree(.blend1D(let resultTree)) = layer?.content {
+            #expect(resultTree.parameterName == "speed")
+            #expect(resultTree.entries.count == 2)
+        } else {
+            Issue.record("Expected 1D blend tree content")
+        }
+    }
+
+    @Test("LayerBlendTree2D creates blend tree content")
+    func layerBlendTree2DCreatesContent() {
+        // Use pre-built tree init to avoid nested result builder issues
+        let tree = BlendTree2D(
+            paramX: "moveX",
+            paramY: "moveY",
+            entries: [
+                BlendTree2DEntry("idle", x: 0, y: 0),
+                BlendTree2DEntry("forward", x: 0, y: 1)
+            ]
+        )
+
+        let scene = NumenScene {
+            Model(named: "character")
+                .animationLayer("locomotion") {
+                    LayerBlendTree2D(tree: tree)
+                }
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        let layers = entity.modifiers.animation?.advancedLayers
+        let layer = layers?.first
+
+        if case .blendTree(.blend2D(let resultTree)) = layer?.content {
+            #expect(resultTree.parameterX == "moveX")
+            #expect(resultTree.parameterY == "moveY")
+            #expect(resultTree.entries.count == 2)
+        } else {
+            Issue.record("Expected 2D blend tree content")
+        }
+    }
+
+    // MARK: - Animation Parameter Tests
+
+    @Test("animationParameter sets float initial value")
+    func animationParameterSetsFloat() {
+        let scene = NumenScene {
+            Model(named: "character")
+                .animationParameter("speed", value: 0.5 as Float)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        let params = entity.modifiers.animation?.initialParameters
+        #expect(params?.float("speed") == 0.5)
+    }
+
+    @Test("animationParameter sets boolean value")
+    func animationParameterSetsBool() {
+        let scene = NumenScene {
+            Model(named: "character")
+                .animationParameter("isMoving", value: true)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        let params = entity.modifiers.animation?.initialParameters
+        #expect(params?.bool("isMoving") == true)
+    }
+
+    @Test("animationParameter sets integer value")
+    func animationParameterSetsInt() {
+        let scene = NumenScene {
+            Model(named: "character")
+                .animationParameter("direction", value: 3)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        let params = entity.modifiers.animation?.initialParameters
+        #expect(params?.int("direction") == 3)
+    }
+
+    @Test("multiple animation parameters can be set")
+    func multipleAnimationParameters() {
+        let scene = NumenScene {
+            Model(named: "character")
+                .animationParameter("speed", value: 0.0 as Float)
+                .animationParameter("isGrounded", value: true)
+                .animationParameter("weaponType", value: 2)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        let params = entity.modifiers.animation?.initialParameters
+        #expect(params?.float("speed") == 0.0)
+        #expect(params?.bool("isGrounded") == true)
+        #expect(params?.int("weaponType") == 2)
+    }
+
+    // MARK: - Additive Animation Tests
+
+    @Test("additiveAnimation creates additive layer config")
+    func additiveAnimationCreatesConfig() {
+        let scene = NumenScene {
+            Model(named: "character")
+                .additiveAnimation("breathing", weight: 0.5)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        let additives = entity.modifiers.animation?.additiveAnimations
+        #expect(additives?.count == 1)
+
+        let additive = additives?.first
+        #expect(additive?.clipName == "breathing")
+        #expect(additive?.weight == 0.5)
+        #expect(additive?.mask == .fullBody)
+        #expect(additive?.loops == true)
+    }
+
+    @Test("additiveAnimation with mask and loops")
+    func additiveAnimationWithMaskAndLoops() {
+        let scene = NumenScene {
+            Model(named: "character")
+                .additiveAnimation("hitReaction", weight: 1.0, mask: .upperBody, loops: false)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        let additive = entity.modifiers.animation?.additiveAnimations?.first
+        #expect(additive?.mask == .upperBody)
+        #expect(additive?.loops == false)
+    }
+
+    @Test("multiple additive animations stack")
+    func multipleAdditiveAnimationsStack() {
+        let scene = NumenScene {
+            Model(named: "character")
+                .additiveAnimation("breathing", weight: 0.3)
+                .additiveAnimation("idle_sway", weight: 0.2)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        let additives = entity.modifiers.animation?.additiveAnimations
+        #expect(additives?.count == 2)
+        #expect(additives?[0].clipName == "breathing")
+        #expect(additives?[1].clipName == "idle_sway")
+    }
+
+    @Test("AdditiveAnimationConfiguration creates layer definition")
+    func additiveConfigCreatesLayerDefinition() {
+        let config = AdditiveAnimationConfiguration(
+            clipName: "breathing",
+            weight: 0.5,
+            mask: .upperBody,
+            loops: true
+        )
+
+        let layerDef = config.layerDefinition
+        #expect(layerDef.id.rawValue == "additive_breathing")
+        #expect(layerDef.blendMode == .additive)
+        #expect(layerDef.defaultWeight == 0.5)
+
+        if case .clip(let clipID, let loops, _) = layerDef.content {
+            #expect(clipID.rawValue == "breathing")
+            #expect(loops == true)
+        } else {
+            Issue.record("Expected clip content")
+        }
+    }
+
+    // MARK: - Bone Mask Modifier Tests
+
+    @Test("boneMask modifier updates last layer")
+    func boneMaskUpdatesLastLayer() {
+        let scene = NumenScene {
+            Model(named: "character")
+                .animationLayer("arms") {
+                    LayerClip("wave")
+                }
+                .boneMask(.custom(["leftArm", "rightArm"]))
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        let layers = entity.modifiers.animation?.advancedLayers
+        let layer = layers?.first
+
+        if case .custom(let bones) = layer?.mask {
+            #expect(bones.contains("leftArm"))
+            #expect(bones.contains("rightArm"))
+        } else {
+            Issue.record("Expected custom mask")
+        }
+    }
+
+    // MARK: - Combined Animation Features Tests
+
+    @Test("combined animation features work together")
+    func combinedAnimationFeatures() {
+        // Pre-build components to avoid nested result builder issues
+        let tree = BlendTree1D(
+            parameter: "speed",
+            entries: [
+                BlendTree1DEntry("idle", at: 0),
+                BlendTree1DEntry("run", at: 1)
+            ]
+        )
+
+        var smDef = AnimationStateMachineDefinition()
+        AnimState("none", clip: "empty").apply(to: &smDef)
+        AnimState("wave", clip: "wave").apply(to: &smDef)
+        AnimTransition(from: "none", to: "wave").whenTrigger("wave").apply(to: &smDef)
+
+        let scene = NumenScene {
+            Model(named: "character")
+                .animationLayer("base") {
+                    LayerBlendTree1D(tree: tree)
+                }
+                .animationLayer("upper", mask: .upperBody) {
+                    LayerStateMachine(definition: smDef)
+                }
+                .additiveAnimation("breathing", weight: 0.3)
+                .animationParameter("speed", value: 0.0 as Float)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        // Check layers
+        let layers = entity.modifiers.animation?.advancedLayers
+        #expect(layers?.count == 2)
+
+        // Check additive
+        let additives = entity.modifiers.animation?.additiveAnimations
+        #expect(additives?.count == 1)
+
+        // Check parameters
+        let params = entity.modifiers.animation?.initialParameters
+        #expect(params?.float("speed") == 0.0)
+    }
+
+    @Test("createLayeredSystem builds from configuration")
+    func createLayeredSystemBuilds() {
+        var modifiers = AnimationModifiers()
+
+        modifiers.advancedLayers = [
+            AnimationLayerConfiguration(
+                name: "base",
+                mask: .fullBody,
+                blendMode: .override,
+                weight: 1.0,
+                content: .clip(clipID: AnimationClipID(rawValue: "idle"), loops: true, speed: 1.0)
+            )
+        ]
+        modifiers.additiveAnimations = [
+            AdditiveAnimationConfiguration(clipName: "breathing", weight: 0.5)
+        ]
+        modifiers.initialParameters = AnimationParameters()
+        modifiers.initialParameters?.setFloat("speed", 0.5)
+
+        let system = modifiers.createLayeredSystem()
+        #expect(system != nil)
+        #expect(system?.layers.count == 2) // base + additive
+        #expect(system?.parameters.float("speed") == 0.5)
+    }
+
+    // MARK: - AnimationLayerConfiguration Tests
+
+    @Test("AnimationLayerConfiguration converts to definition")
+    func animationLayerConfigurationConverts() {
+        let config = AnimationLayerConfiguration(
+            name: "test",
+            mask: .upperBody,
+            blendMode: .additive,
+            weight: 0.7,
+            content: .clip(clipID: AnimationClipID(rawValue: "test_clip"), loops: false, speed: 1.5)
+        )
+
+        let def = config.definition
+        #expect(def.id.rawValue == "test")
+        #expect(def.blendMode == .additive)
+        #expect(def.defaultWeight == 0.7)
+
+        // Check mask conversion
+        if case .subtree(let root) = def.mask.maskType {
+            #expect(root == "spine")
+        } else {
+            Issue.record("Expected subtree mask for upper body")
+        }
+    }
+}

@@ -234,6 +234,10 @@ public struct AnimationModifiers: Sendable, Equatable {
     /// Initial parameter values.
     public var initialParameters: AnimationParameters?
 
+    /// Advanced animation storage (blend trees, layers, additive).
+    /// Internal storage for AdvancedAnimationStorage.
+    internal var _advanced: AdvancedAnimationStorage?
+
     public init() {}
 }
 
