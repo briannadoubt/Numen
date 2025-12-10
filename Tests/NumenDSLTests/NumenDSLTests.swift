@@ -3214,4 +3214,154 @@ struct AnimationDSLAdvancedTests {
             Issue.record("Expected subtree mask for upper body")
         }
     }
+
+    // MARK: - Animation Parameter Binding Tests
+
+    @Test("AnimationParameterBinding stores static float value")
+    func animationParameterBindingStaticFloat() {
+        let binding = AnimationParameterBinding(name: "speed", value: 0.5 as Float)
+
+        #expect(binding.name == "speed")
+        #expect(binding.isBound == false)
+        #expect(binding.initialValue == .float(0.5))
+    }
+
+    @Test("AnimationParameterBinding stores bound source")
+    func animationParameterBindingBoundSource() {
+        let binding = AnimationParameterBinding(
+            name: "speed",
+            boundTo: .velocityHorizontalMagnitude,
+            scale: 0.1,
+            offset: 0.05
+        )
+
+        #expect(binding.name == "speed")
+        #expect(binding.isBound == true)
+        #expect(binding.initialValue == nil)
+
+        if case .bound(let source, let scale, let offset) = binding.value {
+            #expect(source == .velocityHorizontalMagnitude)
+            #expect(scale == 0.1)
+            #expect(offset == 0.05)
+        } else {
+            Issue.record("Expected bound value")
+        }
+    }
+
+    @Test(".animationParameter(boundTo:) stores binding in modifiers")
+    func animationParameterBoundToStoresBinding() {
+        let scene = NumenScene {
+            Model(named: "character")
+                .animationParameter("speed", boundTo: .velocityHorizontalMagnitude, scale: 0.1)
+                .animationParameter("moveX", boundTo: .inputX)
+                .animationParameter("isGrounded", boundTo: .isGrounded)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        let bindings = entity.modifiers.animation?.parameterBindings
+        #expect(bindings?.count == 3)
+
+        // Check first binding (speed)
+        if let speedBinding = bindings?.first(where: { $0.name == "speed" }) {
+            #expect(speedBinding.isBound == true)
+            if case .bound(let source, let scale, _) = speedBinding.value {
+                #expect(source == .velocityHorizontalMagnitude)
+                #expect(scale == 0.1)
+            } else {
+                Issue.record("Expected bound value for speed")
+            }
+        } else {
+            Issue.record("Expected speed binding")
+        }
+
+        // Check moveX binding
+        if let moveXBinding = bindings?.first(where: { $0.name == "moveX" }) {
+            if case .bound(let source, let scale, let offset) = moveXBinding.value {
+                #expect(source == .inputX)
+                #expect(scale == 1.0)  // Default scale
+                #expect(offset == 0.0)  // Default offset
+            } else {
+                Issue.record("Expected bound value for moveX")
+            }
+        } else {
+            Issue.record("Expected moveX binding")
+        }
+
+        // Check isGrounded binding
+        if let groundedBinding = bindings?.first(where: { $0.name == "isGrounded" }) {
+            if case .bound(let source, _, _) = groundedBinding.value {
+                #expect(source == .isGrounded)
+            } else {
+                Issue.record("Expected bound value for isGrounded")
+            }
+        } else {
+            Issue.record("Expected isGrounded binding")
+        }
+    }
+
+    @Test("AnimationParameterBindingSource has all expected cases")
+    func animationParameterBindingSourceCases() {
+        // Verify all binding sources are distinct
+        let sources: [AnimationParameterBindingSource] = [
+            .velocityMagnitude,
+            .velocityX,
+            .velocityY,
+            .velocityZ,
+            .velocityHorizontalMagnitude,
+            .inputX,
+            .inputY,
+            .inputMagnitude,
+            .isGrounded,
+            .attribute("custom")
+        ]
+
+        // All sources should be unique
+        for i in 0..<sources.count {
+            for j in (i + 1)..<sources.count {
+                #expect(sources[i] != sources[j])
+            }
+        }
+    }
+
+    @Test("bound and static parameters can be mixed")
+    func boundAndStaticParametersMixed() {
+        let scene = NumenScene {
+            Model(named: "character")
+                .animationParameter("speed", boundTo: .velocityHorizontalMagnitude)
+                .animationParameter("blend", value: 0.5 as Float)  // Static value
+                .animationParameter("isRunning", value: false)
+        }
+
+        let compiled = scene.compile()
+        let entity = compiled.entities.first!
+
+        // Check bound parameter
+        let bindings = entity.modifiers.animation?.parameterBindings
+        #expect(bindings?.count == 1)  // Only bound parameters in bindings list
+
+        // Check static parameters
+        let params = entity.modifiers.animation?.initialParameters
+        #expect(params?.float("blend") == 0.5)
+        #expect(params?.bool("isRunning") == false)
+    }
+
+    @Test(".attribute binding source works with custom attributes")
+    func attributeBindingSource() {
+        let binding = AnimationParameterBinding(
+            name: "damage",
+            boundTo: .attribute("combat.damage"),
+            scale: 0.01  // Convert 0-100 damage to 0-1
+        )
+
+        #expect(binding.isBound == true)
+        if case .bound(let source, _, _) = binding.value {
+            if case .attribute(let name) = source {
+                #expect(name == "combat.damage")
+            } else {
+                Issue.record("Expected attribute source")
+            }
+        }
+    }
 }

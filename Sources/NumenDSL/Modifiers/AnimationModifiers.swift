@@ -337,28 +337,114 @@ public struct AdditiveAnimationConfiguration: Sendable, Equatable {
     }
 }
 
+// MARK: - Animation Parameter Binding Source
+
+/// Sources for automatic animation parameter binding.
+/// Parameters can be bound to entity state properties and updated each tick.
+public enum AnimationParameterBindingSource: Sendable, Equatable, Codable, Hashable {
+    // MARK: - Velocity-based
+
+    /// Magnitude of the linear velocity vector.
+    case velocityMagnitude
+
+    /// X component of linear velocity.
+    case velocityX
+
+    /// Y component of linear velocity (vertical).
+    case velocityY
+
+    /// Z component of linear velocity.
+    case velocityZ
+
+    /// Horizontal velocity magnitude: sqrt(vx^2 + vz^2).
+    case velocityHorizontalMagnitude
+
+    // MARK: - Input-based (from CharacterController)
+
+    /// X component of movement input (-1 to 1).
+    case inputX
+
+    /// Y component of movement input (-1 to 1).
+    case inputY
+
+    /// Magnitude of input vector (0 to 1).
+    case inputMagnitude
+
+    // MARK: - Ground State
+
+    /// Whether entity is grounded (0.0 or 1.0).
+    case isGrounded
+
+    // MARK: - Custom Attribute
+
+    /// Read from a custom entity attribute by name.
+    case attribute(String)
+}
+
 // MARK: - Parameter Binding
 
 /// Binding configuration for animation parameters.
+/// Supports both static initial values and dynamic bindings to entity state.
 public struct AnimationParameterBinding: Sendable, Equatable {
     /// The parameter name.
     public let name: String
-    /// Initial value.
-    public let initialValue: AnimationParameterValue
+
+    /// The binding value type.
+    public enum Value: Sendable, Equatable {
+        /// Static initial value.
+        case initial(AnimationParameterValue)
+
+        /// Dynamic binding to entity state.
+        /// - Parameters:
+        ///   - source: What property to read from
+        ///   - scale: Multiplier applied to raw value (default 1.0)
+        ///   - offset: Added after scaling (default 0.0)
+        case bound(source: AnimationParameterBindingSource, scale: Float, offset: Float)
+    }
+
+    /// The value configuration.
+    public let value: Value
+
+    // MARK: - Static Value Initializers
 
     public init(name: String, value: Float) {
         self.name = name
-        self.initialValue = .float(value)
+        self.value = .initial(.float(value))
     }
 
     public init(name: String, value: Bool) {
         self.name = name
-        self.initialValue = .bool(value)
+        self.value = .initial(.bool(value))
     }
 
     public init(name: String, value: Int) {
         self.name = name
-        self.initialValue = .int(value)
+        self.value = .initial(.int(value))
+    }
+
+    // MARK: - Bound Value Initializer
+
+    /// Create a binding to an entity state property.
+    /// - Parameters:
+    ///   - name: Parameter name
+    ///   - source: Entity property to bind to
+    ///   - scale: Multiplier for the raw value (e.g., 0.1 to convert 10 m/s to 1.0)
+    ///   - offset: Value added after scaling
+    public init(name: String, boundTo source: AnimationParameterBindingSource, scale: Float = 1.0, offset: Float = 0.0) {
+        self.name = name
+        self.value = .bound(source: source, scale: scale, offset: offset)
+    }
+
+    /// Whether this binding reads from entity state (vs static value).
+    public var isBound: Bool {
+        if case .bound = value { return true }
+        return false
+    }
+
+    /// The initial parameter value for static bindings, nil for dynamic bindings.
+    public var initialValue: AnimationParameterValue? {
+        if case .initial(let v) = value { return v }
+        return nil
     }
 }
 
@@ -639,6 +725,42 @@ extension EntityModifiable {
                 descriptor.modifiers.animation?.initialParameters = AnimationParameters()
             }
             descriptor.modifiers.animation?.initialParameters?.setInt(name, value)
+        }
+    }
+
+    /// Bind an animation parameter to an entity state property.
+    /// The parameter will be automatically updated each tick based on the entity's state.
+    ///
+    /// Example (bind speed to velocity for locomotion blend tree):
+    /// ```swift
+    /// Model(named: "character")
+    ///     .blendTree1D(parameter: "speed") {
+    ///         BlendNode(threshold: 0.0, animation: "idle")
+    ///         BlendNode(threshold: 0.5, animation: "walk")
+    ///         BlendNode(threshold: 1.0, animation: "run")
+    ///     }
+    ///     .animationParameter("speed", boundTo: .velocityHorizontalMagnitude, scale: 0.1)
+    /// ```
+    ///
+    /// - Parameters:
+    ///   - name: The parameter name (must match blend tree or state machine parameter)
+    ///   - source: What entity property to read from
+    ///   - scale: Multiplier for the raw value (default 1.0). Use to normalize velocity, e.g., 0.1 converts 10 m/s to 1.0
+    ///   - offset: Value added after scaling (default 0.0)
+    public func animationParameter(
+        _ name: String,
+        boundTo source: AnimationParameterBindingSource,
+        scale: Float = 1.0,
+        offset: Float = 0.0
+    ) -> Self {
+        let binding = AnimationParameterBinding(name: name, boundTo: source, scale: scale, offset: offset)
+
+        return withDescriptor { descriptor in
+            ensureAnimationModifiers(&descriptor)
+            if descriptor.modifiers.animation?.parameterBindings == nil {
+                descriptor.modifiers.animation?.parameterBindings = []
+            }
+            descriptor.modifiers.animation?.parameterBindings?.append(binding)
         }
     }
 

@@ -205,6 +205,9 @@ public final class DSLEngineController: @unchecked Sendable {
         // Submit any pending input to the engine
         submitPendingInput()
 
+        // Update animation parameter bindings from entity state
+        updateAnimationBindings(for: frame)
+
         // Execute tick callbacks
         executeTickCallbacks(for: frame)
 
@@ -276,6 +279,174 @@ public final class DSLEngineController: @unchecked Sendable {
                 await engine.enqueueInputs(payloads)
             }
         }
+    }
+
+    /// Update animation parameter bindings from entity state.
+    /// Evaluates all bound parameters and updates the animation system.
+    private func updateAnimationBindings(for frame: RendererFrame) {
+        guard let engine = engine else { return }
+
+        let snapshot = frame.interpolatedSnapshot ?? frame.snapshot
+
+        // Collect all entities with animation bindings
+        var bindingUpdates: [(EntityID, String, Float)] = []
+
+        for descriptor in compiledScene.entities {
+            guard let animation = descriptor.modifiers.animation,
+                  let bindings = animation.parameterBindings,
+                  !bindings.isEmpty else { continue }
+
+            // Find entity in snapshot
+            guard let entityState = snapshot.entities.first(where: { $0.entity == descriptor.id }) else { continue }
+
+            // Extract required data from snapshot
+            let kinematics = extractKinematics(from: entityState)
+            let characterController = extractCharacterController(from: entityState)
+            let attributes = extractAttributes(from: entityState)
+
+            // Evaluate each binding
+            for binding in bindings {
+                guard case .bound(let source, let scale, let offset) = binding.value else { continue }
+
+                let rawValue = evaluateBindingSource(
+                    source,
+                    kinematics: kinematics,
+                    characterController: characterController,
+                    attributes: attributes
+                )
+                let finalValue = rawValue * scale + offset
+
+                bindingUpdates.append((descriptor.id, binding.name, finalValue))
+            }
+        }
+
+        // Apply updates to the world state
+        if !bindingUpdates.isEmpty {
+            let updates = bindingUpdates
+            Task {
+                await engine.updateWorldForTesting { @Sendable world in
+                    // Group updates by entity
+                    var entityUpdates: [EntityID: [(String, Float)]] = [:]
+                    for (entityID, paramName, value) in updates {
+                        entityUpdates[entityID, default: []].append((paramName, value))
+                    }
+
+                    // Apply updates per entity
+                    for (entityID, paramUpdates) in entityUpdates {
+                        // Get existing animation system
+                        if var animSystem: LayeredAnimationSystem = world.component(of: LayeredAnimationSystem.self, for: entityID) {
+                            for (paramName, value) in paramUpdates {
+                                animSystem.setFloat(paramName, value)
+                            }
+                            world.upsertComponent(animSystem, for: entityID)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Evaluate a binding source against entity state.
+    private func evaluateBindingSource(
+        _ source: AnimationParameterBindingSource,
+        kinematics: ExtractedKinematics?,
+        characterController: ExtractedCharacterController?,
+        attributes: [String: Float]
+    ) -> Float {
+        switch source {
+        case .velocityMagnitude:
+            guard let k = kinematics else { return 0 }
+            return k.linearVelocity.length
+
+        case .velocityX:
+            return kinematics?.linearVelocity.x ?? 0
+
+        case .velocityY:
+            return kinematics?.linearVelocity.y ?? 0
+
+        case .velocityZ:
+            return kinematics?.linearVelocity.z ?? 0
+
+        case .velocityHorizontalMagnitude:
+            guard let k = kinematics else { return 0 }
+            let vx = k.linearVelocity.x
+            let vz = k.linearVelocity.z
+            return Float(Double(vx * vx + vz * vz).squareRoot())
+
+        case .inputX:
+            return characterController?.movementInput.x ?? 0
+
+        case .inputY:
+            return characterController?.movementInput.y ?? 0
+
+        case .inputMagnitude:
+            guard let cc = characterController else { return 0 }
+            let ix = cc.movementInput.x
+            let iy = cc.movementInput.y
+            return Float(Double(ix * ix + iy * iy).squareRoot())
+
+        case .isGrounded:
+            return (kinematics?.isGrounded ?? false) ? 1.0 : 0.0
+
+        case .attribute(let name):
+            return attributes[name] ?? 0
+        }
+    }
+
+    // MARK: - Snapshot Data Extraction for Bindings
+
+    private struct ExtractedKinematics {
+        var linearVelocity: SimVec3
+        var isGrounded: Bool
+    }
+
+    private struct ExtractedCharacterController {
+        var movementInput: SimVec2
+    }
+
+    private func extractKinematics(from entityState: WorldSnapshot.EntityState) -> ExtractedKinematics? {
+        for component in entityState.components {
+            if component.identifier.rawValue == "entity.motion" {
+                let data = Data(component.payload.bytes)
+                if let payload = try? JSONDecoder().decode(FullKinematicsPayload.self, from: data) {
+                    return ExtractedKinematics(
+                        linearVelocity: payload.kinematics.linearVelocity,
+                        isGrounded: payload.kinematics.isGrounded
+                    )
+                }
+            }
+        }
+        return nil
+    }
+
+    private func extractCharacterController(from entityState: WorldSnapshot.EntityState) -> ExtractedCharacterController? {
+        for component in entityState.components {
+            if component.identifier.rawValue == "entity.characterController" {
+                let data = Data(component.payload.bytes)
+                if let payload = try? JSONDecoder().decode(CharacterControllerPayload.self, from: data) {
+                    return ExtractedCharacterController(
+                        movementInput: payload.characterController.movementInput
+                    )
+                }
+            }
+        }
+        return nil
+    }
+
+    private func extractAttributes(from entityState: WorldSnapshot.EntityState) -> [String: Float] {
+        for component in entityState.components {
+            if component.identifier.rawValue == "entity.attributes" {
+                let data = Data(component.payload.bytes)
+                if let payload = try? JSONDecoder().decode(AttributesPayload.self, from: data) {
+                    var result: [String: Float] = [:]
+                    for entry in payload.attributes.entries {
+                        result[entry.key.rawValue] = entry.value.current
+                    }
+                    return result
+                }
+            }
+        }
+        return [:]
     }
 
     /// Execute DSL tick callbacks for the given frame.
@@ -656,6 +827,23 @@ private struct MotionPayload: Decodable {
 
 private struct KinematicsPayload: Decodable {
     var linearVelocity: SimVec3
+}
+
+private struct FullKinematicsPayload: Decodable {
+    var kinematics: FullKinematicsData
+}
+
+private struct FullKinematicsData: Decodable {
+    var linearVelocity: SimVec3
+    var isGrounded: Bool
+}
+
+private struct CharacterControllerPayload: Decodable {
+    var characterController: CharacterControllerData
+}
+
+private struct CharacterControllerData: Decodable {
+    var movementInput: SimVec2
 }
 
 private struct AttributesPayload: Decodable {
