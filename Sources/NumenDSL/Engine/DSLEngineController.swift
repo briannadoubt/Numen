@@ -27,6 +27,7 @@ public final class DSLEngineController: @unchecked Sendable {
     private var entityMap: [EntityID: EntityDescriptor] = [:]
     private let converter = EntityDescriptorConverter()
     private let transportFactory: TransportFactory?
+    private let sessionHooks: NumenEngine.SessionHooks
 
     /// Input bridge for handling player input.
     public let inputBridge = InputBridge()
@@ -41,14 +42,17 @@ public final class DSLEngineController: @unchecked Sendable {
     ///   - configuration: Engine configuration
     ///   - transportFactory: Optional callback to create network transports for multiplayer.
     ///                       If nil, no networking will be set up even if endpoints are configured.
+    ///   - sessionHooks: Optional session hooks for player spawn/despawn callbacks
     public init(
         compiledScene: CompiledScene,
         configuration: EngineConfiguration,
-        transportFactory: TransportFactory? = nil
+        transportFactory: TransportFactory? = nil,
+        sessionHooks: NumenEngine.SessionHooks = NumenEngine.SessionHooks()
     ) {
         self.compiledScene = compiledScene
         self.configuration = configuration
         self.transportFactory = transportFactory
+        self.sessionHooks = sessionHooks
 
         // Build entity map for quick lookups
         for descriptor in compiledScene.entities {
@@ -85,7 +89,7 @@ public final class DSLEngineController: @unchecked Sendable {
         )
 
         // Create engine with DSL configuration
-        let hooks = NumenEngine.Hooks(renderer: rendererCallbacks)
+        let hooks = NumenEngine.Hooks(renderer: rendererCallbacks, sessions: sessionHooks)
         let newEngine = NumenEngine(config: configuration, hooks: hooks)
 
         engine = newEngine

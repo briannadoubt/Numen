@@ -55,24 +55,71 @@ public actor NumenEngine {
     public struct SessionHooks: Sendable {
         public typealias SessionEventHandler = @Sendable (PlayerSession) -> Void
 
+        /// Callback that spawns an entity for a newly authenticated player.
+        /// Return an EntityState to spawn, or nil to skip spawning.
+        /// The returned entity will have its `controllingPlayer` set automatically.
+        public typealias PlayerSpawnHandler = @Sendable (PlayerSession, SpawnContext) async -> EntityState?
+
+        /// Callback that handles player disconnect cleanup.
+        /// Return the EntityID to despawn, or nil to skip despawning.
+        public typealias PlayerDespawnHandler = @Sendable (PlayerSession, DespawnContext) async -> EntityID?
+
+        /// Context provided to spawn handlers.
+        public struct SpawnContext: Sendable {
+            /// The spawn point index (0-based, cycles through available spawn points)
+            public let spawnIndex: Int
+            /// Suggested spawn position based on spawn point configuration
+            public let suggestedPosition: SimVec3
+            /// Unique entity ID for the spawned entity
+            public let entityID: EntityID
+
+            public init(spawnIndex: Int, suggestedPosition: SimVec3, entityID: EntityID) {
+                self.spawnIndex = spawnIndex
+                self.suggestedPosition = suggestedPosition
+                self.entityID = entityID
+            }
+        }
+
+        /// Context provided to despawn handlers.
+        public struct DespawnContext: Sendable {
+            /// The entity currently controlled by this player, if any
+            public let controlledEntityID: EntityID?
+
+            public init(controlledEntityID: EntityID?) {
+                self.controlledEntityID = controlledEntityID
+            }
+        }
+
         public var authenticator: any PlayerSessionAuthenticator
         public var onJoin: SessionEventHandler?
         public var onAuthenticated: SessionEventHandler?
         public var onDisconnect: SessionEventHandler?
         public var onTimeout: SessionEventHandler?
 
+        /// Called when a player authenticates to spawn their entity.
+        /// If set, the engine will call this and upsert the returned entity to the world.
+        public var onPlayerSpawn: PlayerSpawnHandler?
+
+        /// Called when a player disconnects to clean up their entity.
+        /// If set and returns an EntityID, that entity will be removed from the world.
+        public var onPlayerDespawn: PlayerDespawnHandler?
+
         public init(
             authenticator: any PlayerSessionAuthenticator = PassthroughSessionAuthenticator(),
             onJoin: SessionEventHandler? = nil,
             onAuthenticated: SessionEventHandler? = nil,
             onDisconnect: SessionEventHandler? = nil,
-            onTimeout: SessionEventHandler? = nil
+            onTimeout: SessionEventHandler? = nil,
+            onPlayerSpawn: PlayerSpawnHandler? = nil,
+            onPlayerDespawn: PlayerDespawnHandler? = nil
         ) {
             self.authenticator = authenticator
             self.onJoin = onJoin
             self.onAuthenticated = onAuthenticated
             self.onDisconnect = onDisconnect
             self.onTimeout = onTimeout
+            self.onPlayerSpawn = onPlayerSpawn
+            self.onPlayerDespawn = onPlayerDespawn
         }
     }
 
@@ -201,6 +248,9 @@ public actor NumenEngine {
     private var timeSyncElapsed: SimTime = .zero
     private var timeSynchronizer = TimeSynchronizer()
     private var playerRegistry: PlayerRegistry = PlayerRegistry()
+    private var playerEntityMap: [PlayerID: EntityID] = [:]
+    private var nextSpawnEntityID: EntityID = EntityID(rawValue: 10000)  // Start high to avoid DSL entity conflicts
+    private var spawnPointIndex: Int = 0
     private var sessionManager: SessionManager
     private var logger: RuntimeLogger
     private var interpolationBuffer = TransformInterpolationBuffer()
@@ -238,6 +288,9 @@ public actor NumenEngine {
         resetSessionManager()
         resetNetworkingState()
         playerRegistry = PlayerRegistry()
+        playerEntityMap = [:]
+        nextSpawnEntityID = EntityID(rawValue: 10000)
+        spawnPointIndex = 0
         simulation.prepareForRun()
         interpolationBuffer.reset()
         predictionReconciler.reset()
@@ -672,6 +725,7 @@ public actor NumenEngine {
                 hooks.sessions.onJoin?(session)
             case .authenticated(let session):
                 hooks.sessions.onAuthenticated?(session)
+                await handlePlayerSpawn(session: session)
             case .authenticationFailed(let session, let reason):
                 await disconnectTransports(
                     for: session.peer.id,
@@ -679,14 +733,89 @@ public actor NumenEngine {
                 )
             case .timedOut(let session):
                 hooks.sessions.onTimeout?(session)
+                await handlePlayerDespawn(session: session)
                 await disconnectTransports(
                     for: session.peer.id,
                     reason: .recoverable(description: "session timed out")
                 )
             case .disconnected(let session):
                 hooks.sessions.onDisconnect?(session)
+                await handlePlayerDespawn(session: session)
             }
         }
+    }
+
+    /// Spawns a player entity when they authenticate.
+    private func handlePlayerSpawn(session: PlayerSession) async {
+        guard let spawnHandler = hooks.sessions.onPlayerSpawn,
+              let playerID = session.playerID else { return }
+
+        // Allocate entity ID
+        let entityID = nextSpawnEntityID
+        nextSpawnEntityID = nextSpawnEntityID.next()
+
+        // Create spawn context with suggested position (can be overridden by handler)
+        let spawnIndex = self.spawnPointIndex
+        self.spawnPointIndex += 1
+
+        // Default spawn positions in a circle pattern
+        let angle = Float(spawnIndex) * (Float.pi * 2.0 / 8.0)
+        let radius: Float = 3.0
+        let suggestedPosition = SimVec3(
+            x: cos(angle) * radius,
+            y: 0.3,
+            z: sin(angle) * radius
+        )
+
+        let context = SessionHooks.SpawnContext(
+            spawnIndex: spawnIndex,
+            suggestedPosition: suggestedPosition,
+            entityID: entityID
+        )
+
+        // Call spawn handler
+        guard var entityState = await spawnHandler(session, context) else { return }
+
+        // Ensure entity ID and controlling player are set correctly
+        entityState.id = entityID
+        entityState.controllingPlayer = playerID
+
+        // Add to world
+        simulation.world.upsert(entity: WorldState.Entity(state: entityState))
+
+        // Track player→entity mapping
+        playerEntityMap[playerID] = entityID
+
+        logger.session("Spawned entity \(entityID) for player \(playerID)")
+    }
+
+    /// Despawns a player entity when they disconnect or timeout.
+    private func handlePlayerDespawn(session: PlayerSession) async {
+        guard let playerID = session.playerID else { return }
+
+        // Find entity controlled by this player
+        let controlledEntityID = playerEntityMap[playerID]
+
+        // Create despawn context
+        let context = SessionHooks.DespawnContext(controlledEntityID: controlledEntityID)
+
+        // Call despawn handler if set
+        let entityToRemove: EntityID?
+        if let despawnHandler = hooks.sessions.onPlayerDespawn {
+            entityToRemove = await despawnHandler(session, context)
+        } else {
+            // Default: remove the controlled entity
+            entityToRemove = controlledEntityID
+        }
+
+        // Remove entity from world
+        if let entityID = entityToRemove {
+            simulation.world.removeEntity(withID: entityID)
+            logger.session("Despawned entity \(entityID) for player \(playerID)")
+        }
+
+        // Clean up mapping
+        playerEntityMap.removeValue(forKey: playerID)
     }
 
     private func disconnectTransports(for peerID: NetworkPeerID, reason: NetworkTransportError?) async {

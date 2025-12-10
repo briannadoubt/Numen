@@ -10,6 +10,7 @@ public enum RuntimeLogCategory: String, Sendable {
     case network
     case renderer
     case diagnostics
+    case session
 }
 
 public struct RuntimeDiagnosticsSnapshot: Sendable, Equatable {
@@ -88,6 +89,10 @@ struct RuntimeLogger {
             enriched["tick"] = .string("\(tick.rawValue)")
         }
         logger.log(level: level, "\(message())", metadata: enriched)
+    }
+
+    func session(_ message: @autoclosure () -> String, metadata: Logger.Metadata = [:]) {
+        log(.session, level: .info, message(), metadata: metadata)
     }
 }
 

@@ -38,6 +38,7 @@ public struct NumenView: View {
     private let compiledScene: CompiledScene
     private let engineConfiguration: EngineConfiguration
     private let transportFactory: TransportFactory?
+    private let sessionHooks: NumenEngine.SessionHooks
     @State private var sceneController: SceneController?
     @State private var engineController: DSLEngineController?
     @State private var cameraController: DSLCameraController?
@@ -49,10 +50,16 @@ public struct NumenView: View {
     ///   - scene: The NumenScene to display
     ///   - transportFactory: Optional callback to create network transports for multiplayer.
     ///                       Required when using `.server()` modifier with `.hostAuthority` or `.dedicatedServer`.
-    public init(scene: NumenScene, transportFactory: TransportFactory? = nil) {
+    ///   - sessionHooks: Optional session hooks for player spawn/despawn in multiplayer.
+    public init(
+        scene: NumenScene,
+        transportFactory: TransportFactory? = nil,
+        sessionHooks: NumenEngine.SessionHooks = NumenEngine.SessionHooks()
+    ) {
         self.compiledScene = scene.compile()
         self.engineConfiguration = scene.buildConfiguration()
         self.transportFactory = transportFactory
+        self.sessionHooks = sessionHooks
     }
 
     /// Create a NumenView with declarative scene content.
@@ -65,6 +72,7 @@ public struct NumenView: View {
         self.compiledScene = scene.compile()
         self.engineConfiguration = scene.buildConfiguration()
         self.transportFactory = nil
+        self.sessionHooks = NumenEngine.SessionHooks()
     }
 
     public var body: some View {
@@ -97,7 +105,8 @@ public struct NumenView: View {
             let engine = DSLEngineController(
                 compiledScene: compiledScene,
                 configuration: engineConfiguration,
-                transportFactory: transportFactory
+                transportFactory: transportFactory,
+                sessionHooks: sessionHooks
             )
 
             // Wire frame updates to both scene controller and camera
