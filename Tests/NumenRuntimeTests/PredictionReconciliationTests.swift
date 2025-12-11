@@ -56,7 +56,8 @@ import Testing
     let parameters = WorldState.Parameters(simulation: SimulationConfiguration())
     var predicted = WorldState(parameters: parameters)
     var predictedEntity = EntityState(id: EntityID(7))
-    predictedEntity.transform.position = SimVec3(x: 3, y: 0, z: 0)
+    // Use 1.0 unit delta - between threshold (0.001) and large correction threshold (2.0)
+    predictedEntity.transform.position = SimVec3(x: 1, y: 0, z: 0)
     predicted.upsert(entity: WorldState.Entity(state: predictedEntity))
     predicted.synchronizeClock(
         tick: Tick(rawValue: 2),
