@@ -4579,3 +4579,197 @@ struct DebugReplayDSLTests {
         #expect(engineConfig.replay.isPlaybackEnabled == false)
     }
 }
+
+// MARK: - Dedicated Server DSL Tests (15.9)
+
+@Suite("Dedicated Server DSL Tests")
+struct DedicatedServerDSLTests {
+
+    // MARK: - Configuration Types
+
+    @Test("ServerDSLConfiguration default values")
+    func serverDSLConfigurationDefaults() {
+        let config = ServerDSLConfiguration()
+
+        #expect(config.regionHint == nil)
+        #expect(config.advertisesLobby == false)
+        #expect(config.metricsEndpoint == nil)
+        #expect(config.autoSuspendAfterSecondsIdle == nil)
+        #expect(config.maxPlayers == nil)
+    }
+
+    @Test("ServerDSLConfiguration region factory")
+    func serverDSLConfigurationRegionFactory() {
+        let config = ServerDSLConfiguration.region("us-west-2")
+
+        #expect(config.regionHint == "us-west-2")
+        #expect(config.advertisesLobby == false)
+    }
+
+    @Test("ServerDSLConfiguration publicServer factory")
+    func serverDSLConfigurationPublicServerFactory() {
+        let config = ServerDSLConfiguration.publicServer(region: "eu-central-1", maxPlayers: 32)
+
+        #expect(config.regionHint == "eu-central-1")
+        #expect(config.advertisesLobby == true)
+        #expect(config.maxPlayers == 32)
+    }
+
+    // MARK: - Scene Modifiers
+
+    @Test("serverRegion modifier")
+    func serverRegionModifier() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .serverRegion("us-east-1")
+
+        let compiled = scene.compile()
+        let server = compiled.configuration.server
+
+        #expect(server != nil)
+        #expect(server?.regionHint == "us-east-1")
+    }
+
+    @Test("serverLobby advertise modifier")
+    func serverLobbyAdvertiseModifier() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .serverLobby(advertise: true)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.server?.advertisesLobby == true)
+    }
+
+    @Test("serverLobby private modifier")
+    func serverLobbyPrivateModifier() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .serverLobby(advertise: false)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.server?.advertisesLobby == false)
+    }
+
+    @Test("serverMetrics modifier")
+    func serverMetricsModifier() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .serverMetrics(endpoint: "http://metrics.example.com/ingest")
+
+        let compiled = scene.compile()
+        let server = compiled.configuration.server
+
+        #expect(server?.metricsEndpoint?.absoluteString == "http://metrics.example.com/ingest")
+    }
+
+    @Test("serverAutoSuspend modifier")
+    func serverAutoSuspendModifier() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .serverAutoSuspend(afterIdleSeconds: 300)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.server?.autoSuspendAfterSecondsIdle == 300)
+    }
+
+    @Test("serverMaxPlayers modifier")
+    func serverMaxPlayersModifier() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .serverMaxPlayers(16)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.server?.maxPlayers == 16)
+    }
+
+    // MARK: - Combined Modifiers
+
+    @Test("combined server modifiers")
+    func combinedServerModifiers() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .authority(.dedicatedServer)
+        .serverRegion("ap-northeast-1")
+        .serverLobby(advertise: true)
+        .serverMaxPlayers(64)
+        .serverAutoSuspend(afterIdleSeconds: 600)
+        .serverMetrics(endpoint: "http://localhost:9090/metrics")
+
+        let compiled = scene.compile()
+        let server = compiled.configuration.server
+
+        #expect(server?.regionHint == "ap-northeast-1")
+        #expect(server?.advertisesLobby == true)
+        #expect(server?.maxPlayers == 64)
+        #expect(server?.autoSuspendAfterSecondsIdle == 600)
+        #expect(server?.metricsEndpoint?.absoluteString == "http://localhost:9090/metrics")
+    }
+
+    // MARK: - EngineConfiguration Building
+
+    @Test("buildConfiguration generates DedicatedServerOptions")
+    func buildConfigurationGeneratesDedicatedServerOptions() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .serverRegion("us-west-2")
+        .serverLobby(advertise: true)
+        .serverMaxPlayers(32)
+        .serverAutoSuspend(afterIdleSeconds: 300)
+
+        let engineConfig = scene.buildConfiguration()
+        let dedicatedServer = engineConfig.networking.dedicatedServer
+
+        #expect(dedicatedServer != nil)
+        #expect(dedicatedServer?.regionHint == "us-west-2")
+        #expect(dedicatedServer?.advertisesLobby == true)
+        #expect(dedicatedServer?.maxPlayers == 32)
+        #expect(dedicatedServer?.autoSuspendAfterSecondsIdle == 300)
+    }
+
+    @Test("buildConfiguration nil without server modifiers")
+    func buildConfigurationNilWithoutServerModifiers() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+
+        let engineConfig = scene.buildConfiguration()
+        #expect(engineConfig.networking.dedicatedServer == nil)
+    }
+
+    @Test("buildConfiguration with metrics endpoint")
+    func buildConfigurationWithMetricsEndpoint() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .serverMetrics(endpoint: "https://metrics.numen.io/server")
+
+        let engineConfig = scene.buildConfiguration()
+        let dedicatedServer = engineConfig.networking.dedicatedServer
+
+        #expect(dedicatedServer?.metricsEndpoint?.absoluteString == "https://metrics.numen.io/server")
+    }
+
+    @Test("server modifiers with authority mode")
+    func serverModifiersWithAuthorityMode() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .authority(.dedicatedServer)
+        .serverRegion("eu-west-1")
+        .serverMaxPlayers(24)
+
+        let engineConfig = scene.buildConfiguration()
+
+        #expect(engineConfig.networking.authorityMode == .dedicatedServer)
+        #expect(engineConfig.networking.dedicatedServer?.regionHint == "eu-west-1")
+        #expect(engineConfig.networking.dedicatedServer?.maxPlayers == 24)
+    }
+}

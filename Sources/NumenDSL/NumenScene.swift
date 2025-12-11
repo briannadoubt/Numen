@@ -735,6 +735,85 @@ public struct NumenScene: Sendable {
         return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
     }
 
+    // MARK: - Dedicated Server Configuration (15.9)
+
+    /// Set the server region hint for matchmaking.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .authority(.dedicatedServer)
+    /// .serverRegion("us-west-2")
+    /// ```
+    public func serverRegion(_ region: String) -> NumenScene {
+        var modified = sceneModifiers
+        var serverConfig = modified.server ?? ServerDSLConfiguration()
+        serverConfig.regionHint = region
+        modified.server = serverConfig
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Configure server lobby advertisement.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .serverLobby(advertise: true)  // Visible in server browser
+    /// .serverLobby(advertise: false) // Private server
+    /// ```
+    public func serverLobby(advertise: Bool) -> NumenScene {
+        var modified = sceneModifiers
+        var serverConfig = modified.server ?? ServerDSLConfiguration()
+        serverConfig.advertisesLobby = advertise
+        modified.server = serverConfig
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Configure server metrics endpoint.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .serverMetrics(endpoint: "http://metrics.example.com/ingest")
+    /// ```
+    public func serverMetrics(endpoint: String) -> NumenScene {
+        var modified = sceneModifiers
+        var serverConfig = modified.server ?? ServerDSLConfiguration()
+        serverConfig.metricsEndpoint = URL(string: endpoint)
+        modified.server = serverConfig
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Configure server auto-suspend for serverless deployments.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .serverAutoSuspend(afterIdleSeconds: 300)  // Suspend after 5 min idle
+    /// ```
+    public func serverAutoSuspend(afterIdleSeconds seconds: UInt32) -> NumenScene {
+        var modified = sceneModifiers
+        var serverConfig = modified.server ?? ServerDSLConfiguration()
+        serverConfig.autoSuspendAfterSecondsIdle = seconds
+        modified.server = serverConfig
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Configure maximum players for the server.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .serverMaxPlayers(16)
+    /// ```
+    public func serverMaxPlayers(_ count: Int) -> NumenScene {
+        var modified = sceneModifiers
+        var serverConfig = modified.server ?? ServerDSLConfiguration()
+        serverConfig.maxPlayers = count
+        modified.server = serverConfig
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
     // MARK: - Compilation
 
     /// Compile the scene into a collected representation.
@@ -784,6 +863,9 @@ public struct NumenScene: Sendable {
         // Debug & Replay Configuration (15.8)
         collector.configuration.debug = sceneModifiers.debug
         collector.configuration.replay = sceneModifiers.replay
+
+        // Dedicated Server Configuration (15.9)
+        collector.configuration.server = sceneModifiers.server
 
         // Collect all entities from content group
         contentGroup.collect(into: &collector)
@@ -843,6 +925,9 @@ public struct NumenScene: Sendable {
         // Build visual overlay configuration (15.8)
         let visuals = buildVisualOverlayConfiguration(from: config)
 
+        // Build dedicated server options (15.9)
+        let dedicatedServer = buildDedicatedServerOptions(from: config)
+
         return EngineConfiguration(
             simulation: SimulationConfiguration(
                 ticksPerSecond: config.tickRate,
@@ -861,6 +946,7 @@ public struct NumenScene: Sendable {
                 commandEndpoint: endpoint,
                 snapshotEndpoint: endpoint,
                 timeSyncEndpoint: endpoint,
+                dedicatedServer: dedicatedServer,
                 snapshotBroadcast: snapshotBroadcast,
                 sessionRouting: sessionRouting
             ),
@@ -1055,6 +1141,21 @@ public struct NumenScene: Sendable {
             showsPhysicsDebug: showsPhysics
         )
     }
+
+    /// Build DedicatedServerOptions from scene configuration.
+    private func buildDedicatedServerOptions(from config: SceneConfiguration) -> DedicatedServerOptions? {
+        guard let server = config.server else {
+            return nil
+        }
+
+        return DedicatedServerOptions(
+            regionHint: server.regionHint,
+            advertisesLobby: server.advertisesLobby,
+            metricsEndpoint: server.metricsEndpoint,
+            autoSuspendAfterSecondsIdle: server.autoSuspendAfterSecondsIdle,
+            maxPlayers: server.maxPlayers
+        )
+    }
 }
 
 /// Scene-level modifiers storage.
@@ -1102,6 +1203,9 @@ private struct SceneModifiers: Sendable {
     // Debug & Replay Configuration (15.8)
     var debug: DebugDSLConfiguration?
     var replay: ReplayDSLConfiguration?
+
+    // Dedicated Server Configuration (15.9)
+    var server: ServerDSLConfiguration?
 }
 
 /// The result of compiling a `NumenScene`.
