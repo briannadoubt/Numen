@@ -611,6 +611,63 @@ public struct VisualOverlayConfiguration: Sendable, Codable, Equatable {
     }
 }
 
+// MARK: - Lag Compensation Configuration (Phase 17)
+
+/// Configuration for server-side lag compensation (hit detection rewind).
+///
+/// Lag compensation allows the server to "rewind" world state to what a client
+/// was seeing when they fired, making hit detection feel responsive even with latency.
+@frozen
+public struct LagCompensationConfiguration: Sendable, Codable, Equatable {
+    /// Whether lag compensation is enabled.
+    public var enabled: Bool
+
+    /// Maximum number of ticks the server will rewind for hit detection.
+    /// Higher values accommodate higher-latency players but increase history memory.
+    /// Default is 12 ticks (~200ms at 60Hz).
+    public var maxRewindTicks: Int
+
+    /// Whether to rewind static geometry (usually false).
+    /// Static geometry typically doesn't move, so rewinding it is unnecessary.
+    public var rewindStaticGeometry: Bool
+
+    /// Whether to show debug visualization of rewound positions.
+    /// Only active in DEBUG builds.
+    public var showDebugVisualization: Bool
+
+    public init(
+        enabled: Bool = true,
+        maxRewindTicks: Int = 12,
+        rewindStaticGeometry: Bool = false,
+        showDebugVisualization: Bool = false
+    ) {
+        self.enabled = enabled
+        self.maxRewindTicks = max(1, maxRewindTicks)
+        self.rewindStaticGeometry = rewindStaticGeometry
+        self.showDebugVisualization = showDebugVisualization
+    }
+
+    /// Computed property: maximum rewind window in milliseconds at 60Hz.
+    public var maxRewindMilliseconds: Int {
+        maxRewindTicks * 1000 / 60
+    }
+
+    /// Default configuration suitable for competitive games.
+    /// 12 ticks (~200ms) rewind window, enabled.
+    public static let `default` = LagCompensationConfiguration()
+
+    /// Aggressive configuration for high-latency tolerance.
+    /// 18 ticks (~300ms) rewind window.
+    public static let highLatency = LagCompensationConfiguration(maxRewindTicks: 18)
+
+    /// Minimal configuration for low-latency LAN games.
+    /// 6 ticks (~100ms) rewind window.
+    public static let lowLatency = LagCompensationConfiguration(maxRewindTicks: 6)
+
+    /// Disabled lag compensation (real-time hit detection only).
+    public static let disabled = LagCompensationConfiguration(enabled: false)
+}
+
 /// Replay/recording options that let tooling persist deterministic sessions to disk.
 @frozen
 public struct ReplayConfiguration: Sendable, Codable, Equatable {
@@ -672,6 +729,7 @@ public struct EngineConfiguration: Sendable, Codable, Equatable {
     public var renderer: RealityKitHookConfiguration
     public var replay: ReplayConfiguration
     public var debug: DebugConfiguration
+    public var lagCompensation: LagCompensationConfiguration
 
     public init(
         simulation: SimulationConfiguration = SimulationConfiguration(),
@@ -679,7 +737,8 @@ public struct EngineConfiguration: Sendable, Codable, Equatable {
         networking: NetworkConfiguration = NetworkConfiguration(),
         renderer: RealityKitHookConfiguration = RealityKitHookConfiguration(),
         replay: ReplayConfiguration = ReplayConfiguration(),
-        debug: DebugConfiguration = DebugConfiguration()
+        debug: DebugConfiguration = DebugConfiguration(),
+        lagCompensation: LagCompensationConfiguration = LagCompensationConfiguration()
     ) {
         self.simulation = simulation
         self.prediction = prediction
@@ -687,6 +746,7 @@ public struct EngineConfiguration: Sendable, Codable, Equatable {
         self.renderer = renderer
         self.replay = replay
         self.debug = debug
+        self.lagCompensation = lagCompensation
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -696,6 +756,7 @@ public struct EngineConfiguration: Sendable, Codable, Equatable {
         case renderer
         case replay
         case debug
+        case lagCompensation
     }
 
     public init(from decoder: Decoder) throws {
@@ -706,6 +767,7 @@ public struct EngineConfiguration: Sendable, Codable, Equatable {
         renderer = try container.decodeIfPresent(RealityKitHookConfiguration.self, forKey: .renderer) ?? RealityKitHookConfiguration()
         replay = try container.decodeIfPresent(ReplayConfiguration.self, forKey: .replay) ?? ReplayConfiguration()
         debug = try container.decodeIfPresent(DebugConfiguration.self, forKey: .debug) ?? DebugConfiguration()
+        lagCompensation = try container.decodeIfPresent(LagCompensationConfiguration.self, forKey: .lagCompensation) ?? LagCompensationConfiguration()
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -716,5 +778,6 @@ public struct EngineConfiguration: Sendable, Codable, Equatable {
         try container.encode(renderer, forKey: .renderer)
         try container.encode(replay, forKey: .replay)
         try container.encode(debug, forKey: .debug)
+        try container.encode(lagCompensation, forKey: .lagCompensation)
     }
 }

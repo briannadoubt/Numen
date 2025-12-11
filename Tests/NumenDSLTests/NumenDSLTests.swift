@@ -4797,4 +4797,170 @@ struct DedicatedServerDSLTests {
         #expect(engineConfig.networking.dedicatedServer?.regionHint == "eu-west-1")
         #expect(engineConfig.networking.dedicatedServer?.maxPlayers == 24)
     }
+
+    // MARK: - Lag Compensation Modifiers (17.6)
+
+    @Test("lagCompensation enabled modifier")
+    func lagCompensationEnabledModifier() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .lagCompensation(enabled: true)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.lagCompensation != nil)
+        #expect(compiled.configuration.lagCompensation?.enabled == true)
+    }
+
+    @Test("lagCompensation disabled modifier")
+    func lagCompensationDisabledModifier() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .lagCompensation(enabled: false)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.lagCompensation?.enabled == false)
+    }
+
+    @Test("lagCompensation maxRewindTicks modifier")
+    func lagCompensationMaxRewindTicksModifier() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .lagCompensation(maxRewindTicks: 6)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.lagCompensation?.maxRewindTicks == 6)
+        #expect(compiled.configuration.lagCompensation?.enabled == true)
+    }
+
+    @Test("lagCompensation maxRewindMs modifier")
+    func lagCompensationMaxRewindMsModifier() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .lagCompensation(maxRewindMs: 150)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.lagCompensation?.maxRewindMs == 150)
+        #expect(compiled.configuration.lagCompensation?.enabled == true)
+    }
+
+    @Test("lagCompensation combined modifier")
+    func lagCompensationCombinedModifier() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .lagCompensation(enabled: true, maxRewindTicks: 18)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.lagCompensation?.enabled == true)
+        #expect(compiled.configuration.lagCompensation?.maxRewindTicks == 18)
+    }
+
+    @Test("lagCompensation full configuration modifier")
+    func lagCompensationFullConfigModifier() {
+        let config = LagCompensationDSLConfiguration(
+            enabled: true,
+            maxRewindTicks: 12,
+            rewindStaticGeometry: true
+        )
+
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .lagCompensation(config)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.lagCompensation?.enabled == true)
+        #expect(compiled.configuration.lagCompensation?.maxRewindTicks == 12)
+        #expect(compiled.configuration.lagCompensation?.rewindStaticGeometry == true)
+    }
+
+    @Test("debugLagCompensation modifier")
+    func debugLagCompensationModifier() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .debugLagCompensation(enabled: true)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.showsLagCompensationDebug == true)
+    }
+
+    @Test("buildConfiguration generates LagCompensationConfiguration")
+    func buildConfigurationGeneratesLagCompensation() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .lagCompensation(enabled: true, maxRewindTicks: 10)
+        .debugLagCompensation(enabled: true)
+
+        let engineConfig = scene.buildConfiguration()
+
+        #expect(engineConfig.lagCompensation.enabled == true)
+        #expect(engineConfig.lagCompensation.maxRewindTicks == 10)
+        #expect(engineConfig.lagCompensation.showDebugVisualization == true)
+    }
+
+    @Test("buildConfiguration lag compensation default values")
+    func buildConfigurationLagCompensationDefaults() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+
+        let engineConfig = scene.buildConfiguration()
+
+        // Default: enabled with 12 ticks
+        #expect(engineConfig.lagCompensation.enabled == true)
+        #expect(engineConfig.lagCompensation.maxRewindTicks == 12)
+        #expect(engineConfig.lagCompensation.rewindStaticGeometry == false)
+        #expect(engineConfig.lagCompensation.showDebugVisualization == false)
+    }
+
+    @Test("lagCompensation maxRewindMs converts to ticks")
+    func lagCompensationMsConvertsToTicks() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .tickRate(60)
+        .lagCompensation(maxRewindMs: 100)  // 100ms at 60Hz = 6 ticks
+
+        let engineConfig = scene.buildConfiguration()
+
+        #expect(engineConfig.lagCompensation.maxRewindTicks == 6)
+    }
+
+    @Test("LagCompensationDSLConfiguration resolvedMaxRewindTicks")
+    func lagCompensationResolvedMaxRewindTicks() {
+        // With explicit ticks
+        var config = LagCompensationDSLConfiguration(maxRewindTicks: 15)
+        #expect(config.resolvedMaxRewindTicks(tickRate: 60) == 15)
+
+        // With milliseconds
+        config = LagCompensationDSLConfiguration(maxRewindMs: 200)
+        #expect(config.resolvedMaxRewindTicks(tickRate: 60) == 12)  // 200ms * 60 / 1000 = 12
+
+        // With neither (default)
+        config = LagCompensationDSLConfiguration()
+        #expect(config.resolvedMaxRewindTicks(tickRate: 60) == 12)
+    }
+
+    @Test("LagCompensationConfiguration presets")
+    func lagCompensationConfigurationPresets() {
+        #expect(LagCompensationConfiguration.default.enabled == true)
+        #expect(LagCompensationConfiguration.default.maxRewindTicks == 12)
+
+        #expect(LagCompensationConfiguration.highLatency.maxRewindTicks == 18)
+        #expect(LagCompensationConfiguration.lowLatency.maxRewindTicks == 6)
+
+        #expect(LagCompensationConfiguration.disabled.enabled == false)
+    }
+
+    @Test("LagCompensationConfiguration maxRewindMilliseconds")
+    func lagCompensationMillisecondsProperty() {
+        let config = LagCompensationConfiguration(maxRewindTicks: 12)
+        #expect(config.maxRewindMilliseconds == 200)  // 12 * 1000 / 60 = 200
+    }
 }

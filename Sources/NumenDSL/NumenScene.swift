@@ -832,6 +832,116 @@ public struct NumenScene: Sendable {
         return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
     }
 
+    // MARK: - Lag Compensation Configuration (17.6)
+
+    /// Enable or disable lag compensation for hit detection.
+    ///
+    /// When enabled, hit detection raycasts and overlap queries can be performed
+    /// against historical world state, matching what the shooting client saw.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    ///     .lagCompensation(enabled: true)
+    /// ```
+    public func lagCompensation(enabled: Bool) -> NumenScene {
+        var modified = sceneModifiers
+        var lagConfig = modified.lagCompensation ?? LagCompensationDSLConfiguration()
+        lagConfig.enabled = enabled
+        modified.lagCompensation = lagConfig
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Set the maximum rewind window for lag compensation in ticks.
+    ///
+    /// Higher values accommodate higher-latency players but increase history memory.
+    /// Default is 12 ticks (~200ms at 60Hz).
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    ///     .lagCompensation(maxRewindTicks: 6)  // 100ms at 60Hz
+    /// ```
+    public func lagCompensation(maxRewindTicks: Int) -> NumenScene {
+        var modified = sceneModifiers
+        var lagConfig = modified.lagCompensation ?? LagCompensationDSLConfiguration()
+        lagConfig.enabled = true
+        lagConfig.maxRewindTicks = maxRewindTicks
+        modified.lagCompensation = lagConfig
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Set the maximum rewind window for lag compensation in milliseconds.
+    ///
+    /// This is an alternative to specifying ticks directly. The value is converted
+    /// to ticks based on the scene's tick rate.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    ///     .lagCompensation(maxRewindMs: 150)  // 150ms rewind window
+    /// ```
+    public func lagCompensation(maxRewindMs: Int) -> NumenScene {
+        var modified = sceneModifiers
+        var lagConfig = modified.lagCompensation ?? LagCompensationDSLConfiguration()
+        lagConfig.enabled = true
+        lagConfig.maxRewindMs = maxRewindMs
+        modified.lagCompensation = lagConfig
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Configure lag compensation with full options.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    ///     .lagCompensation(enabled: true, maxRewindTicks: 12)
+    /// ```
+    public func lagCompensation(enabled: Bool, maxRewindTicks: Int) -> NumenScene {
+        var modified = sceneModifiers
+        var lagConfig = modified.lagCompensation ?? LagCompensationDSLConfiguration()
+        lagConfig.enabled = enabled
+        lagConfig.maxRewindTicks = maxRewindTicks
+        modified.lagCompensation = lagConfig
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Set a full lag compensation configuration.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    ///     .lagCompensation(
+    ///         LagCompensationDSLConfiguration(
+    ///             enabled: true,
+    ///             maxRewindTicks: 12,
+    ///             rewindStaticGeometry: false
+    ///         )
+    ///     )
+    /// ```
+    public func lagCompensation(_ configuration: LagCompensationDSLConfiguration) -> NumenScene {
+        var modified = sceneModifiers
+        modified.lagCompensation = configuration
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Enable debug visualization for lag compensation.
+    ///
+    /// Shows rewound entity positions during hit detection. Only active in DEBUG builds.
+    ///
+    /// Usage:
+    /// ```swift
+    /// #if DEBUG
+    /// NumenScene { ... }
+    ///     .debugLagCompensation(enabled: true)
+    /// #endif
+    /// ```
+    public func debugLagCompensation(enabled: Bool) -> NumenScene {
+        var modified = sceneModifiers
+        modified.showsLagCompensationDebug = enabled
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
     // MARK: - Compilation
 
     /// Compile the scene into a collected representation.
@@ -885,6 +995,10 @@ public struct NumenScene: Sendable {
 
         // Dedicated Server Configuration (15.9)
         collector.configuration.server = sceneModifiers.server
+
+        // Lag Compensation Configuration (17.6)
+        collector.configuration.lagCompensation = sceneModifiers.lagCompensation
+        collector.configuration.showsLagCompensationDebug = sceneModifiers.showsLagCompensationDebug
 
         // Collect all entities from content group
         contentGroup.collect(into: &collector)
@@ -947,6 +1061,9 @@ public struct NumenScene: Sendable {
         // Build dedicated server options (15.9)
         let dedicatedServer = buildDedicatedServerOptions(from: config)
 
+        // Build lag compensation configuration (17.6)
+        let lagCompensationConfig = buildLagCompensationConfiguration(from: config)
+
         return EngineConfiguration(
             simulation: SimulationConfiguration(
                 ticksPerSecond: config.tickRate,
@@ -973,7 +1090,8 @@ public struct NumenScene: Sendable {
                 visuals: visuals
             ),
             replay: replayConfig,
-            debug: debugConfig
+            debug: debugConfig,
+            lagCompensation: lagCompensationConfig
         )
     }
 
@@ -1176,6 +1294,25 @@ public struct NumenScene: Sendable {
             maxPlayers: server.maxPlayers
         )
     }
+
+    /// Build LagCompensationConfiguration from scene configuration.
+    private func buildLagCompensationConfiguration(
+        from config: SceneConfiguration
+    ) -> LagCompensationConfiguration {
+        guard let lagComp = config.lagCompensation else {
+            // Default: enabled with 12 ticks (~200ms)
+            return LagCompensationConfiguration()
+        }
+
+        let maxTicks = lagComp.resolvedMaxRewindTicks(tickRate: config.tickRate)
+
+        return LagCompensationConfiguration(
+            enabled: lagComp.enabled,
+            maxRewindTicks: maxTicks,
+            rewindStaticGeometry: lagComp.rewindStaticGeometry ?? false,
+            showDebugVisualization: config.showsLagCompensationDebug
+        )
+    }
 }
 
 /// Scene-level modifiers storage.
@@ -1227,6 +1364,10 @@ private struct SceneModifiers: Sendable {
 
     // Dedicated Server Configuration (15.9)
     var server: ServerDSLConfiguration?
+
+    // Lag Compensation Configuration (17.6)
+    var lagCompensation: LagCompensationDSLConfiguration?
+    var showsLagCompensationDebug: Bool = false
 }
 
 /// The result of compiling a `NumenScene`.

@@ -272,6 +272,15 @@ public struct SceneConfiguration: Sendable {
     /// Dedicated server configuration.
     public var server: ServerDSLConfiguration?
 
+    // MARK: - Lag Compensation Configuration (17.6)
+
+    /// Lag compensation configuration for hit detection rewind.
+    public var lagCompensation: LagCompensationDSLConfiguration?
+
+    /// Whether to show debug visualization of lag-compensated hit detection.
+    /// Shows rewound entity positions when performing hit detection.
+    public var showsLagCompensationDebug: Bool = false
+
     public init() {}
 }
 
@@ -596,6 +605,48 @@ public enum CameraMode: Sendable, Equatable {
 
     /// Side-scrolling 2D-style camera that follows player on X/Y plane.
     case sideScroll(distance: Float = 10.0, offset: SimVec3 = .zero)
+}
+
+// MARK: - Lag Compensation Configuration (17.6)
+
+/// Lag compensation configuration for the DSL.
+/// Controls server-side hit detection rewind.
+public struct LagCompensationDSLConfiguration: Sendable, Equatable {
+    /// Whether lag compensation is enabled.
+    public var enabled: Bool
+
+    /// Maximum number of ticks the server will rewind for hit detection.
+    public var maxRewindTicks: Int?
+
+    /// Maximum rewind window in milliseconds (alternative to ticks).
+    /// Converted to ticks based on tick rate.
+    public var maxRewindMs: Int?
+
+    /// Whether to rewind static geometry (usually false).
+    public var rewindStaticGeometry: Bool?
+
+    public init(
+        enabled: Bool = true,
+        maxRewindTicks: Int? = nil,
+        maxRewindMs: Int? = nil,
+        rewindStaticGeometry: Bool? = nil
+    ) {
+        self.enabled = enabled
+        self.maxRewindTicks = maxRewindTicks
+        self.maxRewindMs = maxRewindMs
+        self.rewindStaticGeometry = rewindStaticGeometry
+    }
+
+    /// Convert milliseconds to ticks at a given tick rate.
+    public func resolvedMaxRewindTicks(tickRate: UInt16) -> Int {
+        if let ticks = maxRewindTicks {
+            return ticks
+        }
+        if let ms = maxRewindMs {
+            return ms * Int(tickRate) / 1000
+        }
+        return 12  // Default: ~200ms at 60Hz
+    }
 }
 
 /// Configuration for camera behavior and controls.
