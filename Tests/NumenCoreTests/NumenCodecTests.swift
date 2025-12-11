@@ -90,3 +90,38 @@ private func sampleSnapshot() -> WorldSnapshot {
         #expect(error == .mismatchedPayloadKind(expected: .worldSnapshot, actual: .playerCommand))
     }
 }
+
+@Test func playerCommandSchemaV2IncludesClientTick() async throws {
+    let command = PlayerCommand(
+        schemaVersion: 2,
+        playerID: PlayerID(rawValue: 7),
+        tick: Tick(rawValue: 100),
+        clientTick: Tick(rawValue: 95),  // Client was viewing tick 95 (5 tick delay)
+        issuedAt: SimTime(rawValue: 1_666_667),
+        movement: .init(x: 1, y: 0),
+        look: .zero,
+        actions: [.primaryFire],
+        metadata: .placeholder
+    )
+
+    let encoded = try NumenCodec.Binary.encode(command, kind: .playerCommand)
+    let decoded: PlayerCommand = try NumenCodec.Binary.decode(encoded, as: .playerCommand)
+
+    #expect(decoded.schemaVersion == 2)
+    #expect(decoded.tick.rawValue == 100)
+    #expect(decoded.clientTick.rawValue == 95)
+    #expect(decoded.hasKnownClientTick)
+    #expect(decoded == command)
+}
+
+@Test func playerCommandSchemaV1DecodesWithZeroClientTick() async throws {
+    // Schema V1 commands have unknown client tick
+    let v1Command = samplePlayerCommand()
+    #expect(v1Command.schemaVersion == 1)
+
+    let encoded = try NumenCodec.Binary.encode(v1Command, kind: .playerCommand)
+    let decoded: PlayerCommand = try NumenCodec.Binary.decode(encoded, as: .playerCommand)
+
+    #expect(decoded.clientTick == .zero)
+    #expect(!decoded.hasKnownClientTick)
+}
