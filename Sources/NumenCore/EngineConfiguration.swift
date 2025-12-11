@@ -571,19 +571,24 @@ public struct VisualOverlayConfiguration: Sendable, Codable, Equatable {
     /// When true, renders physics debug visuals: collision bounds, velocity vectors,
     /// contact points, and ground state indicators.
     public var showsPhysicsDebug: Bool
+    /// When true, displays interpolation debug overlay showing buffer state,
+    /// render delay, jitter, and correction smoothing status.
+    public var showsInterpolationDebug: Bool
 
     public init(
         showsSelectionOutlines: Bool = true,
         showsHitFlashes: Bool = true,
         showsTrajectoryLines: Bool = false,
         showsDebugOverlay: Bool = true,
-        showsPhysicsDebug: Bool = false
+        showsPhysicsDebug: Bool = false,
+        showsInterpolationDebug: Bool = false
     ) {
         self.showsSelectionOutlines = showsSelectionOutlines
         self.showsHitFlashes = showsHitFlashes
         self.showsTrajectoryLines = showsTrajectoryLines
         self.showsDebugOverlay = showsDebugOverlay
         self.showsPhysicsDebug = showsPhysicsDebug
+        self.showsInterpolationDebug = showsInterpolationDebug
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -592,6 +597,7 @@ public struct VisualOverlayConfiguration: Sendable, Codable, Equatable {
         case showsTrajectoryLines
         case showsDebugOverlay
         case showsPhysicsDebug
+        case showsInterpolationDebug
     }
 
     public init(from decoder: Decoder) throws {
@@ -601,6 +607,7 @@ public struct VisualOverlayConfiguration: Sendable, Codable, Equatable {
         showsTrajectoryLines = try container.decodeIfPresent(Bool.self, forKey: .showsTrajectoryLines) ?? false
         showsDebugOverlay = try container.decodeIfPresent(Bool.self, forKey: .showsDebugOverlay) ?? true
         showsPhysicsDebug = try container.decodeIfPresent(Bool.self, forKey: .showsPhysicsDebug) ?? false
+        showsInterpolationDebug = try container.decodeIfPresent(Bool.self, forKey: .showsInterpolationDebug) ?? false
     }
 }
 

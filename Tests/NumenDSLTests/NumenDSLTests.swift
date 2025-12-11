@@ -4561,6 +4561,31 @@ struct DebugReplayDSLTests {
         #expect(visuals.showsSelectionOutlines == true)
     }
 
+    @Test("debugInterpolation modifier enables interpolation debug overlay")
+    func debugInterpolationEnablesOverlay() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .debugInterpolation(true)
+
+        let engineConfig = scene.buildConfiguration()
+        let visuals = engineConfig.renderer.visuals
+
+        #expect(visuals.showsInterpolationDebug == true)
+    }
+
+    @Test("debugInterpolation defaults to false")
+    func debugInterpolationDefaultsToFalse() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+
+        let engineConfig = scene.buildConfiguration()
+        let visuals = engineConfig.renderer.visuals
+
+        #expect(visuals.showsInterpolationDebug == false)
+    }
+
     @Test("buildConfiguration default debug and replay")
     func buildConfigurationDefaultDebugAndReplay() {
         let scene = NumenScene {

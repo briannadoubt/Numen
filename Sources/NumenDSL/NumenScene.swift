@@ -175,6 +175,24 @@ public struct NumenScene: Sendable {
         return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
     }
 
+    /// Enable interpolation debug overlay.
+    ///
+    /// Shows buffer state, render delay, jitter, and correction smoothing status.
+    /// Useful for diagnosing network issues and tuning interpolation parameters.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene {
+    ///     // entities...
+    /// }
+    /// .debugInterpolation(true)
+    /// ```
+    public func debugInterpolation(_ enabled: Bool = true) -> NumenScene {
+        var modified = sceneModifiers
+        modified.showsInterpolationDebug = enabled
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
     /// Configure the server endpoint for multiplayer.
     ///
     /// For **host authority** mode: This is the address clients connect to.
@@ -828,6 +846,7 @@ public struct NumenScene: Sendable {
         collector.configuration.gravity = sceneModifiers.gravity
         collector.configuration.worldBounds = sceneModifiers.worldBounds
         collector.configuration.showsPhysicsDebug = sceneModifiers.showsPhysicsDebug
+        collector.configuration.showsInterpolationDebug = sceneModifiers.showsInterpolationDebug
         collector.configuration.serverEndpoint = sceneModifiers.serverEndpoint
 
         // World Configuration (15.4)
@@ -1138,7 +1157,8 @@ public struct NumenScene: Sendable {
             showsHitFlashes: debug?.hitFlashEnabled ?? true,
             showsTrajectoryLines: debug?.showTrajectories ?? false,
             showsDebugOverlay: true,
-            showsPhysicsDebug: showsPhysics
+            showsPhysicsDebug: showsPhysics,
+            showsInterpolationDebug: config.showsInterpolationDebug
         )
     }
 
@@ -1168,6 +1188,7 @@ private struct SceneModifiers: Sendable {
     var worldBounds: WorldBoundsConfiguration?
     var sceneTickCallbackID: SceneTickCallbackID?
     var showsPhysicsDebug: Bool = false
+    var showsInterpolationDebug: Bool = false
     var serverEndpoint: NetworkEndpoint?
 
     // World Configuration (15.4)
