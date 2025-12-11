@@ -264,6 +264,11 @@ public struct SceneConfiguration: Sendable {
     /// Replay recording/playback configuration.
     public var replay: ReplayDSLConfiguration?
 
+    // MARK: - Dedicated Server Configuration (15.9)
+
+    /// Dedicated server configuration.
+    public var server: ServerDSLConfiguration?
+
     public init() {}
 }
 
@@ -411,6 +416,57 @@ public enum ReplayMode: String, Sendable, Equatable {
     case recording
     /// Playing back a previously recorded replay.
     case playback
+}
+
+// MARK: - Dedicated Server Configuration (15.9)
+
+/// Dedicated server configuration for the DSL.
+/// These options are only used when the scene is running in dedicated server mode.
+public struct ServerDSLConfiguration: Sendable, Equatable {
+    /// Region hint for matchmaking (e.g., "us-west-2", "eu-central-1").
+    /// This is informational and helps clients find nearby servers.
+    public var regionHint: String?
+
+    /// Whether this server should be visible in the server browser.
+    public var advertisesLobby: Bool
+
+    /// URL endpoint for sending server metrics.
+    public var metricsEndpoint: URL?
+
+    /// Number of seconds of idle time after which the server will auto-suspend.
+    /// Used for serverless deployments to reduce costs.
+    public var autoSuspendAfterSecondsIdle: UInt32?
+
+    /// Maximum number of players allowed on this server.
+    public var maxPlayers: Int?
+
+    public init(
+        regionHint: String? = nil,
+        advertisesLobby: Bool = false,
+        metricsEndpoint: URL? = nil,
+        autoSuspendAfterSecondsIdle: UInt32? = nil,
+        maxPlayers: Int? = nil
+    ) {
+        self.regionHint = regionHint
+        self.advertisesLobby = advertisesLobby
+        self.metricsEndpoint = metricsEndpoint
+        self.autoSuspendAfterSecondsIdle = autoSuspendAfterSecondsIdle
+        self.maxPlayers = maxPlayers
+    }
+
+    /// Create a basic server configuration with a region.
+    public static func region(_ region: String) -> ServerDSLConfiguration {
+        ServerDSLConfiguration(regionHint: region)
+    }
+
+    /// Create a public server configuration visible in server browser.
+    public static func publicServer(region: String, maxPlayers: Int) -> ServerDSLConfiguration {
+        ServerDSLConfiguration(
+            regionHint: region,
+            advertisesLobby: true,
+            maxPlayers: maxPlayers
+        )
+    }
 }
 
 /// Physics solver quality presets.

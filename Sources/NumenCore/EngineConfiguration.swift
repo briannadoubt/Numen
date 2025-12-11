@@ -287,17 +287,20 @@ public struct DedicatedServerOptions: Sendable, Codable, Equatable {
     public var advertisesLobby: Bool
     public var metricsEndpoint: URL?
     public var autoSuspendAfterSecondsIdle: UInt32?
+    public var maxPlayers: Int?
 
     public init(
         regionHint: String? = nil,
         advertisesLobby: Bool = false,
         metricsEndpoint: URL? = nil,
-        autoSuspendAfterSecondsIdle: UInt32? = nil
+        autoSuspendAfterSecondsIdle: UInt32? = nil,
+        maxPlayers: Int? = nil
     ) {
         self.regionHint = regionHint
         self.advertisesLobby = advertisesLobby
         self.metricsEndpoint = metricsEndpoint
         self.autoSuspendAfterSecondsIdle = autoSuspendAfterSecondsIdle
+        self.maxPlayers = maxPlayers
     }
 }
 
