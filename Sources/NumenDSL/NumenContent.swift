@@ -256,6 +256,14 @@ public struct SceneConfiguration: Sendable {
     /// Broad phase algorithm selection for collision detection.
     public var broadPhase: BroadPhasePreset?
 
+    // MARK: - Debug Configuration (15.8)
+
+    /// Debug visualization configuration.
+    public var debug: DebugDSLConfiguration?
+
+    /// Replay recording/playback configuration.
+    public var replay: ReplayDSLConfiguration?
+
     public init() {}
 }
 
@@ -272,6 +280,137 @@ public enum BroadPhasePreset: Sendable, Equatable {
 
     /// Use default broad phase algorithm.
     case automatic
+}
+
+// MARK: - Debug & Replay Configuration (15.8)
+
+/// Debug visualization and logging configuration for the DSL.
+public struct DebugDSLConfiguration: Sendable, Equatable {
+    // MARK: - Physics Visualization
+
+    /// Show collision shapes (bounding boxes, spheres, capsules).
+    public var showColliders: Bool
+
+    /// Show contact points during collisions.
+    public var showContacts: Bool
+
+    /// Show force vectors applied to entities.
+    public var showForces: Bool
+
+    // MARK: - Visual Feedback
+
+    /// Show trajectory trails behind moving entities.
+    public var showTrajectories: Bool
+
+    /// Duration in seconds to display trajectory trails.
+    public var trajectoryDuration: Float
+
+    /// Color for selection outlines. Nil disables selection outlines.
+    public var selectionOutlineColor: PrimitiveColor?
+
+    /// Enable hit flash effect when collisions occur.
+    public var hitFlashEnabled: Bool
+
+    // MARK: - Logging
+
+    /// Log verbosity level.
+    public var logLevel: DebugLogLevel
+
+    /// Enable network packet tracing.
+    public var networkTraceEnabled: Bool
+
+    /// Enable determinism verification checks.
+    public var determinismChecksEnabled: Bool
+
+    public init(
+        showColliders: Bool = false,
+        showContacts: Bool = false,
+        showForces: Bool = false,
+        showTrajectories: Bool = false,
+        trajectoryDuration: Float = 1.0,
+        selectionOutlineColor: PrimitiveColor? = nil,
+        hitFlashEnabled: Bool = true,
+        logLevel: DebugLogLevel = .info,
+        networkTraceEnabled: Bool = false,
+        determinismChecksEnabled: Bool = true
+    ) {
+        self.showColliders = showColliders
+        self.showContacts = showContacts
+        self.showForces = showForces
+        self.showTrajectories = showTrajectories
+        self.trajectoryDuration = trajectoryDuration
+        self.selectionOutlineColor = selectionOutlineColor
+        self.hitFlashEnabled = hitFlashEnabled
+        self.logLevel = logLevel
+        self.networkTraceEnabled = networkTraceEnabled
+        self.determinismChecksEnabled = determinismChecksEnabled
+    }
+
+    /// Default configuration with physics debug enabled.
+    public static let physicsDebug = DebugDSLConfiguration(
+        showColliders: true,
+        showContacts: true,
+        showForces: true
+    )
+}
+
+/// Log verbosity levels for debug configuration.
+public enum DebugLogLevel: String, Sendable, Equatable {
+    /// No logging output.
+    case silent
+    /// Only error messages.
+    case error
+    /// Errors and warnings.
+    case warning
+    /// Errors, warnings, and informational messages.
+    case info
+    /// Detailed debugging information.
+    case debug
+    /// Maximum verbosity with trace-level details.
+    case trace
+}
+
+/// Replay recording and playback configuration for the DSL.
+public struct ReplayDSLConfiguration: Sendable, Equatable {
+    /// Replay mode.
+    public var mode: ReplayMode
+
+    /// Storage path for replay files.
+    /// If nil, uses a default location.
+    public var storagePath: String?
+
+    /// Whether to automatically play the most recent replay on startup (playback mode only).
+    public var autoPlayMostRecent: Bool
+
+    public init(
+        mode: ReplayMode = .disabled,
+        storagePath: String? = nil,
+        autoPlayMostRecent: Bool = false
+    ) {
+        self.mode = mode
+        self.storagePath = storagePath
+        self.autoPlayMostRecent = autoPlayMostRecent
+    }
+
+    /// Configuration for recording replays to a directory.
+    public static func recording(path: String? = nil) -> ReplayDSLConfiguration {
+        ReplayDSLConfiguration(mode: .recording, storagePath: path)
+    }
+
+    /// Configuration for playing back a specific replay file.
+    public static func playback(_ file: String, autoPlay: Bool = true) -> ReplayDSLConfiguration {
+        ReplayDSLConfiguration(mode: .playback, storagePath: file, autoPlayMostRecent: autoPlay)
+    }
+}
+
+/// Replay operational mode.
+public enum ReplayMode: String, Sendable, Equatable {
+    /// Replay is disabled.
+    case disabled
+    /// Recording inputs and state for later playback.
+    case recording
+    /// Playing back a previously recorded replay.
+    case playback
 }
 
 /// Physics solver quality presets.

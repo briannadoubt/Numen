@@ -4182,3 +4182,400 @@ struct PhysicsBehaviorDSLTests {
         #expect(sweepAndPrune.algorithm == .sweepAndPrune)
     }
 }
+
+// MARK: - Debug & Replay DSL Tests (15.8)
+
+@Suite("Debug & Replay DSL Tests")
+struct DebugReplayDSLTests {
+
+    // MARK: - Debug Configuration Types
+
+    @Test("DebugDSLConfiguration default values")
+    func debugDSLConfigurationDefaults() {
+        let config = DebugDSLConfiguration()
+
+        #expect(config.showColliders == false)
+        #expect(config.showContacts == false)
+        #expect(config.showForces == false)
+        #expect(config.showTrajectories == false)
+        #expect(config.trajectoryDuration == 1.0)
+        #expect(config.selectionOutlineColor == nil)
+        #expect(config.hitFlashEnabled == true)
+        #expect(config.logLevel == .info)
+        #expect(config.networkTraceEnabled == false)
+        #expect(config.determinismChecksEnabled == true)
+    }
+
+    @Test("DebugDSLConfiguration physicsDebug preset")
+    func debugDSLConfigurationPhysicsDebugPreset() {
+        let config = DebugDSLConfiguration.physicsDebug
+
+        #expect(config.showColliders == true)
+        #expect(config.showContacts == true)
+        #expect(config.showForces == true)
+    }
+
+    @Test("DebugLogLevel all cases")
+    func debugLogLevelCases() {
+        // Verify all levels have correct raw values
+        #expect(DebugLogLevel.silent.rawValue == "silent")
+        #expect(DebugLogLevel.error.rawValue == "error")
+        #expect(DebugLogLevel.warning.rawValue == "warning")
+        #expect(DebugLogLevel.info.rawValue == "info")
+        #expect(DebugLogLevel.debug.rawValue == "debug")
+        #expect(DebugLogLevel.trace.rawValue == "trace")
+    }
+
+    @Test("ReplayDSLConfiguration default values")
+    func replayDSLConfigurationDefaults() {
+        let config = ReplayDSLConfiguration()
+
+        #expect(config.mode == .disabled)
+        #expect(config.storagePath == nil)
+        #expect(config.autoPlayMostRecent == false)
+    }
+
+    @Test("ReplayDSLConfiguration recording factory")
+    func replayDSLConfigurationRecording() {
+        let config = ReplayDSLConfiguration.recording(path: "~/replays/")
+
+        #expect(config.mode == .recording)
+        #expect(config.storagePath == "~/replays/")
+    }
+
+    @Test("ReplayDSLConfiguration playback factory")
+    func replayDSLConfigurationPlayback() {
+        let config = ReplayDSLConfiguration.playback("~/replays/match.replay")
+
+        #expect(config.mode == .playback)
+        #expect(config.storagePath == "~/replays/match.replay")
+        #expect(config.autoPlayMostRecent == true)
+    }
+
+    @Test("ReplayMode all cases")
+    func replayModeCases() {
+        #expect(ReplayMode.disabled.rawValue == "disabled")
+        #expect(ReplayMode.recording.rawValue == "recording")
+        #expect(ReplayMode.playback.rawValue == "playback")
+    }
+
+    // MARK: - Scene Modifiers
+
+    @Test("debugPhysics modifier sets colliders")
+    func debugPhysicsModifierSetsColliders() {
+        let scene = NumenScene {
+            Box(size: 1.0, color: .red)
+        }
+        .debugPhysics(showColliders: true)
+
+        let compiled = scene.compile()
+        let debug = compiled.configuration.debug
+
+        #expect(debug != nil)
+        #expect(debug?.showColliders == true)
+        #expect(debug?.showContacts == false)
+        #expect(debug?.showForces == false)
+    }
+
+    @Test("debugPhysics modifier sets all options")
+    func debugPhysicsModifierSetsAllOptions() {
+        let scene = NumenScene {
+            Box(size: 1.0, color: .red)
+        }
+        .debugPhysics(showColliders: true, showContacts: true, showForces: true)
+
+        let compiled = scene.compile()
+        let debug = compiled.configuration.debug
+
+        #expect(debug?.showColliders == true)
+        #expect(debug?.showContacts == true)
+        #expect(debug?.showForces == true)
+    }
+
+    @Test("debugTrajectories modifier")
+    func debugTrajectoriesModifier() {
+        let scene = NumenScene {
+            Sphere(radius: 0.5, color: .blue)
+        }
+        .debugTrajectories(enabled: true, duration: 2.5)
+
+        let compiled = scene.compile()
+        let debug = compiled.configuration.debug
+
+        #expect(debug?.showTrajectories == true)
+        #expect(debug?.trajectoryDuration == 2.5)
+    }
+
+    @Test("debugTrajectories modifier default duration")
+    func debugTrajectoriesModifierDefaultDuration() {
+        let scene = NumenScene {
+            Sphere(radius: 0.5, color: .blue)
+        }
+        .debugTrajectories(enabled: true)
+
+        let compiled = scene.compile()
+        let debug = compiled.configuration.debug
+
+        #expect(debug?.showTrajectories == true)
+        #expect(debug?.trajectoryDuration == 1.0)
+    }
+
+    @Test("debugSelection modifier")
+    func debugSelectionModifier() {
+        let scene = NumenScene {
+            Box(size: 1.0, color: .green)
+        }
+        .debugSelection(outlineColor: .yellow)
+
+        let compiled = scene.compile()
+        let debug = compiled.configuration.debug
+
+        #expect(debug?.selectionOutlineColor == .yellow)
+    }
+
+    @Test("debugHitFlash modifier enables")
+    func debugHitFlashModifierEnables() {
+        let scene = NumenScene {
+            Box(size: 1.0, color: .red)
+        }
+        .debugHitFlash(enabled: true)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.debug?.hitFlashEnabled == true)
+    }
+
+    @Test("debugHitFlash modifier disables")
+    func debugHitFlashModifierDisables() {
+        let scene = NumenScene {
+            Box(size: 1.0, color: .red)
+        }
+        .debugHitFlash(enabled: false)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.debug?.hitFlashEnabled == false)
+    }
+
+    @Test("debugLog modifier sets level")
+    func debugLogModifierSetsLevel() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .debugLog(level: .trace)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.debug?.logLevel == .trace)
+    }
+
+    @Test("debugLog modifier with all levels")
+    func debugLogModifierAllLevels() {
+        let levels: [DebugLogLevel] = [.silent, .error, .warning, .info, .debug, .trace]
+
+        for level in levels {
+            let scene = NumenScene { Ground(size: 10) }.debugLog(level: level)
+            let compiled = scene.compile()
+            #expect(compiled.configuration.debug?.logLevel == level)
+        }
+    }
+
+    @Test("debugNetworkTrace modifier enables")
+    func debugNetworkTraceModifierEnables() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .debugNetworkTrace(enabled: true)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.debug?.networkTraceEnabled == true)
+    }
+
+    @Test("debugDeterminism modifier")
+    func debugDeterminismModifier() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .debugDeterminism(enabled: false)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.debug?.determinismChecksEnabled == false)
+    }
+
+    // MARK: - Replay Modifiers
+
+    @Test("replay recording modifier")
+    func replayRecordingModifier() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .replay(recording: true)
+
+        let compiled = scene.compile()
+        let replay = compiled.configuration.replay
+
+        #expect(replay != nil)
+        #expect(replay?.mode == .recording)
+        #expect(replay?.storagePath == nil)
+    }
+
+    @Test("replay recording modifier with path")
+    func replayRecordingModifierWithPath() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .replay(recording: true, path: "~/replays/")
+
+        let compiled = scene.compile()
+        let replay = compiled.configuration.replay
+
+        #expect(replay?.mode == .recording)
+        #expect(replay?.storagePath == "~/replays/")
+    }
+
+    @Test("replay recording modifier disabled")
+    func replayRecordingModifierDisabled() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .replay(recording: false)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.replay == nil)
+    }
+
+    @Test("replay playback modifier")
+    func replayPlaybackModifier() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .replay(playback: "~/replays/match-001.replay")
+
+        let compiled = scene.compile()
+        let replay = compiled.configuration.replay
+
+        #expect(replay?.mode == .playback)
+        #expect(replay?.storagePath == "~/replays/match-001.replay")
+        #expect(replay?.autoPlayMostRecent == true)
+    }
+
+    // MARK: - Combined Modifiers
+
+    @Test("combined debug modifiers")
+    func combinedDebugModifiers() {
+        let scene = NumenScene {
+            Box(size: 1.0, color: .blue)
+        }
+        .debugPhysics(showColliders: true, showContacts: true)
+        .debugTrajectories(enabled: true, duration: 3.0)
+        .debugLog(level: .debug)
+        .debugNetworkTrace(enabled: true)
+
+        let compiled = scene.compile()
+        let debug = compiled.configuration.debug
+
+        #expect(debug?.showColliders == true)
+        #expect(debug?.showContacts == true)
+        #expect(debug?.showTrajectories == true)
+        #expect(debug?.trajectoryDuration == 3.0)
+        #expect(debug?.logLevel == .debug)
+        #expect(debug?.networkTraceEnabled == true)
+    }
+
+    @Test("combined debug and replay modifiers")
+    func combinedDebugAndReplayModifiers() {
+        let scene = NumenScene {
+            Sphere(radius: 0.5, color: .cyan)
+        }
+        .debugPhysics(showColliders: true)
+        .debugLog(level: .trace)
+        .replay(recording: true, path: "~/game-replays/")
+
+        let compiled = scene.compile()
+
+        #expect(compiled.configuration.debug?.showColliders == true)
+        #expect(compiled.configuration.debug?.logLevel == .trace)
+        #expect(compiled.configuration.replay?.mode == .recording)
+        #expect(compiled.configuration.replay?.storagePath == "~/game-replays/")
+    }
+
+    // MARK: - EngineConfiguration Building
+
+    @Test("buildConfiguration generates DebugConfiguration")
+    func buildConfigurationGeneratesDebugConfiguration() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .debugLog(level: .debug)
+        .debugNetworkTrace(enabled: true)
+        .debugDeterminism(enabled: false)
+
+        let engineConfig = scene.buildConfiguration()
+
+        #expect(engineConfig.debug.logVerbosity == .debug)
+        #expect(engineConfig.debug.enableNetworkTracing == true)
+        #expect(engineConfig.debug.enableDeterminismChecks == false)
+    }
+
+    @Test("buildConfiguration generates ReplayConfiguration for recording")
+    func buildConfigurationGeneratesReplayConfigurationRecording() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .replay(recording: true, path: "/tmp/replays")
+
+        let engineConfig = scene.buildConfiguration()
+
+        #expect(engineConfig.replay.isRecordingEnabled == true)
+        #expect(engineConfig.replay.isPlaybackEnabled == false)
+        #expect(engineConfig.replay.storageURL != nil)
+    }
+
+    @Test("buildConfiguration generates ReplayConfiguration for playback")
+    func buildConfigurationGeneratesReplayConfigurationPlayback() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .replay(playback: "/tmp/replays/match.replay")
+
+        let engineConfig = scene.buildConfiguration()
+
+        #expect(engineConfig.replay.isRecordingEnabled == false)
+        #expect(engineConfig.replay.isPlaybackEnabled == true)
+        #expect(engineConfig.replay.autoReplayMostRecent == true)
+    }
+
+    @Test("buildConfiguration generates VisualOverlayConfiguration")
+    func buildConfigurationGeneratesVisualOverlayConfiguration() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .debugPhysics(showColliders: true)
+        .debugTrajectories(enabled: true)
+        .debugHitFlash(enabled: false)
+        .debugSelection(outlineColor: .yellow)
+
+        let engineConfig = scene.buildConfiguration()
+        let visuals = engineConfig.renderer.visuals
+
+        #expect(visuals.showsPhysicsDebug == true)
+        #expect(visuals.showsTrajectoryLines == true)
+        #expect(visuals.showsHitFlashes == false)
+        #expect(visuals.showsSelectionOutlines == true)
+    }
+
+    @Test("buildConfiguration default debug and replay")
+    func buildConfigurationDefaultDebugAndReplay() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+
+        let engineConfig = scene.buildConfiguration()
+
+        // Default debug settings
+        #expect(engineConfig.debug.logVerbosity == .info)
+        #expect(engineConfig.debug.enableDeterminismChecks == true)
+        #expect(engineConfig.debug.enableNetworkTracing == false)
+
+        // Default replay settings
+        #expect(engineConfig.replay.isRecordingEnabled == false)
+        #expect(engineConfig.replay.isPlaybackEnabled == false)
+    }
+}

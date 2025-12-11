@@ -586,6 +586,155 @@ public struct NumenScene: Sendable {
         return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
     }
 
+    // MARK: - Debug Configuration (15.8)
+
+    /// Configure physics debug visualization.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .debugPhysics(showColliders: true)
+    /// .debugPhysics(showColliders: true, showContacts: true, showForces: true)
+    /// ```
+    public func debugPhysics(
+        showColliders: Bool = false,
+        showContacts: Bool = false,
+        showForces: Bool = false
+    ) -> NumenScene {
+        var modified = sceneModifiers
+        var debugConfig = modified.debug ?? DebugDSLConfiguration()
+        debugConfig.showColliders = showColliders
+        debugConfig.showContacts = showContacts
+        debugConfig.showForces = showForces
+        modified.debug = debugConfig
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Configure trajectory visualization for moving entities.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .debugTrajectories(enabled: true, duration: 2.0)  // Show 2 seconds of trails
+    /// ```
+    public func debugTrajectories(enabled: Bool = true, duration: Float = 1.0) -> NumenScene {
+        var modified = sceneModifiers
+        var debugConfig = modified.debug ?? DebugDSLConfiguration()
+        debugConfig.showTrajectories = enabled
+        debugConfig.trajectoryDuration = duration
+        modified.debug = debugConfig
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Configure selection outline color for selected entities.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .debugSelection(outlineColor: .yellow)
+    /// ```
+    public func debugSelection(outlineColor: PrimitiveColor) -> NumenScene {
+        var modified = sceneModifiers
+        var debugConfig = modified.debug ?? DebugDSLConfiguration()
+        debugConfig.selectionOutlineColor = outlineColor
+        modified.debug = debugConfig
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Configure hit flash effect on collisions.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .debugHitFlash(enabled: true)
+    /// ```
+    public func debugHitFlash(enabled: Bool) -> NumenScene {
+        var modified = sceneModifiers
+        var debugConfig = modified.debug ?? DebugDSLConfiguration()
+        debugConfig.hitFlashEnabled = enabled
+        modified.debug = debugConfig
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Configure logging verbosity level.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .debugLog(level: .debug)
+    /// .debugLog(level: .trace)  // Maximum verbosity
+    /// ```
+    public func debugLog(level: DebugLogLevel) -> NumenScene {
+        var modified = sceneModifiers
+        var debugConfig = modified.debug ?? DebugDSLConfiguration()
+        debugConfig.logLevel = level
+        modified.debug = debugConfig
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Enable network packet tracing for debugging multiplayer.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .debugNetworkTrace(enabled: true)
+    /// ```
+    public func debugNetworkTrace(enabled: Bool) -> NumenScene {
+        var modified = sceneModifiers
+        var debugConfig = modified.debug ?? DebugDSLConfiguration()
+        debugConfig.networkTraceEnabled = enabled
+        modified.debug = debugConfig
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Enable determinism verification checks.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .debugDeterminism(enabled: true)
+    /// ```
+    public func debugDeterminism(enabled: Bool) -> NumenScene {
+        var modified = sceneModifiers
+        var debugConfig = modified.debug ?? DebugDSLConfiguration()
+        debugConfig.determinismChecksEnabled = enabled
+        modified.debug = debugConfig
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    // MARK: - Replay Configuration (15.8)
+
+    /// Configure replay recording.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .replay(recording: true)  // Record to default location
+    /// .replay(recording: true, path: "~/replays/")  // Record to custom path
+    /// ```
+    public func replay(recording: Bool, path: String? = nil) -> NumenScene {
+        var modified = sceneModifiers
+        if recording {
+            modified.replay = ReplayDSLConfiguration(mode: .recording, storagePath: path)
+        } else {
+            modified.replay = nil
+        }
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Configure replay playback.
+    ///
+    /// Usage:
+    /// ```swift
+    /// NumenScene { ... }
+    /// .replay(playback: "~/replays/match-001.replay")
+    /// ```
+    public func replay(playback file: String) -> NumenScene {
+        var modified = sceneModifiers
+        modified.replay = ReplayDSLConfiguration(mode: .playback, storagePath: file, autoPlayMostRecent: true)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
     // MARK: - Compilation
 
     /// Compile the scene into a collected representation.
@@ -631,6 +780,10 @@ public struct NumenScene: Sendable {
 
         // Broad Phase Configuration (15.7)
         collector.configuration.broadPhase = sceneModifiers.broadPhase
+
+        // Debug & Replay Configuration (15.8)
+        collector.configuration.debug = sceneModifiers.debug
+        collector.configuration.replay = sceneModifiers.replay
 
         // Collect all entities from content group
         contentGroup.collect(into: &collector)
@@ -681,6 +834,15 @@ public struct NumenScene: Sendable {
         // Build prediction configuration (15.6)
         let prediction = buildPredictionConfiguration(from: config)
 
+        // Build debug configuration (15.8)
+        let debugConfig = buildDebugConfiguration(from: config)
+
+        // Build replay configuration (15.8)
+        let replayConfig = buildReplayConfiguration(from: config)
+
+        // Build visual overlay configuration (15.8)
+        let visuals = buildVisualOverlayConfiguration(from: config)
+
         return EngineConfiguration(
             simulation: SimulationConfiguration(
                 ticksPerSecond: config.tickRate,
@@ -703,10 +865,10 @@ public struct NumenScene: Sendable {
                 sessionRouting: sessionRouting
             ),
             renderer: RealityKitHookConfiguration(
-                visuals: VisualOverlayConfiguration(
-                    showsPhysicsDebug: config.showsPhysicsDebug
-                )
-            )
+                visuals: visuals
+            ),
+            replay: replayConfig,
+            debug: debugConfig
         )
     }
 
@@ -826,6 +988,73 @@ public struct NumenScene: Sendable {
             return BroadPhaseSettings()
         }
     }
+
+    /// Build DebugConfiguration from scene configuration.
+    private func buildDebugConfiguration(from config: SceneConfiguration) -> DebugConfiguration {
+        guard let debug = config.debug else {
+            return DebugConfiguration()
+        }
+
+        // Convert DSL log level to core log level
+        let verbosity: DebugConfiguration.Verbosity
+        switch debug.logLevel {
+        case .silent: verbosity = .silent
+        case .error: verbosity = .error
+        case .warning: verbosity = .warning
+        case .info: verbosity = .info
+        case .debug: verbosity = .debug
+        case .trace: verbosity = .trace
+        }
+
+        return DebugConfiguration(
+            logVerbosity: verbosity,
+            enableDeterminismChecks: debug.determinismChecksEnabled,
+            enableNetworkTracing: debug.networkTraceEnabled
+        )
+    }
+
+    /// Build ReplayConfiguration from scene configuration.
+    private func buildReplayConfiguration(from config: SceneConfiguration) -> ReplayConfiguration {
+        guard let replay = config.replay else {
+            return ReplayConfiguration()
+        }
+
+        let storageURL: URL?
+        if let path = replay.storagePath {
+            storageURL = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+        } else {
+            storageURL = nil
+        }
+
+        return ReplayConfiguration(
+            isRecordingEnabled: replay.mode == .recording,
+            isPlaybackEnabled: replay.mode == .playback,
+            storageURL: storageURL,
+            autoReplayMostRecent: replay.autoPlayMostRecent
+        )
+    }
+
+    /// Build VisualOverlayConfiguration from scene configuration.
+    private func buildVisualOverlayConfiguration(from config: SceneConfiguration) -> VisualOverlayConfiguration {
+        // Start with legacy showsPhysicsDebug support
+        var showsPhysics = config.showsPhysicsDebug
+
+        // Apply debug configuration if present
+        let debug = config.debug
+
+        // If debug config has any physics viz enabled, turn on physics debug
+        if let d = debug, (d.showColliders || d.showContacts || d.showForces) {
+            showsPhysics = true
+        }
+
+        return VisualOverlayConfiguration(
+            showsSelectionOutlines: debug?.selectionOutlineColor != nil,
+            showsHitFlashes: debug?.hitFlashEnabled ?? true,
+            showsTrajectoryLines: debug?.showTrajectories ?? false,
+            showsDebugOverlay: true,
+            showsPhysicsDebug: showsPhysics
+        )
+    }
 }
 
 /// Scene-level modifiers storage.
@@ -869,6 +1098,10 @@ private struct SceneModifiers: Sendable {
 
     // Broad Phase Configuration (15.7)
     var broadPhase: BroadPhasePreset?
+
+    // Debug & Replay Configuration (15.8)
+    var debug: DebugDSLConfiguration?
+    var replay: ReplayDSLConfiguration?
 }
 
 /// The result of compiling a `NumenScene`.
