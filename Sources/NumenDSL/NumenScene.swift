@@ -942,6 +942,54 @@ public struct NumenScene: Sendable {
         return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
     }
 
+    /// Configure lag compensation debug visualization with specific options.
+    ///
+    /// Usage:
+    /// ```swift
+    /// #if DEBUG
+    /// NumenScene { ... }
+    ///     .debugLagCompensation(showGhosts: true, showRaycasts: true)
+    /// #endif
+    /// ```
+    ///
+    /// - Parameters:
+    ///   - showGhosts: Show ghost entities at historical positions.
+    ///   - showCurrentPosition: Show ghost at current position for comparison.
+    ///   - showRaycasts: Show raycast lines from shooter to hit point.
+    ///   - hitDisplayDuration: How long hits remain visible (seconds).
+    public func debugLagCompensation(
+        showGhosts: Bool = true,
+        showCurrentPosition: Bool = true,
+        showRaycasts: Bool = true,
+        hitDisplayDuration: Float = 1.0
+    ) -> NumenScene {
+        var modified = sceneModifiers
+        modified.showsLagCompensationDebug = true
+        modified.lagCompensationDebugVisualization = LagCompensationDebugVisualization(
+            showGhosts: showGhosts,
+            showCurrentPosition: showCurrentPosition,
+            showRaycasts: showRaycasts,
+            hitDisplayDuration: hitDisplayDuration
+        )
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
+    /// Configure lag compensation debug visualization with a preset configuration.
+    ///
+    /// Usage:
+    /// ```swift
+    /// #if DEBUG
+    /// NumenScene { ... }
+    ///     .debugLagCompensation(.ghostsOnly)
+    /// #endif
+    /// ```
+    public func debugLagCompensation(_ visualization: LagCompensationDebugVisualization) -> NumenScene {
+        var modified = sceneModifiers
+        modified.showsLagCompensationDebug = true
+        modified.lagCompensationDebugVisualization = visualization
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+    }
+
     // MARK: - Compilation
 
     /// Compile the scene into a collected representation.
@@ -999,6 +1047,7 @@ public struct NumenScene: Sendable {
         // Lag Compensation Configuration (17.6)
         collector.configuration.lagCompensation = sceneModifiers.lagCompensation
         collector.configuration.showsLagCompensationDebug = sceneModifiers.showsLagCompensationDebug
+        collector.configuration.lagCompensationDebugVisualization = sceneModifiers.lagCompensationDebugVisualization
 
         // Collect all entities from content group
         contentGroup.collect(into: &collector)
@@ -1368,6 +1417,9 @@ private struct SceneModifiers: Sendable {
     // Lag Compensation Configuration (17.6)
     var lagCompensation: LagCompensationDSLConfiguration?
     var showsLagCompensationDebug: Bool = false
+
+    // Lag Compensation Debug Visualization (17.8)
+    var lagCompensationDebugVisualization: LagCompensationDebugVisualization?
 }
 
 /// The result of compiling a `NumenScene`.

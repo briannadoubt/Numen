@@ -281,6 +281,9 @@ public struct SceneConfiguration: Sendable {
     /// Shows rewound entity positions when performing hit detection.
     public var showsLagCompensationDebug: Bool = false
 
+    /// Configuration for lag compensation debug visualization elements.
+    public var lagCompensationDebugVisualization: LagCompensationDebugVisualization?
+
     public init() {}
 }
 
@@ -647,6 +650,43 @@ public struct LagCompensationDSLConfiguration: Sendable, Equatable {
         }
         return 12  // Default: ~200ms at 60Hz
     }
+}
+
+/// Debug visualization configuration for lag compensation.
+/// Controls what visual elements are shown when debugging is enabled.
+public struct LagCompensationDebugVisualization: Sendable, Equatable {
+    /// Show ghost entities at historical (rewound) positions.
+    public var showGhosts: Bool
+
+    /// Show ghost at current position for comparison.
+    public var showCurrentPosition: Bool
+
+    /// Show raycast lines from shooter to hit point.
+    public var showRaycasts: Bool
+
+    /// How long hit visualization remains visible (seconds).
+    public var hitDisplayDuration: Float
+
+    public init(
+        showGhosts: Bool = true,
+        showCurrentPosition: Bool = true,
+        showRaycasts: Bool = true,
+        hitDisplayDuration: Float = 1.0
+    ) {
+        self.showGhosts = showGhosts
+        self.showCurrentPosition = showCurrentPosition
+        self.showRaycasts = showRaycasts
+        self.hitDisplayDuration = hitDisplayDuration
+    }
+
+    /// Default configuration showing all visualization elements.
+    public static let all = LagCompensationDebugVisualization()
+
+    /// Show only ghost entities, no raycasts.
+    public static let ghostsOnly = LagCompensationDebugVisualization(showRaycasts: false)
+
+    /// Show only raycasts, no ghosts.
+    public static let raycastsOnly = LagCompensationDebugVisualization(showGhosts: false, showCurrentPosition: false)
 }
 
 /// Configuration for camera behavior and controls.

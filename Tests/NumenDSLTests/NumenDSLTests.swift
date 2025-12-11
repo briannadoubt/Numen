@@ -4963,4 +4963,69 @@ struct DedicatedServerDSLTests {
         let config = LagCompensationConfiguration(maxRewindTicks: 12)
         #expect(config.maxRewindMilliseconds == 200)  // 12 * 1000 / 60 = 200
     }
+
+    // MARK: - Lag Compensation Debug Visualization (17.8)
+
+    @Test("debugLagCompensation with visualization options")
+    func debugLagCompensationVisualizationOptions() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .debugLagCompensation(showGhosts: true, showRaycasts: false, hitDisplayDuration: 2.0)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.showsLagCompensationDebug == true)
+        #expect(compiled.configuration.lagCompensationDebugVisualization != nil)
+        #expect(compiled.configuration.lagCompensationDebugVisualization?.showGhosts == true)
+        #expect(compiled.configuration.lagCompensationDebugVisualization?.showRaycasts == false)
+        #expect(compiled.configuration.lagCompensationDebugVisualization?.hitDisplayDuration == 2.0)
+    }
+
+    @Test("debugLagCompensation with preset configuration")
+    func debugLagCompensationPresetConfiguration() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .debugLagCompensation(.ghostsOnly)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.showsLagCompensationDebug == true)
+        #expect(compiled.configuration.lagCompensationDebugVisualization?.showGhosts == true)
+        #expect(compiled.configuration.lagCompensationDebugVisualization?.showRaycasts == false)
+    }
+
+    @Test("debugLagCompensation raycastsOnly preset")
+    func debugLagCompensationRaycastsOnly() {
+        let scene = NumenScene {
+            Ground(size: 10)
+        }
+        .debugLagCompensation(.raycastsOnly)
+
+        let compiled = scene.compile()
+        #expect(compiled.configuration.showsLagCompensationDebug == true)
+        #expect(compiled.configuration.lagCompensationDebugVisualization?.showGhosts == false)
+        #expect(compiled.configuration.lagCompensationDebugVisualization?.showCurrentPosition == false)
+        #expect(compiled.configuration.lagCompensationDebugVisualization?.showRaycasts == true)
+    }
+
+    @Test("LagCompensationDebugVisualization default values")
+    func lagCompensationDebugVisualizationDefaults() {
+        let config = LagCompensationDebugVisualization()
+        #expect(config.showGhosts == true)
+        #expect(config.showCurrentPosition == true)
+        #expect(config.showRaycasts == true)
+        #expect(config.hitDisplayDuration == 1.0)
+    }
+
+    @Test("LagCompensationDebugVisualization presets")
+    func lagCompensationDebugVisualizationPresets() {
+        #expect(LagCompensationDebugVisualization.all.showGhosts == true)
+        #expect(LagCompensationDebugVisualization.all.showRaycasts == true)
+
+        #expect(LagCompensationDebugVisualization.ghostsOnly.showGhosts == true)
+        #expect(LagCompensationDebugVisualization.ghostsOnly.showRaycasts == false)
+
+        #expect(LagCompensationDebugVisualization.raycastsOnly.showGhosts == false)
+        #expect(LagCompensationDebugVisualization.raycastsOnly.showRaycasts == true)
+    }
 }
