@@ -190,6 +190,13 @@ public struct WorldStateHistoryDebugState: Sendable, Equatable {
     /// The newest tick in history (if any).
     public let newestTick: Tick?
 
+    public init(capacity: Int, count: Int, oldestTick: Tick?, newestTick: Tick?) {
+        self.capacity = capacity
+        self.count = count
+        self.oldestTick = oldestTick
+        self.newestTick = newestTick
+    }
+
     /// Fill percentage (0.0-1.0).
     public var fillPercentage: Float {
         guard capacity > 0 else { return 0 }
