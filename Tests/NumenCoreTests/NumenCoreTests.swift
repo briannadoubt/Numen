@@ -94,6 +94,29 @@ import Testing
     #expect(decoded == command)
 }
 
+@Test func playerCommandClientTickJSONRoundTrip() async throws {
+    let command = PlayerCommand(
+        schemaVersion: 2,
+        playerID: PlayerID(rawValue: 5),
+        tick: Tick(rawValue: 100),
+        clientTick: Tick(rawValue: 95),
+        issuedAt: SimTime.seconds(1.5),
+        movement: .init(x: 1, y: 0),
+        actions: [.primaryFire]
+    )
+
+    #expect(command.hasKnownClientTick)
+    #expect(command.clientTick.rawValue == 95)
+
+    // JSON round-trip
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+    let data = try encoder.encode(command)
+    let decoded = try decoder.decode(PlayerCommand.self, from: data)
+    #expect(decoded == command)
+    #expect(decoded.clientTick.rawValue == 95)
+}
+
 @Test func axisEventTranslationProducesMovementAndActions() async throws {
     let movementEvent = InputEvent.controllerAxis(.leftStickY, value: 0.75, timestamp: 10)
     let movementCommand = PlayerCommand.fromAxisEvent(

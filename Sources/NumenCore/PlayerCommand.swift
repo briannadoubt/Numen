@@ -7,11 +7,15 @@ import Foundation
 /// schema regardless of platform transport or renderer.
 @frozen
 public struct PlayerCommand: Sendable, Hashable, Codable {
-    public static let currentSchemaVersion: UInt8 = 1
+    public static let currentSchemaVersion: UInt8 = 2
 
     public var schemaVersion: UInt8
     public var playerID: PlayerID
     public var tick: Tick
+    /// The client's render tick when this input was generated.
+    /// Used for lag compensation - indicates what the player was seeing on screen.
+    /// A value of `.zero` means the client tick is unknown (backwards compatibility).
+    public var clientTick: Tick
     public var issuedAt: SimTime
     public var movement: Vector
     public var look: Vector
@@ -22,6 +26,7 @@ public struct PlayerCommand: Sendable, Hashable, Codable {
         schemaVersion: UInt8 = PlayerCommand.currentSchemaVersion,
         playerID: PlayerID,
         tick: Tick,
+        clientTick: Tick = .zero,
         issuedAt: SimTime,
         movement: Vector = .zero,
         look: Vector = .zero,
@@ -31,6 +36,7 @@ public struct PlayerCommand: Sendable, Hashable, Codable {
         self.schemaVersion = schemaVersion
         self.playerID = playerID
         self.tick = tick
+        self.clientTick = clientTick
         self.issuedAt = issuedAt
         self.movement = movement
         self.look = look
@@ -53,6 +59,12 @@ public struct PlayerCommand: Sendable, Hashable, Codable {
     /// network/runtime layers. Older schema versions should trigger migration.
     public var usesCurrentSchema: Bool {
         schemaVersion == PlayerCommand.currentSchemaVersion
+    }
+
+    /// Whether the client tick is known (non-zero).
+    /// Old clients or non-lag-compensated commands may have unknown client ticks.
+    public var hasKnownClientTick: Bool {
+        clientTick != .zero
     }
 }
 
@@ -145,10 +157,14 @@ public extension PlayerCommand {
     /// Builds a canonical command using a single Axis input event. Later phases can
     /// aggregate multiple events per tick, but this helper keeps early scaffolding
     /// deterministic and documented.
+    ///
+    /// - Parameter clientTick: The tick the client was rendering when they created this input.
+    ///   Used for lag compensation. Defaults to `.zero` (unknown).
     static func fromAxisEvent(
         _ event: InputEvent,
         playerID: PlayerID,
         tick: Tick,
+        clientTick: Tick = .zero,
         issuedAt: SimTime,
         schemaVersion: UInt8 = PlayerCommand.currentSchemaVersion,
         playerUUID: UUID? = nil
@@ -161,6 +177,7 @@ public extension PlayerCommand {
             schemaVersion: schemaVersion,
             playerID: playerID,
             tick: tick,
+            clientTick: clientTick,
             issuedAt: issuedAt,
             movement: vectors.movement,
             look: vectors.look,
@@ -171,10 +188,14 @@ public extension PlayerCommand {
 
     /// Wraps the existing PlayerCommandPayload scaffolding by converting the Axis
     /// event into the canonical struct while preserving the originating UUID.
+    ///
+    /// - Parameter clientTick: The tick the client was rendering when they created this input.
+    ///   Used for lag compensation. Defaults to `.zero` (unknown).
     static func fromAxisPayload(
         _ payload: PlayerCommandPayload,
         playerID: PlayerID,
         tick: Tick,
+        clientTick: Tick = .zero,
         issuedAt: SimTime,
         schemaVersion: UInt8 = PlayerCommand.currentSchemaVersion
     ) -> PlayerCommand {
@@ -182,6 +203,7 @@ public extension PlayerCommand {
             payload.inputEvent,
             playerID: playerID,
             tick: tick,
+            clientTick: clientTick,
             issuedAt: issuedAt,
             schemaVersion: schemaVersion,
             playerUUID: payload.playerID
@@ -382,6 +404,10 @@ extension PlayerCommand: NumenBinaryCodable {
         encoder.write(schemaVersion)
         try playerID.encode(to: &encoder)
         try tick.encode(to: &encoder)
+        // Schema version 2+ includes clientTick for lag compensation
+        if schemaVersion >= 2 {
+            try clientTick.encode(to: &encoder)
+        }
         try issuedAt.encode(to: &encoder)
         try movement.encode(to: &encoder)
         try look.encode(to: &encoder)
@@ -393,6 +419,13 @@ extension PlayerCommand: NumenBinaryCodable {
         let schemaVersion = try decoder.readUInt8()
         let playerID = try PlayerID(from: &decoder)
         let tick = try Tick(from: &decoder)
+        // Schema version 2+ includes clientTick for lag compensation
+        let clientTick: Tick
+        if schemaVersion >= 2 {
+            clientTick = try Tick(from: &decoder)
+        } else {
+            clientTick = .zero  // Unknown for old clients
+        }
         let issuedAt = try SimTime(from: &decoder)
         let movement = try Vector(from: &decoder)
         let look = try Vector(from: &decoder)
@@ -403,6 +436,7 @@ extension PlayerCommand: NumenBinaryCodable {
             schemaVersion: schemaVersion,
             playerID: playerID,
             tick: tick,
+            clientTick: clientTick,
             issuedAt: issuedAt,
             movement: movement,
             look: look,
