@@ -347,6 +347,9 @@ extension MatchInfo {
 
 /// Generates secure single-use authentication tokens for match joins.
 public enum MatchAuthTokenGenerator {
+    /// Token separator (use | to avoid conflict with UUID hyphens).
+    private static let separator = "|"
+
     /// Generate a token for a player joining a match.
     public static func generateToken(
         matchID: UUID,
@@ -362,7 +365,7 @@ public enum MatchAuthTokenGenerator {
             String(expiryTimestamp),
             UUID().uuidString  // Random component
         ]
-        return components.joined(separator: "-")
+        return components.joined(separator: separator)
     }
 
     /// Validate a token (basic validation, not cryptographic).
@@ -371,22 +374,21 @@ public enum MatchAuthTokenGenerator {
         expectedMatchID: UUID,
         expectedPlayerID: UUID
     ) -> Bool {
-        let components = token.split(separator: "-")
-        guard components.count >= 4 else { return false }
+        let components = token.split(separator: Character(separator))
+        guard components.count == 4 else { return false }
 
         // Check match ID
-        guard String(components[0...3].joined(separator: "-")) == expectedMatchID.uuidString else {
+        guard String(components[0]) == expectedMatchID.uuidString else {
             return false
         }
 
         // Check player ID
-        guard String(components[4...7].joined(separator: "-")) == expectedPlayerID.uuidString else {
+        guard String(components[1]) == expectedPlayerID.uuidString else {
             return false
         }
 
-        // Check expiry (component index 8-9 joined)
-        if components.count >= 10,
-           let timestamp = Int(components[8] + "-" + components[9]),
+        // Check expiry
+        if let timestamp = Int(components[2]),
            timestamp < Int(Date().timeIntervalSince1970) {
             return false  // Expired
         }
