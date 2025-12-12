@@ -30,6 +30,12 @@ public struct NumenScene: Sendable {
     /// Lifecycle event callbacks storage (set via scene modifiers).
     internal var lifecycleCallbacks: SceneLifecycleCallbacks?
 
+    /// Matchmaking configuration storage (set via scene modifiers).
+    internal var matchmakingConfig: MatchmakingDSLConfiguration?
+
+    /// Matchmaking event callbacks storage (set via scene modifiers).
+    internal var matchmakingCallbacks: SceneMatchmakingCallbacks?
+
     /// Create a scene with declarative content.
     public init(@NumenSceneBuilder content: () -> AnyContentGroup) {
         self.contentGroup = content()
@@ -45,12 +51,16 @@ public struct NumenScene: Sendable {
         contentGroup: AnyContentGroup,
         modifiers: SceneModifiers,
         networkCallbacks: SceneNetworkCallbacks? = nil,
-        lifecycleCallbacks: SceneLifecycleCallbacks? = nil
+        lifecycleCallbacks: SceneLifecycleCallbacks? = nil,
+        matchmakingConfig: MatchmakingDSLConfiguration? = nil,
+        matchmakingCallbacks: SceneMatchmakingCallbacks? = nil
     ) {
         self.contentGroup = contentGroup
         self.sceneModifiers = modifiers
         self.networkCallbacks = networkCallbacks
         self.lifecycleCallbacks = lifecycleCallbacks
+        self.matchmakingConfig = matchmakingConfig
+        self.matchmakingCallbacks = matchmakingCallbacks
     }
 
     // MARK: - Scene Modifiers
@@ -59,21 +69,21 @@ public struct NumenScene: Sendable {
     public func tickRate(_ rate: UInt16) -> NumenScene {
         var modified = sceneModifiers
         modified.tickRate = rate
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Set the authority mode for the scene.
     public func authority(_ mode: EngineAuthorityMode) -> NumenScene {
         var modified = sceneModifiers
         modified.authority = mode
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Set the interpolation delay for rendering smoothness.
     public func interpolationDelay(_ ticks: UInt16) -> NumenScene {
         var modified = sceneModifiers
         modified.interpolationDelay = ticks
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Configure the camera behavior.
@@ -88,7 +98,7 @@ public struct NumenScene: Sendable {
     public func camera(_ configuration: CameraConfiguration) -> NumenScene {
         var modified = sceneModifiers
         modified.camera = configuration
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Register a callback to run every simulation tick for the entire scene.
@@ -106,7 +116,7 @@ public struct NumenScene: Sendable {
         let callbackID = TickCallbackRegistry.shared.registerSceneCallback(callback)
         var modified = sceneModifiers
         modified.sceneTickCallbackID = callbackID
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Set the gravity vector for the scene.
@@ -122,7 +132,7 @@ public struct NumenScene: Sendable {
     public func gravity(_ gravity: SimVec3) -> NumenScene {
         var modified = sceneModifiers
         modified.gravity = gravity
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Set the gravity vector for the scene using components.
@@ -152,7 +162,7 @@ public struct NumenScene: Sendable {
     public func worldBounds(_ bounds: WorldBoundsConfiguration) -> NumenScene {
         var modified = sceneModifiers
         modified.worldBounds = bounds
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Enable or disable physics debug visualization.
@@ -172,7 +182,7 @@ public struct NumenScene: Sendable {
     public func debugPhysics(_ enabled: Bool = true) -> NumenScene {
         var modified = sceneModifiers
         modified.showsPhysicsDebug = enabled
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Enable interpolation debug overlay.
@@ -190,7 +200,7 @@ public struct NumenScene: Sendable {
     public func debugInterpolation(_ enabled: Bool = true) -> NumenScene {
         var modified = sceneModifiers
         modified.showsInterpolationDebug = enabled
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Configure the server endpoint for multiplayer.
@@ -217,14 +227,14 @@ public struct NumenScene: Sendable {
     public func server(host: String, port: UInt16, transport: NetworkEndpoint.Transport = .webSocket) -> NumenScene {
         var modified = sceneModifiers
         modified.serverEndpoint = NetworkEndpoint(host: host, port: port, transport: transport)
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Configure the server endpoint for multiplayer using a NetworkEndpoint.
     public func server(_ endpoint: NetworkEndpoint) -> NumenScene {
         var modified = sceneModifiers
         modified.serverEndpoint = endpoint
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     // MARK: - World Configuration (15.4)
@@ -244,7 +254,7 @@ public struct NumenScene: Sendable {
     public func randomSeed(_ seed: UInt64) -> NumenScene {
         var modified = sceneModifiers
         modified.randomSeed = seed
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Set the maximum entity count for the world.
@@ -261,7 +271,7 @@ public struct NumenScene: Sendable {
     public func maxEntities(_ count: Int) -> NumenScene {
         var modified = sceneModifiers
         modified.maxEntities = count
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Set the ground threshold cosine for slope detection.
@@ -279,7 +289,7 @@ public struct NumenScene: Sendable {
     public func groundThreshold(cos cosine: Float) -> NumenScene {
         var modified = sceneModifiers
         modified.groundThresholdCosine = cosine
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Set the physics solver quality using a preset.
@@ -296,7 +306,7 @@ public struct NumenScene: Sendable {
     public func solverQuality(_ preset: SolverQualityPreset) -> NumenScene {
         var modified = sceneModifiers
         modified.solverQuality = preset
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Set custom solver iteration counts.
@@ -311,7 +321,7 @@ public struct NumenScene: Sendable {
     public func solverIterations(velocity: Int, position: Int) -> NumenScene {
         var modified = sceneModifiers
         modified.solverIterations = (velocity: velocity, position: position)
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Set the Baumgarte stabilization factor for position correction.
@@ -327,7 +337,7 @@ public struct NumenScene: Sendable {
     public func solverStabilization(baumgarte: Float) -> NumenScene {
         var modified = sceneModifiers
         modified.solverBaumgarte = baumgarte
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Enable or disable warm starting for the solver.
@@ -342,7 +352,7 @@ public struct NumenScene: Sendable {
     public func solverWarmStarting(enabled: Bool) -> NumenScene {
         var modified = sceneModifiers
         modified.solverWarmStarting = enabled
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Set global input parameter defaults for the scene.
@@ -357,7 +367,7 @@ public struct NumenScene: Sendable {
     public func inputParameters(maxSpeedDefault: Float = 10.0, dampingDefault: Float = 0.98) -> NumenScene {
         var modified = sceneModifiers
         modified.inputParameters = InputParameterDefaults(maxSpeed: maxSpeedDefault, damping: dampingDefault)
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     // MARK: - Network Configuration (15.5)
@@ -375,7 +385,7 @@ public struct NumenScene: Sendable {
     public func bandwidth(maxBytesPerTick: Int) -> NumenScene {
         var modified = sceneModifiers
         modified.maxBytesPerTick = maxBytesPerTick
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Set the snapshot emission rate.
@@ -391,7 +401,7 @@ public struct NumenScene: Sendable {
     public func snapshotRate(ticksPerSnapshot: UInt32) -> NumenScene {
         var modified = sceneModifiers
         modified.snapshotCadenceTicks = ticksPerSnapshot
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Configure network level-of-detail for large worlds.
@@ -406,7 +416,7 @@ public struct NumenScene: Sendable {
     public func networkLOD(falloffDistance: Float, farTickStride: UInt16) -> NumenScene {
         var modified = sceneModifiers
         modified.networkLOD = NetworkLODConfiguration(falloffDistance: falloffDistance, farTickStride: farTickStride)
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Enable or disable proximity-based entity prioritization.
@@ -421,7 +431,7 @@ public struct NumenScene: Sendable {
     public func prioritizeByProximity(_ enabled: Bool) -> NumenScene {
         var modified = sceneModifiers
         modified.prioritizeByProximity = enabled
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Set the idle client timeout.
@@ -436,7 +446,7 @@ public struct NumenScene: Sendable {
     public func sessionTimeout(seconds: TimeInterval) -> NumenScene {
         var modified = sceneModifiers
         modified.sessionTimeoutSeconds = seconds
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Set the maximum commands accepted per client per tick.
@@ -451,7 +461,7 @@ public struct NumenScene: Sendable {
     public func commandThrottle(maxPerTick: Int) -> NumenScene {
         var modified = sceneModifiers
         modified.maxCommandsPerTick = maxPerTick
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Set the compression threshold for delta compression.
@@ -467,7 +477,7 @@ public struct NumenScene: Sendable {
     public func compressionThreshold(ratio: Double) -> NumenScene {
         var modified = sceneModifiers
         modified.compressionThresholdRatio = ratio
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     // MARK: - Prediction Configuration (15.6)
@@ -486,7 +496,7 @@ public struct NumenScene: Sendable {
     public func prediction(enabled: Bool) -> NumenScene {
         var modified = sceneModifiers
         modified.predictionEnabled = enabled
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Set the maximum ticks to predict ahead.
@@ -501,7 +511,7 @@ public struct NumenScene: Sendable {
     public func prediction(maxTicks: UInt16) -> NumenScene {
         var modified = sceneModifiers
         modified.maxPredictionTicks = maxTicks
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Configure prediction with full settings.
@@ -531,7 +541,7 @@ public struct NumenScene: Sendable {
         modified.reconciliationLookbackTicks = reconciliation.lookbackTicks
         modified.correctionSmoothingTicks = reconciliation.smoothingTicks
         modified.correctionPositionThreshold = reconciliation.positionThreshold
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Set the reconciliation lookback window.
@@ -546,7 +556,7 @@ public struct NumenScene: Sendable {
     public func reconciliation(lookbackTicks: UInt16) -> NumenScene {
         var modified = sceneModifiers
         modified.reconciliationLookbackTicks = lookbackTicks
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Set the correction smoothing duration.
@@ -561,7 +571,7 @@ public struct NumenScene: Sendable {
     public func correctionSmoothing(ticks: UInt16) -> NumenScene {
         var modified = sceneModifiers
         modified.correctionSmoothingTicks = ticks
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Set the correction position threshold.
@@ -576,7 +586,7 @@ public struct NumenScene: Sendable {
     public func correctionThreshold(position: Float) -> NumenScene {
         var modified = sceneModifiers
         modified.correctionPositionThreshold = position
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     // MARK: - Broad Phase Configuration (15.7)
@@ -601,7 +611,7 @@ public struct NumenScene: Sendable {
     public func broadPhase(_ preset: BroadPhasePreset) -> NumenScene {
         var modified = sceneModifiers
         modified.broadPhase = preset
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     // MARK: - Debug Configuration (15.8)
@@ -625,7 +635,7 @@ public struct NumenScene: Sendable {
         debugConfig.showContacts = showContacts
         debugConfig.showForces = showForces
         modified.debug = debugConfig
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Configure trajectory visualization for moving entities.
@@ -641,7 +651,7 @@ public struct NumenScene: Sendable {
         debugConfig.showTrajectories = enabled
         debugConfig.trajectoryDuration = duration
         modified.debug = debugConfig
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Configure selection outline color for selected entities.
@@ -656,7 +666,7 @@ public struct NumenScene: Sendable {
         var debugConfig = modified.debug ?? DebugDSLConfiguration()
         debugConfig.selectionOutlineColor = outlineColor
         modified.debug = debugConfig
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Configure hit flash effect on collisions.
@@ -671,7 +681,7 @@ public struct NumenScene: Sendable {
         var debugConfig = modified.debug ?? DebugDSLConfiguration()
         debugConfig.hitFlashEnabled = enabled
         modified.debug = debugConfig
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Configure logging verbosity level.
@@ -687,7 +697,7 @@ public struct NumenScene: Sendable {
         var debugConfig = modified.debug ?? DebugDSLConfiguration()
         debugConfig.logLevel = level
         modified.debug = debugConfig
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Enable network packet tracing for debugging multiplayer.
@@ -702,7 +712,7 @@ public struct NumenScene: Sendable {
         var debugConfig = modified.debug ?? DebugDSLConfiguration()
         debugConfig.networkTraceEnabled = enabled
         modified.debug = debugConfig
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Enable determinism verification checks.
@@ -717,7 +727,7 @@ public struct NumenScene: Sendable {
         var debugConfig = modified.debug ?? DebugDSLConfiguration()
         debugConfig.determinismChecksEnabled = enabled
         modified.debug = debugConfig
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     // MARK: - Replay Configuration (15.8)
@@ -737,7 +747,7 @@ public struct NumenScene: Sendable {
         } else {
             modified.replay = nil
         }
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Configure replay playback.
@@ -750,7 +760,7 @@ public struct NumenScene: Sendable {
     public func replay(playback file: String) -> NumenScene {
         var modified = sceneModifiers
         modified.replay = ReplayDSLConfiguration(mode: .playback, storagePath: file, autoPlayMostRecent: true)
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     // MARK: - Dedicated Server Configuration (15.9)
@@ -768,7 +778,7 @@ public struct NumenScene: Sendable {
         var serverConfig = modified.server ?? ServerDSLConfiguration()
         serverConfig.regionHint = region
         modified.server = serverConfig
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Configure server lobby advertisement.
@@ -784,7 +794,7 @@ public struct NumenScene: Sendable {
         var serverConfig = modified.server ?? ServerDSLConfiguration()
         serverConfig.advertisesLobby = advertise
         modified.server = serverConfig
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Configure server metrics endpoint.
@@ -799,7 +809,7 @@ public struct NumenScene: Sendable {
         var serverConfig = modified.server ?? ServerDSLConfiguration()
         serverConfig.metricsEndpoint = URL(string: endpoint)
         modified.server = serverConfig
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Configure server auto-suspend for serverless deployments.
@@ -814,7 +824,7 @@ public struct NumenScene: Sendable {
         var serverConfig = modified.server ?? ServerDSLConfiguration()
         serverConfig.autoSuspendAfterSecondsIdle = seconds
         modified.server = serverConfig
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Configure maximum players for the server.
@@ -829,7 +839,7 @@ public struct NumenScene: Sendable {
         var serverConfig = modified.server ?? ServerDSLConfiguration()
         serverConfig.maxPlayers = count
         modified.server = serverConfig
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     // MARK: - Lag Compensation Configuration (17.6)
@@ -849,7 +859,7 @@ public struct NumenScene: Sendable {
         var lagConfig = modified.lagCompensation ?? LagCompensationDSLConfiguration()
         lagConfig.enabled = enabled
         modified.lagCompensation = lagConfig
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Set the maximum rewind window for lag compensation in ticks.
@@ -868,7 +878,7 @@ public struct NumenScene: Sendable {
         lagConfig.enabled = true
         lagConfig.maxRewindTicks = maxRewindTicks
         modified.lagCompensation = lagConfig
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Set the maximum rewind window for lag compensation in milliseconds.
@@ -887,7 +897,7 @@ public struct NumenScene: Sendable {
         lagConfig.enabled = true
         lagConfig.maxRewindMs = maxRewindMs
         modified.lagCompensation = lagConfig
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Configure lag compensation with full options.
@@ -903,7 +913,7 @@ public struct NumenScene: Sendable {
         lagConfig.enabled = enabled
         lagConfig.maxRewindTicks = maxRewindTicks
         modified.lagCompensation = lagConfig
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Set a full lag compensation configuration.
@@ -922,7 +932,7 @@ public struct NumenScene: Sendable {
     public func lagCompensation(_ configuration: LagCompensationDSLConfiguration) -> NumenScene {
         var modified = sceneModifiers
         modified.lagCompensation = configuration
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Enable debug visualization for lag compensation.
@@ -939,7 +949,7 @@ public struct NumenScene: Sendable {
     public func debugLagCompensation(enabled: Bool) -> NumenScene {
         var modified = sceneModifiers
         modified.showsLagCompensationDebug = enabled
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Configure lag compensation debug visualization with specific options.
@@ -971,7 +981,7 @@ public struct NumenScene: Sendable {
             showRaycasts: showRaycasts,
             hitDisplayDuration: hitDisplayDuration
         )
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     /// Configure lag compensation debug visualization with a preset configuration.
@@ -987,7 +997,7 @@ public struct NumenScene: Sendable {
         var modified = sceneModifiers
         modified.showsLagCompensationDebug = true
         modified.lagCompensationDebugVisualization = visualization
-        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks)
+        return NumenScene(contentGroup: contentGroup, modifiers: modified, networkCallbacks: networkCallbacks, lifecycleCallbacks: lifecycleCallbacks, matchmakingConfig: matchmakingConfig, matchmakingCallbacks: matchmakingCallbacks)
     }
 
     // MARK: - Compilation
@@ -1066,7 +1076,9 @@ public struct NumenScene: Sendable {
             sceneTickCallbackID: sceneModifiers.sceneTickCallbackID,
             networkCallbacks: networkCallbacks,
             lifecycleCallbacks: lifecycleCallbacks,
-            joints: joints
+            joints: joints,
+            matchmakingConfig: matchmakingConfig,
+            matchmakingCallbacks: matchmakingCallbacks
         )
     }
 
@@ -1433,13 +1445,21 @@ public struct CompiledScene: Sendable {
     /// Joint descriptors extracted from entities for constraint solving.
     public let joints: [JointDescriptor]
 
+    /// Matchmaking configuration from DSL.
+    public let matchmakingConfig: MatchmakingDSLConfiguration?
+
+    /// Matchmaking callbacks from DSL.
+    public let matchmakingCallbacks: SceneMatchmakingCallbacks?
+
     public init(
         entities: [EntityDescriptor],
         configuration: SceneConfiguration,
         sceneTickCallbackID: SceneTickCallbackID? = nil,
         networkCallbacks: SceneNetworkCallbacks? = nil,
         lifecycleCallbacks: SceneLifecycleCallbacks? = nil,
-        joints: [JointDescriptor] = []
+        joints: [JointDescriptor] = [],
+        matchmakingConfig: MatchmakingDSLConfiguration? = nil,
+        matchmakingCallbacks: SceneMatchmakingCallbacks? = nil
     ) {
         self.entities = entities
         self.configuration = configuration
@@ -1447,5 +1467,7 @@ public struct CompiledScene: Sendable {
         self.networkCallbacks = networkCallbacks
         self.lifecycleCallbacks = lifecycleCallbacks
         self.joints = joints
+        self.matchmakingConfig = matchmakingConfig
+        self.matchmakingCallbacks = matchmakingCallbacks
     }
 }
