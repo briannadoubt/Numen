@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import NumenDSL
 import NumenCore
+import NumenNetwork
 import NumenSimulation
 
 /// Thread-safe wrapper for mutable values in Sendable closures.
@@ -5027,5 +5028,176 @@ struct DedicatedServerDSLTests {
 
         #expect(LagCompensationDebugVisualization.raycastsOnly.showGhosts == false)
         #expect(LagCompensationDebugVisualization.raycastsOnly.showRaycasts == true)
+    }
+}
+
+// MARK: - Matchmaking DSL Tests (18.9)
+
+@Suite("Matchmaking DSL")
+struct MatchmakingDSLTests {
+
+    @Test("GameMode function creates descriptor")
+    func gameModeCreatesDescriptor() {
+        let mode = GameMode("deathmatch", minPlayers: 2, maxPlayers: 16)
+
+        #expect(mode.name == "deathmatch")
+        #expect(mode.minPlayers == 2)
+        #expect(mode.maxPlayers == 16)
+    }
+
+    @Test("Matchmaking builder collects game modes")
+    func matchmakingBuilderCollectsModes() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .matchmaking {
+            GameMode("deathmatch", minPlayers: 2, maxPlayers: 16)
+            GameMode("competitive", minPlayers: 10, maxPlayers: 10)
+            GameMode("casual", minPlayers: 2, maxPlayers: 12)
+        }
+
+        let compiled = scene.compile()
+
+        #expect(compiled.matchmakingConfig != nil)
+        #expect(compiled.matchmakingConfig?.gameModes.count == 3)
+        #expect(compiled.matchmakingConfig?.gameModes["deathmatch"]?.minPlayers == 2)
+        #expect(compiled.matchmakingConfig?.gameModes["deathmatch"]?.maxPlayers == 16)
+        #expect(compiled.matchmakingConfig?.gameModes["competitive"]?.minPlayers == 10)
+        #expect(compiled.matchmakingConfig?.gameModes["competitive"]?.maxPlayers == 10)
+    }
+
+    @Test("Matchmaking interval modifier")
+    func matchmakingIntervalModifier() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .matchmakingInterval(.seconds(5))
+
+        let compiled = scene.compile()
+
+        #expect(compiled.matchmakingConfig != nil)
+        #expect(compiled.matchmakingConfig?.processInterval == .seconds(5))
+    }
+
+    @Test("Matchmaking timeout modifier")
+    func matchmakingTimeoutModifier() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .matchmakingTimeout(.seconds(300))
+
+        let compiled = scene.compile()
+
+        #expect(compiled.matchmakingConfig != nil)
+        #expect(compiled.matchmakingConfig?.maxQueueTime == .seconds(300))
+    }
+
+    @Test("Matchmaking preferences modifier")
+    func matchmakingPreferencesModifier() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .matchmakingPreferences(
+            regions: [.usWest1, .usWest2],
+            gameMode: "competitive"
+        )
+
+        let compiled = scene.compile()
+
+        #expect(compiled.matchmakingConfig != nil)
+        #expect(compiled.matchmakingConfig?.defaultPreferences?.regions.contains(.usWest1) == true)
+        #expect(compiled.matchmakingConfig?.defaultPreferences?.regions.contains(.usWest2) == true)
+        #expect(compiled.matchmakingConfig?.defaultPreferences?.gameMode == "competitive")
+    }
+
+    @Test("OnMatchFound callback registration")
+    func onMatchFoundCallbackRegistration() {
+        let callbackInvoked = LockedValue(false)
+
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .onMatchFound { _ in
+            callbackInvoked.set(true)
+        }
+
+        let compiled = scene.compile()
+
+        #expect(compiled.matchmakingCallbacks != nil)
+        #expect(compiled.matchmakingCallbacks?.onMatchFoundCallbackID != nil)
+    }
+
+    @Test("Full matchmaking configuration")
+    func fullMatchmakingConfiguration() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .matchmaking {
+            GameMode("deathmatch", minPlayers: 2, maxPlayers: 16)
+            GameMode("team-deathmatch", minPlayers: 4, maxPlayers: 16)
+        }
+        .matchmakingInterval(.seconds(2))
+        .matchmakingTimeout(.seconds(600))
+        .matchmakingPreferences(regions: [.usWest1], gameMode: "deathmatch")
+
+        let compiled = scene.compile()
+
+        // Verify all matchmaking config is present
+        #expect(compiled.matchmakingConfig != nil)
+        #expect(compiled.matchmakingConfig?.gameModes.count == 2)
+        #expect(compiled.matchmakingConfig?.processInterval == .seconds(2))
+        #expect(compiled.matchmakingConfig?.maxQueueTime == .seconds(600))
+        #expect(compiled.matchmakingConfig?.defaultPreferences?.gameMode == "deathmatch")
+    }
+
+    @Test("Matchmaking modifiers chain with other scene modifiers")
+    func matchmakingModifiersChain() {
+        let scene = NumenScene {
+            Sphere(radius: 0.2, color: .blue)
+        }
+        .tickRate(30)
+        .authority(.hostAuthority)
+        .matchmaking {
+            GameMode("test", minPlayers: 2, maxPlayers: 4)
+        }
+        .prediction(enabled: true)
+
+        let compiled = scene.compile()
+
+        // Scene config preserved
+        #expect(compiled.configuration.tickRate == 30)
+        #expect(compiled.configuration.authority == .hostAuthority)
+        #expect(compiled.configuration.predictionEnabled == true)
+
+        // Matchmaking config also preserved
+        #expect(compiled.matchmakingConfig?.gameModes["test"] != nil)
+    }
+
+    @Test("GameModeDescriptor equality")
+    func gameModeDescriptorEquality() {
+        let mode1 = GameModeDescriptor(name: "test", minPlayers: 2, maxPlayers: 4)
+        let mode2 = GameModeDescriptor(name: "test", minPlayers: 2, maxPlayers: 4)
+        let mode3 = GameModeDescriptor(name: "other", minPlayers: 2, maxPlayers: 4)
+
+        #expect(mode1 == mode2)
+        #expect(mode1 != mode3)
+    }
+
+    @Test("MatchmakingDSLConfiguration defaults")
+    func matchmakingDSLConfigurationDefaults() {
+        let config = MatchmakingDSLConfiguration()
+
+        #expect(config.gameModes.isEmpty)
+        #expect(config.processInterval == .seconds(2))
+        #expect(config.maxQueueTime == .seconds(600))
+        #expect(config.defaultPreferences == nil)
+    }
+
+    @Test("DefaultMatchmakingPreferences defaults")
+    func defaultMatchmakingPreferencesDefaults() {
+        let prefs = DefaultMatchmakingPreferences()
+
+        #expect(prefs.regions.isEmpty)
+        #expect(prefs.gameMode == "default")
     }
 }

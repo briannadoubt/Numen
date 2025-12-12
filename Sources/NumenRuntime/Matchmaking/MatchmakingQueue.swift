@@ -459,7 +459,7 @@ public actor MatchmakingQueue {
 // MARK: - Supporting Types
 
 /// Configuration for a game mode.
-public struct GameModeConfig: Sendable {
+public struct GameModeConfig: Sendable, Equatable {
     /// Minimum players to start a match.
     public let minPlayers: Int
 
