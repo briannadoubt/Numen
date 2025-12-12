@@ -161,7 +161,16 @@ public actor Matchmaker {
 
     private func processLoop() async {
         while isRunning && !Task.isCancelled {
-            await queue.processQueues()
+            let result = await queue.processQueues()
+
+            // Record created matches for statistics
+            for match in result.matchesCreated {
+                recordMatch(
+                    matchInfo: match.matchInfo,
+                    playerCount: match.playerCount,
+                    gameMode: match.gameMode
+                )
+            }
 
             try? await Task.sleep(for: configuration.processInterval)
         }

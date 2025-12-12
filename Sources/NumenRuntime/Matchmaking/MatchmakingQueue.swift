@@ -250,22 +250,47 @@ public actor MatchmakingQueue {
 
     // MARK: - Matchmaking
 
+    /// Result of processing queues.
+    public struct ProcessResult: Sendable {
+        /// Matches created during processing.
+        public let matchesCreated: [CreatedMatch]
+
+        public init(matchesCreated: [CreatedMatch] = []) {
+            self.matchesCreated = matchesCreated
+        }
+    }
+
+    /// A match that was created.
+    public struct CreatedMatch: Sendable {
+        public let matchInfo: MatchInfo
+        public let playerCount: Int
+        public let gameMode: String
+    }
+
     /// Process all queues and create matches.
     ///
     /// Call this periodically to check for matches.
-    public func processQueues() async {
+    /// - Returns: Result containing created matches
+    @discardableResult
+    public func processQueues() async -> ProcessResult {
+        var allMatches: [CreatedMatch] = []
+
         for (key, players) in queues {
-            await processQueue(key: key, players: players)
+            let matches = await processQueue(key: key, players: players)
+            allMatches.append(contentsOf: matches)
         }
 
         // Clean up expired tickets
         await cleanupExpiredTickets()
+
+        return ProcessResult(matchesCreated: allMatches)
     }
 
-    private func processQueue(key: QueueKey, players: [QueuedPlayer]) async {
+    private func processQueue(key: QueueKey, players: [QueuedPlayer]) async -> [CreatedMatch] {
         let config = _gameModeConfig[key.gameMode] ?? GameModeConfig(minPlayers: 2, maxPlayers: 8)
 
         var remainingPlayers = players
+        var createdMatches: [CreatedMatch] = []
 
         // Process as many matches as possible
         while remainingPlayers.count >= config.minPlayers {
@@ -309,6 +334,13 @@ public actor MatchmakingQueue {
             // Remove from local array
             remainingPlayers.removeFirst(matchPlayerCount)
 
+            // Record the created match
+            createdMatches.append(CreatedMatch(
+                matchInfo: matchInfo,
+                playerCount: matchPlayerCount,
+                gameMode: key.gameMode
+            ))
+
             logger.info("Match created for \(matchPlayerCount) players in \(key.gameMode)")
         }
 
@@ -323,6 +355,8 @@ public actor MatchmakingQueue {
                 player.eventContinuation?.yield(.positionUpdated(index + 1))
             }
         }
+
+        return createdMatches
     }
 
     private func findServer(for key: QueueKey, playerCount: Int) async -> ServerInfo? {
@@ -354,7 +388,9 @@ public actor MatchmakingQueue {
     private func updateEstimatedWait(for key: QueueKey, playerCount: Int, config: GameModeConfig) async {
         guard let players = queues[key] else { return }
 
-        let playersNeeded = config.minPlayers - playerCount
+        let playersNeeded = max(0, config.minPlayers - playerCount)
+        guard playersNeeded > 0 else { return }  // No wait estimate if we have enough players
+
         // Rough estimate: assume 1 player joins per 15 seconds on average
         let estimatedSeconds = Double(playersNeeded) * 15.0
         let wait = Duration.seconds(estimatedSeconds)
