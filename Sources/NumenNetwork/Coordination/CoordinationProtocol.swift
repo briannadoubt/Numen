@@ -335,11 +335,26 @@ public enum CoordinationToClientMessage: Sendable, Codable, Equatable {
     /// Response to server list request.
     case serverList(ServerListResponse)
 
+    /// Real-time: A new server was added.
+    case serverAdded(ServerInfo)
+
+    /// Real-time: A server was removed.
+    case serverRemoved(UUID)
+
+    /// Real-time: A server was updated (player count, etc).
+    case serverUpdated(ServerInfo)
+
     /// Current lobby state update.
     case lobbyState(LobbyState)
 
     /// Lobby was created successfully.
     case lobbyCreated(LobbyCreatedResponse)
+
+    /// Successfully joined a lobby.
+    case lobbyJoined(LobbyState)
+
+    /// Successfully left the lobby.
+    case lobbyLeft
 
     /// Match is ready to start.
     case matchReady(MatchInfo)
