@@ -149,9 +149,18 @@ public struct RenderTimeCalculator: Sendable {
     ///   - subTickAlpha: Progress within the tick (0.0 to 1.0)
     /// - Returns: The render time offset by the buffer delay
     public func renderTime(tick: Tick, subTickAlpha: Float) -> SimTime {
-        let tickNanos = UInt64(tick.rawValue) * tickDurationNanos
-        let subTickNanos = UInt64(subTickAlpha * Float(tickDurationNanos))
-        let serverTimeNanos = tickNanos + subTickNanos
+        // Use multipliedReportingOverflow to detect overflow (extremely unlikely
+        // at 60Hz this would take ~35,000 years, but be safe)
+        let (tickNanos, tickOverflow) = tick.rawValue.multipliedReportingOverflow(by: tickDurationNanos)
+        if tickOverflow {
+            return SimTime(rawValue: UInt64.max)
+        }
+
+        let subTickNanos = UInt64(max(0, subTickAlpha) * Float(tickDurationNanos))
+        let (serverTimeNanos, addOverflow) = tickNanos.addingReportingOverflow(subTickNanos)
+        if addOverflow {
+            return SimTime(rawValue: UInt64.max)
+        }
 
         let delayNanos = UInt64(currentDelayTicks * Float(tickDurationNanos))
 

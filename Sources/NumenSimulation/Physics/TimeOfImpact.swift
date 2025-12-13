@@ -260,11 +260,15 @@ public enum TimeOfImpact {
         // Velocity toward plane
         let velToward = velocity.dot(planeNormal)
 
-        // Moving away from plane
+        // Moving away from plane or stationary
         if dist > 0 && velToward >= 0 {
             return nil
         }
         if dist < 0 && velToward <= 0 {
+            return nil
+        }
+        // Edge case: already touching plane and not moving toward it
+        if abs(velToward) < 1e-10 {
             return nil
         }
 

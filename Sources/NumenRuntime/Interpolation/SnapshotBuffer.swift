@@ -156,6 +156,11 @@ public actor SnapshotBuffer {
             alpha = subTickAlpha
         } else {
             let tickSpan = Float(to.tick.rawValue - from.tick.rawValue)
+            // Guard against division by zero (shouldn't happen but be safe)
+            guard tickSpan > 0 else {
+                alpha = subTickAlpha
+                return InterpolationPair(from: from, to: to, alpha: min(1.0, max(0.0, alpha)))
+            }
             let tickOffset = Float(tick.rawValue - from.tick.rawValue)
             alpha = (tickOffset + subTickAlpha) / tickSpan
         }

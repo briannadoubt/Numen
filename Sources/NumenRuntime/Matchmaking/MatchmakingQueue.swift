@@ -239,12 +239,15 @@ public actor MatchmakingQueue {
         continuation: AsyncStream<Event>.Continuation
     ) {
         guard let key = ticketToKey[ticket.id],
-              let index = queues[key]?.firstIndex(where: { $0.ticket.id == ticket.id }) else {
+              var queue = queues[key],
+              let index = queue.firstIndex(where: { $0.ticket.id == ticket.id }) else {
             continuation.finish()
             return
         }
 
-        queues[key]?[index].eventContinuation = continuation
+        // Update the player's continuation in the queue
+        queue[index].eventContinuation = continuation
+        queues[key] = queue
 
         // Send initial position
         continuation.yield(.positionUpdated(index + 1))
