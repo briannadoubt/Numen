@@ -370,15 +370,16 @@ public extension CharacterController {
             // Rotate input by camera yaw
             let cosYaw = cos(cameraYaw)
             let sinYaw = sin(cameraYaw)
-            // Forward (negative Z in world) and right (positive X)
+            // Forward is negative Z in world space, right is positive X
+            // Input: x = strafe (right positive), y = forward (positive = toward camera look direction)
             worldDirection = SimVec3(
-                x: normalizedInput.x * cosYaw + normalizedInput.y * sinYaw,
+                x: normalizedInput.x * cosYaw - normalizedInput.y * sinYaw,
                 y: 0,
-                z: normalizedInput.x * (-sinYaw) + normalizedInput.y * cosYaw
+                z: normalizedInput.x * (-sinYaw) - normalizedInput.y * cosYaw
             )
         } else {
-            // Direct world-space input
-            worldDirection = SimVec3(x: normalizedInput.x, y: 0, z: normalizedInput.y)
+            // Direct world-space input (forward = negative Z)
+            worldDirection = SimVec3(x: normalizedInput.x, y: 0, z: -normalizedInput.y)
         }
 
         // Apply target speed

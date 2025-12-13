@@ -253,6 +253,16 @@ public final class InputBridge: @unchecked Sendable {
         return SimVec3(x: moveX, y: 0, z: moveZ)
     }
 
+    /// Returns the raw directional input as a 2D vector (x = strafe, y = forward).
+    /// This is NOT rotated by camera yaw - use for CharacterControllers that
+    /// handle their own camera-relative rotation.
+    public func getRawDirectionalInput() -> SimVec2 {
+        guard currentDirection.isActive else { return .zero }
+        // x = strafe (A/D: left negative, right positive)
+        // y = forward (W/S: W positive, S negative)
+        return SimVec2(x: currentDirection.x, y: currentDirection.y)
+    }
+
     /// Rotate movement direction by camera yaw so WASD moves relative to where camera faces.
     private func rotateMovementByCamera(x: Float, z: Float) -> (x: Float, z: Float) {
         // Input: x = strafe (right positive), z = forward (negative = away from camera)

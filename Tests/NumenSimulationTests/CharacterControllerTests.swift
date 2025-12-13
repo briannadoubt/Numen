@@ -33,11 +33,11 @@ import Testing
 @Test func characterControllerUpdateTargetVelocityWithForwardInput() async throws {
     var controller = CharacterController()
     controller.movementInput = SimVec2(x: 0, y: 1) // Forward input
-    controller.cameraYaw = 0 // Camera facing Z+
+    controller.cameraYaw = 0 // Camera at origin (looking down -Z in world space)
     controller.updateTargetVelocity()
 
-    // Forward input with camera at 0 yaw should produce +Z velocity
-    #expect(controller.targetVelocity.z > 0)
+    // Forward input with camera at 0 yaw should produce -Z velocity (standard 3D: forward = -Z)
+    #expect(controller.targetVelocity.z < 0)
     #expect(abs(controller.targetVelocity.x) < tolerance)
     #expect(abs(controller.targetVelocity.length - controller.parameters.walkSpeed) < tolerance)
 }
@@ -65,11 +65,11 @@ import Testing
 @Test func characterControllerCameraRelativeMovementRotatesInput() async throws {
     var controller = CharacterController()
     controller.movementInput = SimVec2(x: 0, y: 1) // Forward
-    controller.cameraYaw = .pi / 2 // Camera facing X+ (90 degrees)
+    controller.cameraYaw = .pi / 2 // Camera rotated 90 degrees CCW (looking down -X)
     controller.updateTargetVelocity()
 
-    // Forward input with camera rotated 90 degrees should now be +X
-    #expect(controller.targetVelocity.x > 4.0) // Should be close to walkSpeed
+    // Forward input with camera rotated 90 degrees CCW should produce -X velocity
+    #expect(controller.targetVelocity.x < -4.0) // Should be close to -walkSpeed
     #expect(abs(controller.targetVelocity.z) < tolerance)
 }
 

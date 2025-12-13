@@ -158,6 +158,9 @@ public final class DSLEngineController: @unchecked Sendable {
             // Register physics constraints (joints)
             world.addConstraints(constraintsToRegister)
         }
+
+        // Execute onSpawn callbacks for all spawned entities
+        executeSpawnCallbacks(for: entitiesToRegister)
     }
 
     /// Stop the engine.
@@ -220,6 +223,9 @@ public final class DSLEngineController: @unchecked Sendable {
         guard let engine = engine else { return }
 
         // Get current input state
+        // For CharacterControllers: use raw directional input (they handle camera rotation internally)
+        // For simple entities: use world-space movement vector (already rotated by camera if enabled)
+        let rawInput = inputBridge.getRawDirectionalInput()
         let movementVector = inputBridge.getCurrentMovementVector()
         let jumpPressed = inputBridge.isJumpPressed()
         let jumpHeld = inputBridge.isJumpHeld()
@@ -227,7 +233,7 @@ public final class DSLEngineController: @unchecked Sendable {
 
         // Apply input to world state
         Task {
-            await engine.updateWorldForTesting { @Sendable [movementVector, jumpPressed, jumpHeld, cameraYaw] world in
+            await engine.updateWorldForTesting { @Sendable [rawInput, movementVector, jumpPressed, jumpHeld, cameraYaw] world in
                 // Cache parameters before iterating
                 let acceleration = world.parameters.input.movementAcceleration
                 let damping = world.parameters.input.velocityDamping
@@ -248,15 +254,14 @@ public final class DSLEngineController: @unchecked Sendable {
                         // Check if entity has a character controller
                         if state.characterController != nil {
                             // Use character controller input system
-                            // Convert world-space movement to 2D input (x = strafe, y = forward)
-                            let inputX = movementVector.x  // strafe
-                            let inputY = -movementVector.z // forward (negative Z is forward in world space)
-                            state.characterController?.movementInput = SimVec2(x: inputX, y: inputY)
+                            // Pass raw directional input - CharacterController handles camera rotation
+                            // rawInput: x = strafe (A/D), y = forward (W/S)
+                            state.characterController?.movementInput = rawInput
                             state.characterController?.cameraYaw = cameraYaw
                             state.characterController?.jumpPressed = jumpPressed
                             state.characterController?.jumpHeld = jumpHeld
                         } else if !movementVector.isZero {
-                            // Use simple acceleration-based movement
+                            // Use simple acceleration-based movement (world-space, already rotated)
                             let accel = movementVector.clampedMagnitude(maxLength: 1)
                                 .multiplied(by: acceleration)
                             state.kinematics.linearAcceleration = accel
@@ -715,6 +720,42 @@ public final class DSLEngineController: @unchecked Sendable {
             }
         }
         return nil
+    }
+
+    // MARK: - Spawn/Despawn Callbacks
+
+    /// Execute onSpawn callbacks for entities that have been registered.
+    private func executeSpawnCallbacks(for entities: [WorldState.Entity]) {
+        for entity in entities {
+            guard let descriptor = entityMap[entity.id],
+                  let lifecycle = descriptor.modifiers.lifecycle,
+                  let callbackID = lifecycle.onSpawnCallbackID else { continue }
+
+            let context = EntityLifecycleContext(
+                entityID: entity.id,
+                tick: Tick(rawValue: 0),
+                position: entity.entityState.transform.position,
+                attributeQuery: nil
+            )
+
+            LifecycleCallbackRegistry.shared.executeEntityCallback(id: callbackID, context: context)
+        }
+    }
+
+    /// Execute onDespawn callbacks and cleanup for an entity being removed.
+    private func executeDespawnCallback(for entityID: EntityID, position: SimVec3, tick: Tick) {
+        guard let descriptor = entityMap[entityID],
+              let lifecycle = descriptor.modifiers.lifecycle,
+              let callbackID = lifecycle.onDespawnCallbackID else { return }
+
+        let context = EntityLifecycleContext(
+            entityID: entityID,
+            tick: tick,
+            position: position,
+            attributeQuery: nil
+        )
+
+        LifecycleCallbackRegistry.shared.executeEntityCallback(id: callbackID, context: context)
     }
 }
 
