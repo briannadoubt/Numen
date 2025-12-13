@@ -89,7 +89,7 @@ struct SessionManager {
 
     mutating func registerConnection(peer: NetworkPeer, now: ContinuousClock.Instant) -> SessionLifecycleEvent? {
         guard sessions[peer.id] == nil else { return nil }
-        sessions[peer.id] = SessionRecord(
+        let record = SessionRecord(
             peer: peer,
             playerID: nil,
             canonicalPlayerUUID: nil,
@@ -99,7 +99,10 @@ struct SessionManager {
             acknowledgedSequence: nil,
             acknowledgementMask: nil
         )
-        return .joined(snapshot(for: peer.id)!)
+        sessions[peer.id] = record
+        // Use the record directly to create snapshot - avoids force unwrap
+        guard let session = snapshot(for: peer.id, using: record) else { return nil }
+        return .joined(session)
     }
 
     mutating func recordDisconnect(
@@ -111,10 +114,10 @@ struct SessionManager {
         record.state = .disconnected(reason)
         record.lastActivity = now
         record.pending.removeAll()
-        sessions[peerID] = record
-        let snapshot = snapshot(for: peerID)!
+        // Create snapshot from record before removing from sessions
+        guard let session = snapshot(for: peerID, using: record) else { return nil }
         sessions.removeValue(forKey: peerID)
-        return .disconnected(snapshot)
+        return .disconnected(session)
     }
 
     mutating func ensureAuthenticated(

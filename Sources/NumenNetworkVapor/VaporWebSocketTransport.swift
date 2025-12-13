@@ -105,11 +105,13 @@ public actor VaporWebSocketTransport: NetworkTransport {
         }
 
         await sendSemaphore.wait()
-        defer { Task { await sendSemaphore.signal() } }
-
+        // Signal must be awaited before returning to maintain backpressure guarantees.
+        // Using do/catch instead of defer with fire-and-forget Task.
         do {
             try await ws.send(packet.payload)
+            await sendSemaphore.signal()
         } catch {
+            await sendSemaphore.signal()
             throw NetworkTransportError.recoverable(description: "send failed: \(error)")
         }
     }
