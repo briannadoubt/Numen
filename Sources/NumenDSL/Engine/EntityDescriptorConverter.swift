@@ -106,7 +106,10 @@ public struct EntityDescriptorConverter {
 
             // Convert rigid body configuration
             if let rbConfig = sim.rigidBody {
-                state.rigidBody = RigidBody(
+                // Determine if body can sleep (preventSleep inverts canSleep)
+                let canSleep = !(sim.sleepConfiguration?.preventSleep ?? false)
+
+                var rigidBody = RigidBody(
                     mass: rbConfig.mass,
                     isKinematic: rbConfig.isKinematic,
                     linearDrag: rbConfig.linearDrag,
@@ -115,8 +118,19 @@ public struct EntityDescriptorConverter {
                     angularDrag: rbConfig.angularDrag,
                     inertiaTensor: rbConfig.inertiaTensor,
                     freezeRotation: rbConfig.freezeRotation,
-                    ccd: rbConfig.ccd
+                    ccd: rbConfig.ccd,
+                    canSleep: canSleep
                 )
+
+                // Apply initial impulses if specified
+                if let impulse = sim.initialImpulse {
+                    rigidBody.applyImpulse(impulse)
+                }
+                if let angularImpulse = sim.initialAngularImpulse {
+                    rigidBody.applyAngularImpulse(angularImpulse)
+                }
+
+                state.rigidBody = rigidBody
             }
         } else {
             // Visual-only entity
