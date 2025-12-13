@@ -470,9 +470,12 @@ public struct IslandBuilder: Sendable {
 
         func find(_ x: EntityID) -> EntityID {
             var current = x
-            while parent[current] != current {
-                // Path compression
-                let grandparent = parent[parent[current]!]!
+            while let currentParent = parent[current], currentParent != current {
+                // Path compression - safely get grandparent
+                guard let grandparent = parent[currentParent] else {
+                    // Invariant violated - parent chain broken, return current as root
+                    return current
+                }
                 parent[current] = grandparent
                 current = grandparent
             }

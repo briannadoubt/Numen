@@ -204,7 +204,10 @@ struct SessionManager {
         guard var record = sessions[peer.id] else { return events }
 
         guard case .authenticated = record.state else { return events }
-        if record.playerID != commands.first?.playerID {
+        // Safe: guard !commands.isEmpty above ensures first exists
+        guard let firstCommand = commands.first else { return events }
+
+        if record.playerID != firstCommand.playerID {
             let reason = "player mismatch"
             record.state = .disconnected(.authenticationFailed(reason))
             sessions[peer.id] = record
@@ -216,8 +219,8 @@ struct SessionManager {
             return events
         }
 
-        let expectedTick = commands.first!.tick
-        let expectedPlayer = commands.first!.playerID
+        let expectedTick = firstCommand.tick
+        let expectedPlayer = firstCommand.playerID
         let hasMismatchedTick = commands.contains { $0.tick != expectedTick }
         let hasMismatchedPlayer = commands.contains { $0.playerID != expectedPlayer }
         if hasMismatchedTick || hasMismatchedPlayer {

@@ -190,7 +190,9 @@ public actor MatchmakingQueue {
 
         queues[key, default: []].append(player)
         ticketToKey[ticket.id] = key
-        ticketToStatus[ticket.id] = .queued(position: queues[key]!.count, estimatedWait: nil)
+        // Safe: we just appended to queues[key] above, so it exists
+        let queueCount = queues[key]?.count ?? 1
+        ticketToStatus[ticket.id] = .queued(position: queueCount, estimatedWait: nil)
 
         logger.info("Player \(playerID) joined queue for \(preferences.gameMode) in \(preferences.regions)")
 

@@ -44,8 +44,9 @@ public final class WebSocketClientFactory: Sendable {
     public init(security: VaporWebSocketSecurity = VaporWebSocketSecurity()) {
         self.security = security
 
-        var continuation: AsyncStream<ConnectionEvent>.Continuation!
-        self.connectionEvents = AsyncStream { continuation = $0 }
+        // Use makeStream to avoid IUO pattern - cleaner and safer
+        let (stream, continuation) = AsyncStream<ConnectionEvent>.makeStream()
+        self.connectionEvents = stream
         self.eventContinuation = continuation
     }
 
