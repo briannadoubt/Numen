@@ -1227,8 +1227,19 @@ private struct Motion {
     }
 
     /// Entity's friction value (default 0.5 if not set).
+    /// Character controllers return 0 friction to avoid slowing movement on ground.
     var friction: Float {
-        state.attributes.value(for: Self.frictionKey)?.current ?? 0.5
+        // Character controllers handle their own acceleration/deceleration,
+        // so we don't apply collision friction to them
+        if state.characterController != nil {
+            return 0.0
+        }
+        return state.attributes.value(for: Self.frictionKey)?.current ?? 0.5
+    }
+
+    /// Whether this entity has a character controller.
+    var hasCharacterController: Bool {
+        state.characterController != nil
     }
 
     /// Whether this entity's collider is a trigger (detects but doesn't block).
