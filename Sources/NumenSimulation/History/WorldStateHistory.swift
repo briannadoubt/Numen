@@ -63,18 +63,24 @@ public struct WorldStateHistory: Sendable {
         ring[index] = state
 
         // Update tick range
-        if newestTick == nil || tick > newestTick! {
+        if let newest = newestTick {
+            if tick > newest {
+                newestTick = tick
+            }
+        } else {
             newestTick = tick
         }
 
         // Update oldest tick - it's either this tick (first entry) or
         // needs recalculation if we overwrote something
-        if oldestTick == nil {
+        if let oldest = oldestTick {
+            if tick.rawValue >= oldest.rawValue + UInt64(capacity) {
+                // We've wrapped around and overwritten old data
+                // Oldest is now (newest - capacity + 1)
+                oldestTick = Tick(rawValue: tick.rawValue - UInt64(capacity - 1))
+            }
+        } else {
             oldestTick = tick
-        } else if tick.rawValue >= oldestTick!.rawValue + UInt64(capacity) {
-            // We've wrapped around and overwritten old data
-            // Oldest is now (newest - capacity + 1)
-            oldestTick = Tick(rawValue: tick.rawValue - UInt64(capacity - 1))
         }
     }
 
