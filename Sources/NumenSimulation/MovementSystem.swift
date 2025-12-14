@@ -13,6 +13,17 @@ public struct MovementSystem: Sendable {
     /// Constraint solver for physics joints.
     public var constraintSolver: ConstraintSolver
 
+    // MARK: - Reusable buffers (reduce per-tick allocations)
+
+    /// Reusable motion array - cleared and reused each tick to avoid allocations.
+    private var motionBuffer: [Motion] = []
+    /// Reusable collision pairs set - cleared and reused each tick.
+    private var pairBuffer: Set<WorldState.CollisionPair> = []
+    /// Reusable collision details dictionary - cleared and reused each tick.
+    private var detailBuffer: [WorldState.CollisionPair: CollisionDetail] = [:]
+    /// Reusable ground contacts dictionary - cleared and reused each tick.
+    private var groundBuffer: [EntityID: GroundContact] = [:]
+
     public init(maxCollisionResolutionPasses: Int = 3, ccdEnabled: Bool = true) {
         self.maxCollisionResolutionPasses = max(1, maxCollisionResolutionPasses)
         self.ccdEnabled = ccdEnabled
@@ -32,7 +43,11 @@ public struct MovementSystem: Sendable {
         let movementParameters = world.parameters.input
         let gravity = world.parameters.gravity
         let groundThreshold = world.parameters.groundThresholdCosine
-        var motions: [Motion] = []
+
+        // Swap buffers to local variables, work on locals, then swap back.
+        // This avoids per-tick allocations while satisfying Swift's exclusivity rules.
+        var motions = motionBuffer
+        motions.removeAll(keepingCapacity: true)
         motions.reserveCapacity(world.entityCount)
 
         for entity in world.orderedEntities {
@@ -57,7 +72,10 @@ public struct MovementSystem: Sendable {
             ))
         }
 
-        guard !motions.isEmpty else { return }
+        guard !motions.isEmpty else {
+            motionBuffer = motions // preserve capacity
+            return
+        }
 
         // Solve physics constraints (joints)
         if !world.constraints.isEmpty {
@@ -73,10 +91,15 @@ public struct MovementSystem: Sendable {
             )
         }
 
+        // Swap collision buffers to local variables
+        var currentPairs = pairBuffer
+        var collisionDetails = detailBuffer
+        var groundContacts = groundBuffer
+        currentPairs.removeAll(keepingCapacity: true)
+        collisionDetails.removeAll(keepingCapacity: true)
+        groundContacts.removeAll(keepingCapacity: true)
+
         // Resolve collisions and collect current collision pairs + ground contacts
-        var currentPairs: Set<WorldState.CollisionPair> = []
-        var collisionDetails: [WorldState.CollisionPair: CollisionDetail] = [:]
-        var groundContacts: [EntityID: GroundContact] = [:]
         resolveCollisions(
             for: &motions,
             in: world.collisionSpace,
@@ -149,6 +172,12 @@ public struct MovementSystem: Sendable {
 
         // Update active pairs for next tick
         world.activeCollisionPairs = currentPairs
+
+        // Swap buffers back to preserve capacity for next tick
+        motionBuffer = motions
+        pairBuffer = currentPairs
+        detailBuffer = collisionDetails
+        groundBuffer = groundContacts
     }
 }
 

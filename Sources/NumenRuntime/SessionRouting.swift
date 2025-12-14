@@ -258,7 +258,8 @@ struct SessionManager {
 
         events.append(contentsOf: expireIdle(now: now))
 
-        for key in sessions.keys.sorted(by: { $0.rawValue.uuidString < $1.rawValue.uuidString }) {
+        // Sort by raw UUID bytes for determinism without string conversion overhead
+        for key in sessions.keys.sorted(by: { $0.rawValue < $1.rawValue }) {
             guard var record = sessions[key] else { continue }
             guard case .authenticated = record.state else { continue }
 

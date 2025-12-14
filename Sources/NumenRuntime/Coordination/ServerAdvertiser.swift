@@ -372,13 +372,14 @@ public actor ServerAdvertiser {
 actor CoordinationTransport {
     private let url: URL
     private var webSocketTask: URLSessionWebSocketTask?
-    private let session: URLSession
+    private var session: URLSession?
     private var messageStream: AsyncThrowingStream<CoordinationToServerMessage, Error>?
     private var messageContinuation: AsyncThrowingStream<CoordinationToServerMessage, Error>.Continuation?
+    private var receiveTask: Task<Void, Never>?
+    private var isInvalidated = false
 
     init(url: URL) {
         self.url = url
-        self.session = URLSession(configuration: .default)
     }
 
     var messages: AsyncThrowingStream<CoordinationToServerMessage, Error> {
@@ -395,20 +396,41 @@ actor CoordinationTransport {
     }
 
     func connect() async throws {
-        let task = session.webSocketTask(with: url)
+        // Create a fresh session for each connection to ensure proper cleanup
+        let newSession = URLSession(configuration: .default)
+        session = newSession
+        isInvalidated = false
+
+        let task = newSession.webSocketTask(with: url)
         webSocketTask = task
         task.resume()
 
-        // Start receive loop
-        Task {
-            await receiveLoop()
+        // Start receive loop with structured cancellation
+        receiveTask = Task { [weak self] in
+            await self?.receiveLoop()
         }
     }
 
     func disconnect() async {
+        // Cancel receive task first to stop processing
+        receiveTask?.cancel()
+        receiveTask = nil
+
+        // Cancel WebSocket task
         webSocketTask?.cancel(with: .goingAway, reason: nil)
         webSocketTask = nil
+
+        // Finish continuation to release any waiting consumers
         messageContinuation?.finish()
+        messageContinuation = nil
+        messageStream = nil
+
+        // Invalidate session to release resources - must be called to prevent leaks
+        if let session = session, !isInvalidated {
+            session.invalidateAndCancel()
+            isInvalidated = true
+        }
+        session = nil
     }
 
     func send(_ message: ServerToCoordinationMessage) async throws {

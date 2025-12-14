@@ -1101,7 +1101,11 @@ public actor NumenEngine {
             packet: packet,
             receivedAt: receiveTime
         ) {
-            let shifted = Int64(receiveTime.rawValue) + Int64(estimate.offsetMicros)
+            // Sanity check: reject extreme time adjustments (>10 seconds) to prevent corruption
+            // from malformed packets or extreme network conditions
+            let maxAdjustmentMicros: Double = 10_000_000 // 10 seconds
+            let clampedOffset = min(max(estimate.offsetMicros, -maxAdjustmentMicros), maxAdjustmentMicros)
+            let shifted = Int64(receiveTime.rawValue) + Int64(clampedOffset)
             timeSyncElapsed = SimTime(rawValue: UInt64(max(Int64(0), shifted)))
             timeSynchronizer.setElapsed(timeSyncElapsed)
             var enrichedSample = packet.latencySample
