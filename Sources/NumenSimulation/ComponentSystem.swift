@@ -77,8 +77,16 @@ private struct AnyComponentRegistration {
 
     init<C: SimulationComponent>(_ type: C.Type) {
         notifyRemoval = { payload, entity, world, decoder in
-            guard let decoded = try? decoder.decode(C.self, from: Data(payload.bytes)) else { return }
-            decoded.didRemove(from: entity, world: &world)
+            do {
+                let decoded = try decoder.decode(C.self, from: Data(payload.bytes))
+                decoded.didRemove(from: entity, world: &world)
+            } catch {
+                // Component cleanup is skipped on decode failure.
+                // This shouldn't happen with valid data but log in debug.
+                #if DEBUG
+                print("Warning: Failed to decode \(C.self) for removal notification: \(error)")
+                #endif
+            }
         }
     }
 }

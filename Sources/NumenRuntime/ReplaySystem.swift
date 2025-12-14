@@ -19,6 +19,7 @@ public actor ReplayRecorder {
     private var maxTick: Tick = .zero
     private var state: RecorderState = .idle
     private var closed = false
+    private var writeErrorCount: Int = 0
 
     public init(configuration: EngineConfiguration, storageURL: URL? = nil, randomSeed: UInt64 = 0) throws {
         let directory = storageURL ?? Self.defaultStorageDirectory()
@@ -105,10 +106,17 @@ public actor ReplayRecorder {
                 }
             }
         } catch {
-            // Intentionally swallow errors during recording so the runtime path
-            // never crashes; tooling can surface file-system issues separately.
+            // Track error count so metadata can indicate incomplete recording.
+            // Don't crash - game stability is more important than replay integrity.
+            writeErrorCount &+= 1
         }
     }
+
+    /// Returns true if any write errors occurred during recording.
+    public var hasWriteErrors: Bool { writeErrorCount > 0 }
+
+    /// Number of events that failed to write.
+    public var droppedEventCount: Int { writeErrorCount }
 
     private static func defaultStorageDirectory() -> URL {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first

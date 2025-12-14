@@ -433,30 +433,38 @@ public extension EntityState {
         for component in components {
             switch component.identifier {
             case ComponentIdentifierNamespace.transform:
-                let payload: TransformComponentPayload = decodeComponent(component, decoder: decoder)
-                transform = payload.transform
+                if let payload: TransformComponentPayload = decodeComponent(component, decoder: decoder) {
+                    transform = payload.transform
+                }
             case ComponentIdentifierNamespace.motion:
-                let payload: MotionComponentPayload = decodeComponent(component, decoder: decoder)
-                kinematics = payload.kinematics
+                if let payload: MotionComponentPayload = decodeComponent(component, decoder: decoder) {
+                    kinematics = payload.kinematics
+                }
             case ComponentIdentifierNamespace.attributes:
-                let payload: AttributesComponentPayload = decodeComponent(component, decoder: decoder)
-                attributes = payload.attributes
+                if let payload: AttributesComponentPayload = decodeComponent(component, decoder: decoder) {
+                    attributes = payload.attributes
+                }
             case ComponentIdentifierNamespace.gameplay:
-                let payload: GameplayComponentPayload = decodeComponent(component, decoder: decoder)
-                flags = payload.flags
-                controllingPlayer = payload.controllingPlayer
+                if let payload: GameplayComponentPayload = decodeComponent(component, decoder: decoder) {
+                    flags = payload.flags
+                    controllingPlayer = payload.controllingPlayer
+                }
             case ComponentIdentifierNamespace.collision:
-                let payload: CollisionComponentPayload = decodeComponent(component, decoder: decoder)
-                collision = payload.collision
+                if let payload: CollisionComponentPayload = decodeComponent(component, decoder: decoder) {
+                    collision = payload.collision
+                }
             case ComponentIdentifierNamespace.characterController:
-                let payload: CharacterControllerComponentPayload = decodeComponent(component, decoder: decoder)
-                characterController = payload.characterController
+                if let payload: CharacterControllerComponentPayload = decodeComponent(component, decoder: decoder) {
+                    characterController = payload.characterController
+                }
             case ComponentIdentifierNamespace.rigidBody:
-                let payload: RigidBodyComponentPayload = decodeComponent(component, decoder: decoder)
-                rigidBody = payload.rigidBody
+                if let payload: RigidBodyComponentPayload = decodeComponent(component, decoder: decoder) {
+                    rigidBody = payload.rigidBody
+                }
             case ComponentIdentifierNamespace.orientation:
-                let payload: OrientationComponentPayload = decodeComponent(component, decoder: decoder)
-                orientation = payload.orientation
+                if let payload: OrientationComponentPayload = decodeComponent(component, decoder: decoder) {
+                    orientation = payload.orientation
+                }
             default:
                 continue
             }
@@ -585,12 +593,16 @@ private extension EntityState {
     func decodeComponent<T: Decodable>(
         _ component: WorldSnapshot.ComponentState,
         decoder: JSONDecoder
-    ) -> T {
+    ) -> T? {
         do {
             let data = Data(component.payload.bytes)
             return try decoder.decode(T.self, from: data)
         } catch {
-            preconditionFailure("Failed to decode EntityState component \(component.identifier.rawValue): \(error)")
+            // Log error but don't crash - corrupted network data shouldn't crash the game
+            #if DEBUG
+            print("Warning: Failed to decode EntityState component \(component.identifier.rawValue): \(error)")
+            #endif
+            return nil
         }
     }
 }

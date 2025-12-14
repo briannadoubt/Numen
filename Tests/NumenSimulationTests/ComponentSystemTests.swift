@@ -98,3 +98,48 @@ private struct MarkerComponent: SimulationComponent {
     #expect(payloads.sorted() == [7, 9])
     #expect(world.entityCount == 0)
 }
+
+// MARK: - Stability regression tests
+
+@Test func componentRegistryHandlesCorruptedPayloadGracefully() async throws {
+    var world = WorldState()
+    let entityID = EntityID(rawValue: 42)
+    world.upsert(entity: WorldState.Entity(id: entityID))
+
+    // First register a valid component so it's in the registry
+    world.upsertComponent(HealthComponent(current: 50, max: 100), for: entityID)
+
+    // Create corrupted component state that will fail decoding
+    let corruptedPayload = WorldSnapshot.ComponentPayload(bytes: [0xFF, 0x00, 0xAB])
+    let corruptedComponent = WorldSnapshot.ComponentState(
+        identifier: HealthComponent.identifier,
+        payload: corruptedPayload
+    )
+
+    // This should NOT crash - registry should handle decode failure gracefully
+    world.componentRegistry.notifyRemoval(
+        of: [corruptedComponent],
+        entity: entityID,
+        world: &world
+    )
+
+    // World should remain stable after handling corrupted component removal
+    #expect(world.entityCount == 1)
+}
+
+@Test func componentDecodingReturnsNilForInvalidData() async throws {
+    var world = WorldState()
+    let entityID = EntityID(rawValue: 1)
+    world.upsert(entity: WorldState.Entity(id: entityID))
+    world.upsertComponent(HealthComponent(current: 75, max: 100), for: entityID)
+
+    // Create a corrupted component state with invalid JSON
+    let corruptedState = WorldSnapshot.ComponentState(
+        identifier: HealthComponent.identifier,
+        payload: WorldSnapshot.ComponentPayload(bytes: [0x00, 0x01, 0x02])
+    )
+
+    // Decode should return nil instead of crashing
+    let decoded: HealthComponent? = world.componentRegistry.decode(corruptedState)
+    #expect(decoded == nil)
+}

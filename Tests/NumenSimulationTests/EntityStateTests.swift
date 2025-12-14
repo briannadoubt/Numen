@@ -174,3 +174,64 @@ import Testing
 
     #expect(entity.entityState.flags.contains(.isInvulnerable))
 }
+
+// MARK: - Stability regression tests
+
+@Test func entityStateDecodesGracefullyWithCorruptedComponents() async throws {
+    // Simulates corrupted network data that could crash with preconditionFailure
+    let corruptedPayload = WorldSnapshot.ComponentPayload(bytes: [0xFF, 0xFE, 0x00, 0x01])
+    let corruptedComponent = WorldSnapshot.ComponentState(
+        identifier: ComponentIdentifier(rawValue: "entity.transform"),
+        payload: corruptedPayload
+    )
+
+    let snapshotEntity = WorldSnapshot.EntityState(
+        entity: EntityID(rawValue: 42),
+        components: [corruptedComponent]
+    )
+
+    // This should NOT crash - EntityState should handle invalid data gracefully
+    let reconstructed = EntityState(snapshotEntity: snapshotEntity)
+
+    // Entity should be created with default values when component decoding fails
+    #expect(reconstructed.id.rawValue == 42)
+    #expect(reconstructed.transform == SimTransform())
+}
+
+@Test func entityStateHandlesMixedValidAndCorruptedComponents() async throws {
+    // Create a valid collision component - wrapped in CollisionComponentPayload structure
+    let validCollision = EntityState.Collision(
+        offset: SimVec3(x: 0, y: 1, z: 0),
+        halfExtents: SimVec3(x: 0.5, y: 0.5, z: 0.5)
+    )
+    // EntityState wraps collision in {"collision": {...}} wrapper for encoding
+    struct CollisionWrapper: Codable {
+        var collision: EntityState.Collision
+    }
+    let encoder = NumenCodec.JSON.encoder(prettyPrinted: false)
+    let validData = try encoder.encode(CollisionWrapper(collision: validCollision))
+    let validPayload = WorldSnapshot.ComponentPayload(bytes: Array(validData))
+    let validComponent = WorldSnapshot.ComponentState(
+        identifier: ComponentIdentifier(rawValue: "entity.collision"),
+        payload: validPayload
+    )
+
+    // Create a corrupted transform component
+    let corruptedPayload = WorldSnapshot.ComponentPayload(bytes: [0x00, 0x01, 0x02])
+    let corruptedComponent = WorldSnapshot.ComponentState(
+        identifier: ComponentIdentifier(rawValue: "entity.transform"),
+        payload: corruptedPayload
+    )
+
+    let snapshotEntity = WorldSnapshot.EntityState(
+        entity: EntityID(rawValue: 99),
+        components: [validComponent, corruptedComponent]
+    )
+
+    // Should decode valid components while gracefully handling corrupted ones
+    let reconstructed = EntityState(snapshotEntity: snapshotEntity)
+
+    #expect(reconstructed.id.rawValue == 99)
+    #expect(reconstructed.collision == validCollision)
+    #expect(reconstructed.transform == SimTransform()) // Default when corrupted
+}

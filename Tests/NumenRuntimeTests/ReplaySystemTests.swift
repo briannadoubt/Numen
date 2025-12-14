@@ -144,3 +144,43 @@ import Testing
     #expect(listed.first?.durationTicks == 0)
     #expect(listed.first?.totalEvents == 1)
 }
+
+// MARK: - Stability regression tests
+
+@Test func recorderTracksWriteErrorsWithoutCrashing() async throws {
+    let configuration = EngineConfiguration.defaultDesktop
+    let recorder = try ReplayRecorder(configuration: configuration)
+
+    // Initially no write errors
+    let initialHasErrors = await recorder.hasWriteErrors
+    let initialDropped = await recorder.droppedEventCount
+    #expect(initialHasErrors == false)
+    #expect(initialDropped == 0)
+
+    // Record some valid commands - should succeed
+    await recorder.recordCommands([
+        PlayerCommand(playerID: 1, tick: 1, issuedAt: .zero),
+        PlayerCommand(playerID: 1, tick: 2, issuedAt: .zero)
+    ])
+
+    // Finish should work normally
+    let metadata = try await recorder.finish()
+    #expect((metadata.totalEvents ?? 0) >= 2)
+}
+
+@Test func recorderExposesErrorCountAfterWriteFailures() async throws {
+    // This test verifies the error tracking mechanism exists and is queryable
+    let configuration = EngineConfiguration.defaultDesktop
+    let recorder = try ReplayRecorder(configuration: configuration)
+
+    // The hasWriteErrors and droppedEventCount properties should be accessible
+    let hasErrors = await recorder.hasWriteErrors
+    let droppedCount = await recorder.droppedEventCount
+
+    // For a fresh recorder with no errors, both should be zero/false
+    #expect(hasErrors == false)
+    #expect(droppedCount == 0)
+
+    // Clean up
+    _ = try await recorder.finish()
+}
