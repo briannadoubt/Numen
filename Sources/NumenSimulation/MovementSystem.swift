@@ -312,11 +312,11 @@ private extension MovementSystem {
         // damping is the decay rate per second, so we compute the per-frame multiplier
         let damping = SimMath.clamp(kinematics.damping, min: 0, max: 1)
         if damping > 0 {
-            // Using exponential decay: v = v * e^(-damping * dt)
-            // For small damping values, approximate as: v = v * (1 - damping * dt)
-            // But for proper framerate independence, use pow
-            let dampingFactor = Foundation.pow(1.0 - damping, deltaSeconds * 60.0)
-            velocity = velocity * dampingFactor
+            // Using exponential decay: v = v * e^(-k * dt)
+            // We use exp(-damping * dt) for framerate-independent decay
+            // damping=1 means ~63% reduction per second, damping=5 means ~99% reduction per second
+            let dampingFactor = Foundation.exp(Double(-damping * deltaSeconds))
+            velocity = velocity * Float(dampingFactor)
         }
 
         let maxSpeed = kinematics.maxSpeedOverride ?? parameters.maxSpeed
@@ -641,10 +641,8 @@ private extension MovementSystem {
                 ) {
                     // Move to collision point
                     let safeTime = max(0, collision.timeOfImpact * deltaTime - rigidBody.ccd.skinWidth / max(velocity.length, 0.001))
-                    let newPosition = motions[index].state.transform.position + velocity * safeTime - velocity * deltaTime
-                    motions[index].state.transform.position = motions[index].state.transform.position + newPosition - motions[index].state.transform.position + velocity * safeTime
 
-                    // Actually: reset position to pre-integration, then move to safe position
+                    // Reset position to pre-integration, then move to safe position
                     // Since integration already moved us, we need to correct
                     let displacement = velocity * deltaTime
                     let safeDisplacement = velocity * safeTime
