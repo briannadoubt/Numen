@@ -21,6 +21,9 @@ public struct FixedTimeStepStepper: Sendable {
     private var tickBudget: Int
     private var movementSystem: MovementSystem
 
+    // Reusable buffer for tick events (avoids per-frame allocation)
+    private var tickEventsBuffer: [TickEvent] = []
+
     public init(
         configuration: SimulationConfiguration,
         initialLag: SimTime = .zero,
@@ -45,7 +48,9 @@ public struct FixedTimeStepStepper: Sendable {
 
         let frameIndex = metrics.totalFrames &+ 1
         var processedTicks = 0
-        var tickEvents: [TickEvent] = []
+
+        // Reuse buffer to avoid per-frame allocation
+        tickEventsBuffer.removeAll(keepingCapacity: true)
 
         while lag.rawValue >= fixedDelta.rawValue && processedTicks < tickBudget {
             lag = SimTime(rawValue: lag.rawValue &- fixedDelta.rawValue)
@@ -62,7 +67,7 @@ public struct FixedTimeStepStepper: Sendable {
                 fixedDelta: fixedDelta
             )
 
-            tickEvents.append(event)
+            tickEventsBuffer.append(event)
             hooks.onTick?(event)
         }
 
@@ -73,7 +78,7 @@ public struct FixedTimeStepStepper: Sendable {
             consumedTime: consumedTime,
             residualLag: lag,
             wasClamped: clamped,
-            tickEvents: tickEvents
+            tickEvents: tickEventsBuffer
         )
 
         metrics.recordFrame(

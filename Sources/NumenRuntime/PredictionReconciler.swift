@@ -34,14 +34,22 @@ struct PredictionReconciler {
     mutating func recordCommands(_ commands: [PlayerCommand], for tick: Tick) {
         guard config.isPredictionEnabled else { return }
         guard !commands.isEmpty else { return }
-        var merged = commandHistory[tick] ?? []
-        merged.append(contentsOf: commands)
-        merged.sort { lhs, rhs in
-            if lhs.tick != rhs.tick { return lhs.tick < rhs.tick }
-            if lhs.playerID != rhs.playerID { return lhs.playerID.rawValue < rhs.playerID.rawValue }
-            return lhs.issuedAt.rawValue < rhs.issuedAt.rawValue
+
+        // Use modify-in-place pattern to avoid dictionary lookups and preserve capacity
+        if commandHistory[tick] != nil {
+            commandHistory[tick]!.append(contentsOf: commands)
+            // Only sort if we merged multiple batches (single batch is already ordered)
+            if commandHistory[tick]!.count > commands.count {
+                commandHistory[tick]!.sort { lhs, rhs in
+                    if lhs.tick != rhs.tick { return lhs.tick < rhs.tick }
+                    if lhs.playerID != rhs.playerID { return lhs.playerID.rawValue < rhs.playerID.rawValue }
+                    return lhs.issuedAt.rawValue < rhs.issuedAt.rawValue
+                }
+            }
+        } else {
+            // First batch for this tick - no sorting needed
+            commandHistory[tick] = commands
         }
-        commandHistory[tick] = merged
         trimCommandHistory(anchoringAt: tick)
     }
 
@@ -136,8 +144,9 @@ struct PredictionReconciler {
         let cutoff = tick.rawValue > UInt64(config.reconciliationLookbackTicks)
             ? Tick(rawValue: tick.rawValue - UInt64(config.reconciliationLookbackTicks))
             : .zero
-        commandHistory = commandHistory.filter { entry in
-            entry.key >= cutoff
+        // Use removeValue in loop instead of filter to avoid creating new dictionary
+        for key in commandHistory.keys where key < cutoff {
+            commandHistory.removeValue(forKey: key)
         }
     }
 }

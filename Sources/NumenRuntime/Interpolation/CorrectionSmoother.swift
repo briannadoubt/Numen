@@ -231,22 +231,38 @@ private struct Blend: Sendable {
     var from: WorldSnapshot
     var to: WorldSnapshot
 
+    // Pre-computed lookups to avoid per-frame dictionary construction
+    var fromLookup: [EntityID: EntityState]
+    var toLookup: [EntityID: EntityState]
+    var blendEntityIDs: [EntityID]
+
+    init(startTick: Tick, from: WorldSnapshot, to: WorldSnapshot) {
+        self.startTick = startTick
+        self.from = from
+        self.to = to
+        // Pre-compute lookups once at blend start instead of every frame
+        self.fromLookup = Dictionary(uniqueKeysWithValues: from.entities.map { entity in
+            (entity.entity, EntityState(snapshotEntity: entity))
+        })
+        self.toLookup = Dictionary(uniqueKeysWithValues: to.entities.map { entity in
+            (entity.entity, EntityState(snapshotEntity: entity))
+        })
+        self.blendEntityIDs = Set(fromLookup.keys).union(toLookup.keys).sorted(by: { $0.rawValue < $1.rawValue })
+    }
+
     func blended(at t: Float, carrying frameSnapshot: WorldSnapshot) -> WorldSnapshot {
         let clamped = SimMath.clamp01(t)
-        let fromLookup = lookup(from)
-        let toLookup = lookup(to)
+        // Only compute frame lookup per-frame (from/to are cached)
         let frameLookup = lookup(frameSnapshot)
-        let ids = Set(fromLookup.keys)
-            .union(toLookup.keys)
-            .union(frameLookup.keys)
-            .sorted(by: { $0.rawValue < $1.rawValue })
+        // Merge frame entities with cached blend entities
+        let ids = Set(blendEntityIDs).union(frameLookup.keys).sorted(by: { $0.rawValue < $1.rawValue })
 
         var blendedEntities: [WorldSnapshot.EntityState] = []
         blendedEntities.reserveCapacity(ids.count)
 
         for id in ids {
-            let fromState = fromLookup[id]
-            let toState = toLookup[id]
+            let fromState = self.fromLookup[id]
+            let toState = self.toLookup[id]
             let blended = blendEntity(frame: frameLookup[id], from: fromState, to: toState, t: clamped)
             if let blended { blendedEntities.append(blended) }
         }
