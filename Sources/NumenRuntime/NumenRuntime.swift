@@ -1628,8 +1628,10 @@ public actor NumenEngine {
         var suggestedSleep: SimTime?
 
         if adjustedDeltaTime.rawValue > targetDelta.rawValue {
-            overrunBy = SimTime(rawValue: adjustedDeltaTime.rawValue &- targetDelta.rawValue)
-            if let overrun = overrunBy {
+            let overrun = SimTime(rawValue: adjustedDeltaTime.rawValue &- targetDelta.rawValue)
+            overrunBy = overrun
+            // Only warn if overrun exceeds half a tick (significant jitter, not normal variance)
+            if overrun.rawValue > targetDelta.rawValue / 2 {
                 warnings.append(.overrun(by: overrun))
             }
         } else if targetDelta.rawValue > adjustedDeltaTime.rawValue && applySleepStrategy {
