@@ -128,7 +128,8 @@ public extension SimQuaternion {
             cosHalfTheta = -cosHalfTheta
         }
 
-        // If quaternions are very close, use linear interpolation
+        // If quaternions are very close (or near-antipodal after flip), use nlerp
+        // This handles both the identity case and numerical instability near boundaries
         if cosHalfTheta > 0.9995 {
             return SimQuaternion(
                 x: x + (target.x - x) * clampedT,
@@ -138,8 +139,22 @@ public extension SimQuaternion {
             ).normalized()
         }
 
+        let sinHalfThetaSquared = 1.0 - cosHalfTheta * cosHalfTheta
+
+        // Guard against division instability when sinHalfTheta is very small
+        // This can happen with near-antipodal quaternions after the flip above
+        guard sinHalfThetaSquared > 1e-10 else {
+            // Fall back to nlerp for stability
+            return SimQuaternion(
+                x: x + (target.x - x) * clampedT,
+                y: y + (target.y - y) * clampedT,
+                z: z + (target.z - z) * clampedT,
+                w: w + (target.w - w) * clampedT
+            ).normalized()
+        }
+
+        let sinHalfTheta = sqrt(sinHalfThetaSquared)
         let halfTheta = acos(cosHalfTheta)
-        let sinHalfTheta = sqrt(1.0 - cosHalfTheta * cosHalfTheta)
 
         let ratioA = Float(sin((1.0 - Double(clampedT)) * halfTheta) / sinHalfTheta)
         let ratioB = Float(sin(Double(clampedT) * halfTheta) / sinHalfTheta)

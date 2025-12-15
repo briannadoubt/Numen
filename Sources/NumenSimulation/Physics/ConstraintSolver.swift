@@ -71,8 +71,9 @@ public struct ConstraintSolver: Sendable {
         jointConstraints: [any Constraint],
         deltaTime: Float
     ) {
-        // Use CFAbsoluteTimeGetCurrent() instead of Date() to avoid allocations in hot path
-        let startTime = CFAbsoluteTimeGetCurrent()
+        // Only collect timing stats when explicitly enabled to avoid non-deterministic calls
+        // in the simulation hot path (CFAbsoluteTimeGetCurrent can vary between runs)
+        let startTime: CFAbsoluteTime? = configuration.collectTimingStats ? CFAbsoluteTimeGetCurrent() : nil
 
         // Order constraints for shock propagation
         if configuration.shockPropagation {
@@ -108,15 +109,20 @@ public struct ConstraintSolver: Sendable {
         // Cache contacts for next frame
         cacheContacts(contactConstraints)
 
-        // Update stats
-        let elapsed = CFAbsoluteTimeGetCurrent() - startTime
+        // Update stats (timing is zero if collection disabled)
+        let solveTimeMs: Float
+        if let startTime {
+            solveTimeMs = Float((CFAbsoluteTimeGetCurrent() - startTime) * 1000)
+        } else {
+            solveTimeMs = 0
+        }
         lastSolveStats = SolverStats(
             contactCount: contactConstraints.count,
             jointCount: jointConstraints.count,
             velocityIterations: configuration.velocityIterations,
             positionIterations: configuration.positionIterations,
             maxPenetration: maxPenetration,
-            solveTimeMs: Float(elapsed * 1000)
+            solveTimeMs: solveTimeMs
         )
     }
 

@@ -24,6 +24,10 @@ public struct SweepAndPruneBroadPhase: BroadPhase {
     /// Sorted endpoints on primary axis.
     private var endpoints: [Endpoint]
 
+    /// Lookup from proxyID to (minIndex, maxIndex) for O(1) endpoint access.
+    /// Indices become stale after sort but are refreshed during sortAndSweep.
+    private var endpointIndices: [BroadPhaseProxyID: (min: Int, max: Int)]
+
     /// Set of currently overlapping pairs on primary axis.
     private var overlappingOnAxis: Set<BroadPhasePair>
 
@@ -34,6 +38,7 @@ public struct SweepAndPruneBroadPhase: BroadPhase {
         self.primaryAxis = primaryAxis
         self.proxies = [:]
         self.endpoints = []
+        self.endpointIndices = [:]
         self.overlappingOnAxis = []
         self.needsSort = false
     }
@@ -81,17 +86,20 @@ public struct SweepAndPruneBroadPhase: BroadPhase {
 
         proxies[proxy.id] = proxy
 
-        // Add endpoints
+        // Add endpoints and track indices for O(1) lookup
+        let minIndex = endpoints.count
         endpoints.append(Endpoint(
             proxyID: proxy.id,
             isMin: true,
             value: axisValue(proxy.aabb, isMin: true)
         ))
+        let maxIndex = endpoints.count
         endpoints.append(Endpoint(
             proxyID: proxy.id,
             isMin: false,
             value: axisValue(proxy.aabb, isMin: false)
         ))
+        endpointIndices[proxy.id] = (min: minIndex, max: maxIndex)
 
         needsSort = true
     }
@@ -101,6 +109,9 @@ public struct SweepAndPruneBroadPhase: BroadPhase {
 
         proxies.removeValue(forKey: proxyID)
         endpoints.removeAll { $0.proxyID == proxyID }
+
+        // Invalidate all cached indices since array shifted
+        endpointIndices.removeAll(keepingCapacity: true)
 
         // Remove pairs involving this proxy
         overlappingOnAxis = overlappingOnAxis.filter {
@@ -114,10 +125,21 @@ public struct SweepAndPruneBroadPhase: BroadPhase {
         proxy.aabb = aabb
         proxies[proxyID] = proxy
 
-        // Update endpoint values
-        for i in endpoints.indices {
-            if endpoints[i].proxyID == proxyID {
-                endpoints[i].value = axisValue(aabb, isMin: endpoints[i].isMin)
+        // Use cached indices for O(1) endpoint update instead of O(n) scan
+        // Indices may be stale after sort, so fall back to linear scan if needed
+        if let indices = endpointIndices[proxyID],
+           indices.min < endpoints.count && indices.max < endpoints.count &&
+           endpoints[indices.min].proxyID == proxyID &&
+           endpoints[indices.max].proxyID == proxyID {
+            // Fast path: cached indices are still valid
+            endpoints[indices.min].value = axisValue(aabb, isMin: true)
+            endpoints[indices.max].value = axisValue(aabb, isMin: false)
+        } else {
+            // Slow path: indices stale, need linear scan (happens after sort until rebuild)
+            for i in endpoints.indices {
+                if endpoints[i].proxyID == proxyID {
+                    endpoints[i].value = axisValue(aabb, isMin: endpoints[i].isMin)
+                }
             }
         }
 
@@ -139,6 +161,7 @@ public struct SweepAndPruneBroadPhase: BroadPhase {
 
         // Filter overlapping pairs by full AABB intersection
         var pairs: [BroadPhasePair] = []
+        pairs.reserveCapacity(overlappingOnAxis.count / 2)  // Estimate ~50% pass full AABB check
 
         for pair in overlappingOnAxis {
             guard let proxyA = proxies[pair.proxyA],
@@ -162,6 +185,7 @@ public struct SweepAndPruneBroadPhase: BroadPhase {
     public mutating func clear() {
         proxies.removeAll()
         endpoints.removeAll()
+        endpointIndices.removeAll()
         overlappingOnAxis.removeAll()
         needsSort = false
     }
@@ -175,9 +199,21 @@ public struct SweepAndPruneBroadPhase: BroadPhase {
         endpoints.sort()
         overlappingOnAxis.removeAll()
 
+        // Rebuild endpoint indices after sort for O(1) lookups in update()
+        endpointIndices.removeAll(keepingCapacity: true)
+        endpointIndices.reserveCapacity(proxies.count)
+
         var activeSet = Set<BroadPhaseProxyID>()
 
-        for endpoint in endpoints {
+        for (index, endpoint) in endpoints.enumerated() {
+            // Track indices for O(1) update lookups
+            if endpoint.isMin {
+                endpointIndices[endpoint.proxyID] = (min: index, max: -1)
+            } else if var existing = endpointIndices[endpoint.proxyID] {
+                existing.max = index
+                endpointIndices[endpoint.proxyID] = existing
+            }
+
             if endpoint.isMin {
                 // Starting a new interval - it overlaps with all active intervals
                 for activeID in activeSet {

@@ -85,10 +85,7 @@ struct NetworkDiagnosticsTracker {
                 metric.delivered &+= 1
                 metric.inFlight = max(0, metric.inFlight - 1)
                 metric.lastLatencyMillis = millis
-                metric.latencies.append(millis)
-                if metric.latencies.count > historyDepth {
-                    metric.latencies.removeFirst(metric.latencies.count - historyDepth)
-                }
+                metric.appendLatency(millis, capacity: historyDepth)
             }
         }
     }
@@ -97,11 +94,8 @@ struct NetworkDiagnosticsTracker {
         let millis = Double(sample.sample.roundTrip.rawValue) / 1_000.0
         let historyDepth = config.historyDepth
         updateMetrics(for: sample.peer, role: role) { metric in
-            metric.latencies.append(millis)
             metric.lastLatencyMillis = millis
-            if metric.latencies.count > historyDepth {
-                metric.latencies.removeFirst(metric.latencies.count - historyDepth)
-            }
+            metric.appendLatency(millis, capacity: historyDepth)
         }
     }
 
@@ -124,9 +118,11 @@ struct NetworkDiagnosticsTracker {
             // Skip synthetic nil-role buckets when emitting connection snapshots/alerts to avoid duplicates.
             guard let role = metric.role else { continue }
             let latencies = metric.latencies
-            let p50 = percentile(latencies, 0.5)
-            let p95 = percentile(latencies, 0.95)
-            let jitter = averageJitter(latencies)
+            // Sort once for both percentile calculations instead of sorting twice
+            let sortedLatencies = latencies.sorted()
+            let p50 = percentileFromSorted(sortedLatencies, 0.5)
+            let p95 = percentileFromSorted(sortedLatencies, 0.95)
+            let jitter = averageJitter(metric)
             let loss = lossRatio(for: metric)
             let histogram = makeHistogram(latencies)
             let driftMicros = metric.driftMicros ?? timeSyncByPeer[key.peerID]?.offsetMicros
@@ -169,7 +165,12 @@ private extension NetworkDiagnosticsTracker {
     struct RollingMetrics {
         var peer: NetworkPeer?
         var role: NetworkConfiguration.EndpointRole?
+        /// Circular buffer for latency samples - use append(sample:capacity:) to add
         var latencies: [Double] = []
+        /// Write index for circular buffer
+        var latencyWriteIndex: Int = 0
+        /// Whether the circular buffer has wrapped around
+        var latencyWrapped: Bool = false
         var sent: Int = 0
         var delivered: Int = 0
         var dropped: Int = 0
@@ -177,6 +178,18 @@ private extension NetworkDiagnosticsTracker {
         var lastLatencyMillis: Double?
         var driftMicros: Int64?
         var driftWarning: Bool = false
+
+        /// Appends a latency sample using O(1) circular buffer logic
+        mutating func appendLatency(_ millis: Double, capacity: Int) {
+            if latencies.count < capacity {
+                latencies.append(millis)
+                latencyWriteIndex = latencies.count
+            } else {
+                latencies[latencyWriteIndex % capacity] = millis
+                latencyWriteIndex = (latencyWriteIndex + 1) % capacity
+                latencyWrapped = true
+            }
+        }
     }
 
     mutating func updateMetrics(for peer: NetworkPeer, role: NetworkConfiguration.EndpointRole?, mutate: (inout RollingMetrics) -> Void) {
@@ -192,7 +205,12 @@ private extension NetworkDiagnosticsTracker {
 
     func percentile(_ values: [Double], _ quantile: Double) -> Double? {
         guard !values.isEmpty else { return nil }
-        let sorted = values.sorted()
+        return percentileFromSorted(values.sorted(), quantile)
+    }
+
+    /// Calculates percentile from pre-sorted array to avoid redundant sorting.
+    func percentileFromSorted(_ sorted: [Double], _ quantile: Double) -> Double? {
+        guard !sorted.isEmpty else { return nil }
         let position = quantile * Double(sorted.count - 1)
         let lower = Int(position.rounded(.down))
         let upper = Int(position.rounded(.up))
@@ -201,15 +219,28 @@ private extension NetworkDiagnosticsTracker {
         return sorted[lower] * (1 - weight) + sorted[upper] * weight
     }
 
-    func averageJitter(_ values: [Double]) -> Double? {
+    /// Calculates average jitter accounting for circular buffer order.
+    /// Uses writeIndex and wrapped flag to reconstruct temporal order.
+    func averageJitter(_ metric: RollingMetrics) -> Double? {
+        let values = metric.latencies
         guard values.count >= 2 else { return nil }
-        var deltas: [Double] = []
-        deltas.reserveCapacity(values.count - 1)
-        for index in 1..<values.count {
-            deltas.append(abs(values[index] - values[index - 1]))
+
+        // Reconstruct temporal order from circular buffer
+        let temporalOrder: [Double]
+        if metric.latencyWrapped {
+            // Buffer has wrapped - oldest is at writeIndex, newest is at writeIndex-1
+            let writeIdx = metric.latencyWriteIndex % values.count
+            temporalOrder = Array(values[writeIdx...]) + Array(values[..<writeIdx])
+        } else {
+            // Buffer hasn't wrapped - data is in order
+            temporalOrder = values
         }
-        let total = deltas.reduce(0, +)
-        return total / Double(deltas.count)
+
+        var totalDelta: Double = 0
+        for index in 1..<temporalOrder.count {
+            totalDelta += abs(temporalOrder[index] - temporalOrder[index - 1])
+        }
+        return totalDelta / Double(temporalOrder.count - 1)
     }
 
     func makeHistogram(_ values: [Double]) -> [NetworkConnectionDiagnostics.HistogramBin] {

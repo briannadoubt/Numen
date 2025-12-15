@@ -140,3 +140,62 @@ actor TransportDiagnosticsRecorder {
     #expect(cleared.connections[key] == nil)
     #expect(cleared.alerts.isEmpty)
 }
+
+@Test func latencyCircularBufferRespectsCapacity() async throws {
+    let peer = NetworkPeer(label: "buffer-test")
+    let historyDepth = 8
+    var tracker = NetworkDiagnosticsTracker(
+        configuration: .init(historyDepth: historyDepth, latencyWarningMillis: 1000)
+    )
+
+    // Add more samples than the history depth
+    for i in 0..<20 {
+        tracker.record(
+            .delivered(peer: peer, channel: .commands, latency: .milliseconds(10 + i), byteCount: 1),
+            role: .commands
+        )
+    }
+
+    let snapshot = tracker.snapshot()
+    let key = NetworkDiagnosticsSnapshot.ConnectionKey(peerID: peer.id, role: .commands)
+    guard let connection = snapshot.connections[key] else {
+        Issue.record("Expected connection diagnostics")
+        return
+    }
+
+    // Should have exactly historyDepth samples, not more
+    #expect(connection.samples == historyDepth)
+
+    // The most recent samples should be retained (values 22-29ms for i=12..19)
+    // P50 should be around 25-26ms (middle of 22-29)
+    if let p50 = connection.latencyP50Millis {
+        #expect(p50 >= 20, "P50 should reflect recent samples, got \(p50)")
+        #expect(p50 <= 30, "P50 should reflect recent samples, got \(p50)")
+    }
+}
+
+@Test func latencyCircularBufferDoesNotGrowUnbounded() async throws {
+    let peer = NetworkPeer(label: "growth-test")
+    let historyDepth = 16
+    var tracker = NetworkDiagnosticsTracker(
+        configuration: .init(historyDepth: historyDepth, latencyWarningMillis: 1000)
+    )
+
+    // Simulate many packets over time - this would have caused O(n) removeFirst before
+    for _ in 0..<1000 {
+        tracker.record(
+            .delivered(peer: peer, channel: .commands, latency: .milliseconds(15), byteCount: 1),
+            role: .commands
+        )
+    }
+
+    let snapshot = tracker.snapshot()
+    let key = NetworkDiagnosticsSnapshot.ConnectionKey(peerID: peer.id, role: .commands)
+    guard let connection = snapshot.connections[key] else {
+        Issue.record("Expected connection diagnostics")
+        return
+    }
+
+    // Should still be bounded by historyDepth
+    #expect(connection.samples == historyDepth)
+}

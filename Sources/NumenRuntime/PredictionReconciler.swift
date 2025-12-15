@@ -133,9 +133,11 @@ struct PredictionReconciler {
     private mutating func trimHistory(anchoringAt tick: Tick) {
         let maxEntries = Int(max(config.maxPredictionTicks, config.reconciliationLookbackTicks)) + 4
         if history.count <= maxEntries { return }
-        let sorted = history.keys.sorted(by: { $0.rawValue < $1.rawValue })
-        let overflow = history.count - maxEntries
-        for key in sorted.prefix(overflow) where key.rawValue + UInt64(config.reconciliationLookbackTicks) < tick.rawValue {
+        // Use cutoff-based removal instead of sorting O(n log n) → O(n)
+        let cutoff = tick.rawValue > UInt64(config.reconciliationLookbackTicks)
+            ? Tick(rawValue: tick.rawValue - UInt64(config.reconciliationLookbackTicks))
+            : .zero
+        for key in history.keys where key < cutoff {
             history.removeValue(forKey: key)
         }
     }
@@ -160,15 +162,19 @@ private struct SnapshotDivergence {
             return
         }
 
-        let predictedEntities = Self.lookup(predicted)
-        let authoritativeEntities = Self.lookup(authoritative)
-        let allIDs = Set(predictedEntities.keys).union(authoritativeEntities.keys)
+        // Build lookup only for authoritative (smaller allocation)
+        // Then iterate predicted and check against authoritative
+        var authoritativeLookup: [EntityID: EntityState] = [:]
+        authoritativeLookup.reserveCapacity(authoritative.entities.count)
+        for entity in authoritative.entities {
+            authoritativeLookup[entity.entity] = EntityState(snapshotEntity: entity)
+        }
 
         var maxDelta: Float = 0
-        for id in allIDs {
-            let predictedState = predictedEntities[id]
-            let authoritativeState = authoritativeEntities[id]
-            guard let predictedState, let authoritativeState else { continue }
+        // Only iterate predicted entities - we only care about entities in both
+        for entity in predicted.entities {
+            guard let authoritativeState = authoritativeLookup[entity.entity] else { continue }
+            let predictedState = EntityState(snapshotEntity: entity)
             let delta = (predictedState.transform.position - authoritativeState.transform.position).length
             if delta > maxDelta {
                 maxDelta = delta
@@ -179,12 +185,6 @@ private struct SnapshotDivergence {
 
     func exceeds(positionThreshold: Float) -> Bool {
         maxPositionDelta > positionThreshold
-    }
-
-    private static func lookup(_ snapshot: WorldSnapshot) -> [EntityID: EntityState] {
-        Dictionary(uniqueKeysWithValues: snapshot.entities.map { entity in
-            (entity.entity, EntityState(snapshotEntity: entity))
-        })
     }
 }
 

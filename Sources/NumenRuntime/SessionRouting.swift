@@ -74,6 +74,12 @@ struct SessionManager {
     private var sessions: [NetworkPeerID: SessionRecord] = [:]
     private var authenticator: any PlayerSessionAuthenticator
     private let configuration: NetworkConfiguration.SessionRoutingConfiguration
+    /// Throttle idle timeout checks to once per second instead of every tick
+    private var idleCheckCounter: UInt64 = 0
+    private let idleCheckIntervalTicks: UInt64 = 60  // ~1 second at 60Hz
+    /// Cached sorted session keys to avoid sorting every tick
+    private var sortedSessionKeys: [NetworkPeerID] = []
+    private var sortedKeysNeedUpdate: Bool = true
 
     init(
         configuration: NetworkConfiguration.SessionRoutingConfiguration,
@@ -100,6 +106,7 @@ struct SessionManager {
             acknowledgementMask: nil
         )
         sessions[peer.id] = record
+        sortedKeysNeedUpdate = true  // Mark for re-sort
         // Use the record directly to create snapshot - avoids force unwrap
         guard let session = snapshot(for: peer.id, using: record) else { return nil }
         return .joined(session)
@@ -117,6 +124,7 @@ struct SessionManager {
         // Create snapshot from record before removing from sessions
         guard let session = snapshot(for: peerID, using: record) else { return nil }
         sessions.removeValue(forKey: peerID)
+        sortedKeysNeedUpdate = true  // Mark for re-sort
         return .disconnected(session)
     }
 
@@ -174,6 +182,7 @@ struct SessionManager {
                     events.append(.disconnected(snapshot))
                 }
                 sessions.removeValue(forKey: peer.id)
+                sortedKeysNeedUpdate = true  // Mark for re-sort
                 return AuthenticationOutcome(
                     canonicalPlayerUUID: nil,
                     playerID: nil,
@@ -216,6 +225,7 @@ struct SessionManager {
                 events.append(.disconnected(snapshot))
             }
             sessions.removeValue(forKey: peer.id)
+            sortedKeysNeedUpdate = true  // Mark for re-sort
             return events
         }
 
@@ -232,6 +242,7 @@ struct SessionManager {
                 events.append(.disconnected(snapshot))
             }
             sessions.removeValue(forKey: peer.id)
+            sortedKeysNeedUpdate = true  // Mark for re-sort
             return events
         }
 
@@ -256,10 +267,21 @@ struct SessionManager {
         var drained: [PlayerCommand] = []
         var events: [SessionLifecycleEvent] = []
 
-        events.append(contentsOf: expireIdle(now: now))
+        // Throttle idle timeout checks to ~once per second instead of every tick
+        // This reduces O(n) session iteration from 60x/sec to 1x/sec
+        idleCheckCounter &+= 1
+        if idleCheckCounter >= idleCheckIntervalTicks {
+            idleCheckCounter = 0
+            events.append(contentsOf: expireIdle(now: now))
+        }
 
-        // Sort by raw UUID bytes for determinism without string conversion overhead
-        for key in sessions.keys.sorted(by: { $0.rawValue < $1.rawValue }) {
+        // Use cached sorted keys for deterministic command emission order across players.
+        // Only re-sort when sessions change, not every tick.
+        if sortedKeysNeedUpdate {
+            sortedSessionKeys = sessions.keys.sorted { $0.rawValue.uuidString < $1.rawValue.uuidString }
+            sortedKeysNeedUpdate = false
+        }
+        for key in sortedSessionKeys {
             guard var record = sessions[key] else { continue }
             guard case .authenticated = record.state else { continue }
 
@@ -289,6 +311,7 @@ struct SessionManager {
 
     mutating func expireIdle(now: ContinuousClock.Instant) -> [SessionLifecycleEvent] {
         var events: [SessionLifecycleEvent] = []
+        var removedAny = false
         for key in Array(sessions.keys) {
             guard let record = sessions[key] else { continue }
             if case .disconnected = record.state { continue }
@@ -304,7 +327,11 @@ struct SessionManager {
                     events.append(.disconnected(snapshot))
                 }
                 sessions.removeValue(forKey: key)
+                removedAny = true
             }
+        }
+        if removedAny {
+            sortedKeysNeedUpdate = true  // Mark for re-sort
         }
         return events
     }

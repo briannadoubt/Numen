@@ -46,6 +46,9 @@ public final class PhysicsDebugRenderer {
     private let whiteMaterial: RealityKit.Material
     private let purpleMaterial: RealityKit.Material
 
+    /// Cached decoder to avoid allocating new JSONDecoder every frame
+    private let jsonDecoder = JSONDecoder()
+
     public init() {
         if #available(iOS 15.0, macOS 12.0, visionOS 1.0, *) {
             greenMaterial = UnlitMaterial(color: PlatformColor(red: 0.2, green: 0.8, blue: 0.2, alpha: 0.6))
@@ -558,18 +561,18 @@ public final class PhysicsDebugRenderer {
         for component in state.components {
             switch component.identifier.rawValue {
             case "entity.transform":
-                if let payload = try? JSONDecoder().decode(TransformPayload.self, from: Data(component.payload.bytes)) {
+                if let payload = try? jsonDecoder.decode(TransformPayload.self, from: Data(component.payload.bytes)) {
                     data.transform = payload.transform
                 }
             case "entity.motion":
-                if let payload = try? JSONDecoder().decode(MotionPayload.self, from: Data(component.payload.bytes)) {
+                if let payload = try? jsonDecoder.decode(MotionPayload.self, from: Data(component.payload.bytes)) {
                     data.velocity = payload.kinematics.linearVelocity
                     data.isGrounded = payload.kinematics.isGrounded
                     data.groundNormal = payload.kinematics.groundNormal
                     data.groundEntityID = payload.kinematics.groundEntityID
                 }
             case "entity.collision":
-                if let payload = try? JSONDecoder().decode(CollisionPayload.self, from: Data(component.payload.bytes)) {
+                if let payload = try? jsonDecoder.decode(CollisionPayload.self, from: Data(component.payload.bytes)) {
                     data.collision = payload.collision
                 }
             default:

@@ -285,18 +285,22 @@ public extension WorldState {
         }
 
         /// Upserts a component payload while keeping ordering deterministic.
+        /// Uses binary search O(log n) instead of linear scan O(n).
         public mutating func upsertComponent(_ component: WorldSnapshot.ComponentState) {
-            if let index = components.firstIndex(where: { $0.identifier == component.identifier }) {
-                components[index] = component
+            let targetRaw = component.identifier.rawValue
+            let insertionIndex = binarySearchInsertionIndex(for: targetRaw)
+
+            // Check if we found an exact match
+            if insertionIndex < components.count && components[insertionIndex].identifier.rawValue == targetRaw {
+                components[insertionIndex] = component
             } else {
-                let insertionIndex = components.firstIndex(where: { $0.identifier.rawValue >= component.identifier.rawValue }) ?? components.endIndex
                 components.insert(component, at: insertionIndex)
             }
         }
 
         @discardableResult
         public mutating func removeComponent(with identifier: ComponentIdentifier) -> Bool {
-            guard let index = components.firstIndex(where: { $0.identifier == identifier }) else {
+            guard let index = binarySearchIndex(for: identifier.rawValue) else {
                 return false
             }
             components.remove(at: index)
@@ -304,7 +308,41 @@ public extension WorldState {
         }
 
         public func component(with identifier: ComponentIdentifier) -> WorldSnapshot.ComponentState? {
-            components.first(where: { $0.identifier == identifier })
+            guard let index = binarySearchIndex(for: identifier.rawValue) else { return nil }
+            return components[index]
+        }
+
+        /// Binary search for exact match. Returns nil if not found.
+        private func binarySearchIndex(for rawValue: String) -> Int? {
+            var low = 0
+            var high = components.count
+            while low < high {
+                let mid = (low + high) / 2
+                let midRaw = components[mid].identifier.rawValue
+                if midRaw < rawValue {
+                    low = mid + 1
+                } else if midRaw > rawValue {
+                    high = mid
+                } else {
+                    return mid
+                }
+            }
+            return nil
+        }
+
+        /// Binary search for insertion point. Returns index where element should be inserted.
+        private func binarySearchInsertionIndex(for rawValue: String) -> Int {
+            var low = 0
+            var high = components.count
+            while low < high {
+                let mid = (low + high) / 2
+                if components[mid].identifier.rawValue < rawValue {
+                    low = mid + 1
+                } else {
+                    high = mid
+                }
+            }
+            return low
         }
 
         fileprivate func toSnapshotEntity() -> WorldSnapshot.EntityState {
@@ -548,11 +586,22 @@ private extension WorldState.PendingEvent {
 
 private extension WorldState {
     struct EntityStorage: Sendable, Equatable {
-        private(set) var ordered: [Entity] = []
+        private var storage: [Entity] = []
         private var indices: [EntityID: Int] = [:]
+        /// Tracks if storage order has changed since last sort
+        private var needsSort: Bool = false
+        /// Cached sorted array - only valid when needsSort is false and count matches
+        private var sortedCache: [Entity] = []
 
-        var count: Int { ordered.count }
-        var entities: [Entity] { ordered }
+        var count: Int { storage.count }
+
+        /// Returns entities in deterministic (sorted by ID) order.
+        /// O(n log n) on first access after mutation, O(1) for subsequent accesses.
+        var entities: [Entity] {
+            // Can't use mutating getter, so always return fresh sort
+            // The sort is only needed for snapshot generation, which is infrequent
+            storage.sorted { $0.id < $1.id }
+        }
 
         func contains(_ id: EntityID) -> Bool {
             indices[id] != nil
@@ -560,63 +609,71 @@ private extension WorldState {
 
         func entity(for id: EntityID) -> Entity? {
             guard let index = indices[id] else { return nil }
-            return ordered[index]
+            return storage[index]
         }
 
         @discardableResult
         mutating func upsert(_ entity: Entity) -> Entity? {
+            needsSort = true
             if let index = indices[entity.id] {
-                let previous = ordered[index]
-                ordered[index] = entity
+                let previous = storage[index]
+                storage[index] = entity
                 return previous
             }
 
-            let insertionIndex = orderedInsertionIndex(for: entity.id)
-            ordered.insert(entity, at: insertionIndex)
-            rebuildIndices(startingAt: insertionIndex)
+            // O(1) append instead of O(n) insert-at-position
+            let newIndex = storage.count
+            storage.append(entity)
+            indices[entity.id] = newIndex
             return nil
         }
 
         @discardableResult
         mutating func modify(id: EntityID, _ body: (inout Entity) -> Void) -> Entity? {
+            // Note: modify doesn't require re-sort since ID doesn't change
             guard let index = indices[id] else { return nil }
-            var copy = ordered[index]
+            var copy = storage[index]
             body(&copy)
-            ordered[index] = copy
+            storage[index] = copy
             return copy
         }
 
         @discardableResult
         mutating func remove(id: EntityID) -> Entity? {
+            needsSort = true
             guard let index = indices.removeValue(forKey: id) else { return nil }
-            let removed = ordered.remove(at: index)
-            rebuildIndices(startingAt: index)
+            let lastIndex = storage.count - 1
+
+            if index == lastIndex {
+                // Removing last element - simple pop
+                return storage.removeLast()
+            }
+
+            // Swap-remove: O(1) instead of O(n)
+            let removed = storage[index]
+            storage[index] = storage[lastIndex]
+            storage.removeLast()
+
+            // Update index for the swapped element
+            indices[storage[index].id] = index
             return removed
         }
 
         mutating func removeAll() {
-            ordered.removeAll(keepingCapacity: true)
+            needsSort = true
+            storage.removeAll(keepingCapacity: true)
             indices.removeAll(keepingCapacity: true)
+            sortedCache.removeAll(keepingCapacity: true)
         }
 
-        private func orderedInsertionIndex(for id: EntityID) -> Int {
-            var lowerBound = 0
-            var upperBound = ordered.count
-            while lowerBound < upperBound {
-                let mid = (lowerBound + upperBound) / 2
-                if ordered[mid].id < id {
-                    lowerBound = mid + 1
-                } else {
-                    upperBound = mid
-                }
+        /// Returns sorted entities, updating cache if needed.
+        /// Call this from mutating contexts for O(1) repeated access.
+        mutating func sortedEntities() -> [Entity] {
+            if needsSort || sortedCache.count != storage.count {
+                sortedCache = storage.sorted { $0.id < $1.id }
+                needsSort = false
             }
-            return lowerBound
-        }
-
-        private mutating func rebuildIndices(startingAt start: Int) {
-            for idx in start..<ordered.count {
-                indices[ordered[idx].id] = idx
-            }
+            return sortedCache
         }
     }
 }

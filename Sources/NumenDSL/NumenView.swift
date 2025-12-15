@@ -321,6 +321,9 @@ final class SceneController: Sendable {
     private var rootEntity: Entity?
     private var entityMap: [EntityID: Entity] = [:]
 
+    /// Cached decoder to avoid allocating new JSONDecoder every frame
+    private let jsonDecoder = JSONDecoder()
+
     init(compiledScene: CompiledScene, configuration: EngineConfiguration) {
         self.compiledScene = compiledScene
         self.configuration = configuration
@@ -427,7 +430,7 @@ final class SceneController: Sendable {
         for component in entityState.components {
             if component.identifier.rawValue == "entity.transform" {
                 let data = Data(component.payload.bytes)
-                if let decoded = try? JSONDecoder().decode(TransformPayload.self, from: data) {
+                if let decoded = try? jsonDecoder.decode(TransformPayload.self, from: data) {
                     return decoded.transform
                 }
             }
@@ -534,6 +537,9 @@ final class DSLCameraController {
     private var cameraEntity: Entity?
     private var sceneRoot: Entity?
     private var lastUpdateTime: CFAbsoluteTime = 0
+
+    /// Cached decoder to avoid allocating new JSONDecoder every frame
+    private let jsonDecoder = JSONDecoder()
 
     /// The current camera yaw angle. Used for camera-relative movement.
     var currentYaw: SimAngle {
@@ -685,7 +691,7 @@ final class DSLCameraController {
         for component in entityState.components {
             if component.identifier.rawValue == "entity.transform" {
                 let data = Data(component.payload.bytes)
-                if let decoded = try? JSONDecoder().decode(TransformPayload.self, from: data) {
+                if let decoded = try? jsonDecoder.decode(TransformPayload.self, from: data) {
                     return decoded.transform
                 }
             }

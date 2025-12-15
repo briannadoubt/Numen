@@ -54,18 +54,37 @@ public actor SnapshotBuffer {
         // Handle out-of-order or correction snapshots
         if let lastTick = ring.last?.tick, snapshot.tick <= lastTick {
             // Server sent a correction or we received out-of-order
-            // Remove all snapshots at or after this tick
-            ring.removeAll { $0.tick >= snapshot.tick }
+            // Use binary search + removeSubrange O(log n + k) instead of removeAll(where:) O(n)
+            let splitIndex = binarySearchFirstGreaterOrEqual(tick: snapshot.tick)
+            if splitIndex < ring.count {
+                ring.removeSubrange(splitIndex...)
+            }
         }
 
-        // Insert in tick order
-        let insertionIndex = ring.firstIndex { $0.tick > snapshot.tick } ?? ring.endIndex
+        // Insert in tick order using binary search O(log n)
+        let insertionIndex = binarySearchFirstGreaterOrEqual(tick: Tick(rawValue: snapshot.tick.rawValue + 1))
         ring.insert(snapshot, at: insertionIndex)
 
         // Prune if over capacity
         if ring.count > capacity {
             ring.removeFirst(ring.count - capacity)
         }
+    }
+
+    /// Binary search for the first snapshot with tick >= targetTick.
+    /// Returns ring.count if all snapshots are older than target.
+    private func binarySearchFirstGreaterOrEqual(tick targetTick: Tick) -> Int {
+        var low = 0
+        var high = ring.count
+        while low < high {
+            let mid = (low + high) / 2
+            if ring[mid].tick < targetTick {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        return low
     }
 
     /// Returns an interpolation pair bracketing the specified render time.
@@ -83,18 +102,9 @@ public actor SnapshotBuffer {
             return ring.first.map { InterpolationPair(from: $0, to: $0, alpha: 0) }
         }
 
-        // Find the two snapshots bracketing renderTime
+        // Find the two snapshots bracketing renderTime using binary search O(log n)
         let targetNanos = renderTime.rawValue
-
-        // Find the last snapshot with timestamp <= renderTime (the "from" snapshot)
-        var fromIndex = 0
-        for (index, snapshot) in ring.enumerated() {
-            if snapshot.timestamp.rawValue <= targetNanos {
-                fromIndex = index
-            } else {
-                break
-            }
-        }
+        let fromIndex = binarySearchLastLessOrEqual(targetNanos: targetNanos)
 
         // "to" is the next snapshot after "from"
         let toIndex = min(fromIndex + 1, ring.count - 1)
@@ -136,15 +146,8 @@ public actor SnapshotBuffer {
             return ring.first.map { InterpolationPair(from: $0, to: $0, alpha: 0) }
         }
 
-        // Find snapshots bracketing the tick
-        var fromIndex = 0
-        for (index, snapshot) in ring.enumerated() {
-            if snapshot.tick <= tick {
-                fromIndex = index
-            } else {
-                break
-            }
-        }
+        // Find snapshots bracketing the tick using binary search O(log n)
+        let fromIndex = binarySearchLastLessOrEqual(tick: tick)
 
         let toIndex = min(fromIndex + 1, ring.count - 1)
         let from = ring[fromIndex]
@@ -198,6 +201,41 @@ public actor SnapshotBuffer {
     /// Clears all buffered snapshots.
     public func clear() {
         ring.removeAll(keepingCapacity: true)
+    }
+
+    // MARK: - Binary Search Helpers
+
+    /// Binary search for the last snapshot with timestamp <= targetNanos.
+    /// Returns 0 if all snapshots are newer than target.
+    private func binarySearchLastLessOrEqual(targetNanos: UInt64) -> Int {
+        var low = 0
+        var high = ring.count
+        while low < high {
+            let mid = (low + high) / 2
+            if ring[mid].timestamp.rawValue <= targetNanos {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        // low is now the first index > targetNanos, so low-1 is the last <= targetNanos
+        return max(0, low - 1)
+    }
+
+    /// Binary search for the last snapshot with tick <= targetTick.
+    /// Returns 0 if all snapshots are newer than target.
+    private func binarySearchLastLessOrEqual(tick targetTick: Tick) -> Int {
+        var low = 0
+        var high = ring.count
+        while low < high {
+            let mid = (low + high) / 2
+            if ring[mid].tick <= targetTick {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        return max(0, low - 1)
     }
 }
 

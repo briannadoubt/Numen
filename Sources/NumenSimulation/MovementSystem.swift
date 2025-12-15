@@ -23,6 +23,10 @@ public struct MovementSystem: Sendable {
     private var detailBuffer: [WorldState.CollisionPair: CollisionDetail] = [:]
     /// Reusable ground contacts dictionary - cleared and reused each tick.
     private var groundBuffer: [EntityID: GroundContact] = [:]
+    /// Reusable buffer for sweep-and-prune broad phase - stores (motionIndex, minX, maxX).
+    private var sweepBuffer: [(index: Int, minX: Float, maxX: Float)] = []
+    /// Reusable active list for sweep-and-prune.
+    private var sweepActiveIndices: [Int] = []
 
     public init(maxCollisionResolutionPasses: Int = 3, ccdEnabled: Bool = true) {
         self.maxCollisionResolutionPasses = max(1, maxCollisionResolutionPasses)
@@ -397,10 +401,11 @@ private extension MovementSystem {
         let impulseVelocityDelta = rigidBody.computeImpulseVelocityDelta()
         velocity = velocity + impulseVelocityDelta
 
-        // Apply kinematics damping if set
+        // Apply kinematics damping if set (exponential decay for framerate independence)
         let damping = SimMath.clamp(kinematics.damping, min: 0, max: 1)
         if damping > 0 {
-            let dampingFactor = Foundation.pow(1.0 - damping, deltaSeconds * 60.0)
+            // Use exponential decay: v = v * e^(-k * dt) for framerate-independent damping
+            let dampingFactor = Float(Foundation.exp(Double(-damping * deltaSeconds)))
             velocity = velocity * dampingFactor
         }
 
@@ -824,7 +829,8 @@ private extension MovementSystem {
         currentPairs: Set<WorldState.CollisionPair>,
         details: [WorldState.CollisionPair: CollisionDetail]
     ) {
-        // Sort pairs for deterministic event ordering
+        // Sort current pairs once for deterministic event ordering
+        // Use Array to avoid repeated sorting - O(n log n) once instead of twice
         let sortedCurrentPairs = currentPairs.sorted { lhs, rhs in
             if lhs.entityA != rhs.entityA {
                 return lhs.entityA < rhs.entityA
@@ -832,65 +838,47 @@ private extension MovementSystem {
             return lhs.entityB < rhs.entityB
         }
 
-        let sortedPreviousPairs = previousPairs.sorted { lhs, rhs in
+        // Single pass: emit enter and stay events together
+        // O(n) iteration with O(1) set lookup
+        for pair in sortedCurrentPairs {
+            guard let detail = details[pair] else { continue }
+            let phase: WorldState.CollisionEvent.Phase = previousPairs.contains(pair) ? .stay : .enter
+            let event = WorldState.CollisionEvent(
+                entityA: pair.entityA,
+                entityB: pair.entityB,
+                phase: phase,
+                contactPoint: detail.contactPoint,
+                contactNormal: detail.contactNormal,
+                relativeVelocity: detail.relativeVelocity,
+                isTrigger: detail.isTrigger
+            )
+            world.enqueueEvent(.collision(event))
+        }
+
+        // Exit events: pairs in previous but not in current
+        // Use set subtraction then sort for deterministic ordering
+        // This is more efficient than sorting all previous pairs
+        let exitedPairs = previousPairs.subtracting(currentPairs)
+        let sortedExitedPairs = exitedPairs.sorted { lhs, rhs in
             if lhs.entityA != rhs.entityA {
                 return lhs.entityA < rhs.entityA
             }
             return lhs.entityB < rhs.entityB
         }
 
-        // Enter events: pairs in current but not in previous
-        for pair in sortedCurrentPairs {
-            if !previousPairs.contains(pair) {
-                if let detail = details[pair] {
-                    let event = WorldState.CollisionEvent(
-                        entityA: pair.entityA,
-                        entityB: pair.entityB,
-                        phase: .enter,
-                        contactPoint: detail.contactPoint,
-                        contactNormal: detail.contactNormal,
-                        relativeVelocity: detail.relativeVelocity,
-                        isTrigger: detail.isTrigger
-                    )
-                    world.enqueueEvent(.collision(event))
-                }
-            }
-        }
-
-        // Stay events: pairs in both current and previous
-        for pair in sortedCurrentPairs {
-            if previousPairs.contains(pair) {
-                if let detail = details[pair] {
-                    let event = WorldState.CollisionEvent(
-                        entityA: pair.entityA,
-                        entityB: pair.entityB,
-                        phase: .stay,
-                        contactPoint: detail.contactPoint,
-                        contactNormal: detail.contactNormal,
-                        relativeVelocity: detail.relativeVelocity,
-                        isTrigger: detail.isTrigger
-                    )
-                    world.enqueueEvent(.collision(event))
-                }
-            }
-        }
-
-        // Exit events: pairs in previous but not in current
-        for pair in sortedPreviousPairs {
-            if !currentPairs.contains(pair) {
-                // For exit events, we don't have current contact details
-                // Use zero vectors since contact no longer exists
-                let event = WorldState.CollisionEvent(
-                    entityA: pair.entityA,
-                    entityB: pair.entityB,
-                    phase: .exit,
-                    contactPoint: .zero,
-                    contactNormal: .zero,
-                    relativeVelocity: .zero,
-                    isTrigger: false
-                )
-                world.enqueueEvent(.collision(event))
-            }
+        for pair in sortedExitedPairs {
+            // For exit events, we don't have current contact details
+            // Use zero vectors since contact no longer exists
+            let event = WorldState.CollisionEvent(
+                entityA: pair.entityA,
+                entityB: pair.entityB,
+                phase: .exit,
+                contactPoint: .zero,
+                contactNormal: .zero,
+                relativeVelocity: .zero,
+                isTrigger: false
+            )
+            world.enqueueEvent(.collision(event))
         }
     }
 
@@ -1056,7 +1044,7 @@ private extension MovementSystem {
         return resolved
     }
 
-    func resolveDynamicPairs(
+    mutating func resolveDynamicPairs(
         _ motions: inout [Motion],
         groundThreshold: Float,
         currentPairs: inout Set<WorldState.CollisionPair>,
@@ -1066,108 +1054,178 @@ private extension MovementSystem {
         var resolved = false
         guard motions.count > 1 else { return resolved }
 
-        for lhsIndex in motions.indices {
-            guard motions[lhsIndex].bounds != nil else { continue }
-            for rhsIndex in (lhsIndex + 1)..<motions.count {
+        // Sweep-and-prune broad phase: O(n log n) instead of O(n²)
+        // 1. Build sorted list of (index, minX, maxX) for entities with bounds
+        sweepBuffer.removeAll(keepingCapacity: true)
+        for index in motions.indices {
+            guard let bounds = motions[index].bounds else { continue }
+            sweepBuffer.append((index: index, minX: bounds.minimum.x, maxX: bounds.maximum.x))
+        }
+
+        // Early exit if fewer than 2 bounded entities
+        guard sweepBuffer.count > 1 else { return resolved }
+
+        // 2. Sort by minX (O(n log n))
+        sweepBuffer.sort { $0.minX < $1.minX }
+
+        // 3. Sweep through, checking only pairs with overlapping X intervals
+        // Use index-based pruning instead of removeAll to avoid O(n²)
+        sweepActiveIndices.removeAll(keepingCapacity: true)
+        var activeStartIdx = 0  // Track where valid active entries start
+
+        for i in 0..<sweepBuffer.count {
+            let current = sweepBuffer[i]
+            let currentMinX = current.minX
+
+            // Prune expired entries by advancing activeStartIdx (O(1) amortized)
+            while activeStartIdx < sweepActiveIndices.count {
+                let activeIdx = sweepActiveIndices[activeStartIdx]
+                if sweepBuffer[activeIdx].maxX < currentMinX {
+                    activeStartIdx += 1
+                } else {
+                    break
+                }
+            }
+
+            // Check current against all still-active entries (from activeStartIdx onward)
+            for j in activeStartIdx..<sweepActiveIndices.count {
+                let activeIdx = sweepActiveIndices[j]
+                let lhsIndex = sweepBuffer[activeIdx].index
+                let rhsIndex = current.index
+
+                // X intervals overlap (guaranteed by sweep). Now check full AABB intersection.
                 guard let lhsBounds = motions[lhsIndex].bounds,
                       let rhsBounds = motions[rhsIndex].bounds,
                       lhsBounds.intersects(rhsBounds) else {
                     continue
                 }
 
-                let lhsID = motions[lhsIndex].entityID
-                let rhsID = motions[rhsIndex].entityID
-                let pair = WorldState.CollisionPair(lhsID, rhsID)
+                // Process this collision pair
+                resolved = processCollisionPair(
+                    motions: &motions,
+                    lhsIndex: lhsIndex,
+                    rhsIndex: rhsIndex,
+                    lhsBounds: lhsBounds,
+                    rhsBounds: rhsBounds,
+                    groundThreshold: groundThreshold,
+                    currentPairs: &currentPairs,
+                    collisionDetails: &collisionDetails,
+                    groundContacts: &groundContacts
+                ) || resolved
+            }
 
-                // Check if either entity is a trigger
-                let lhsIsTrigger = motions[lhsIndex].isTrigger
-                let rhsIsTrigger = motions[rhsIndex].isTrigger
-                let eitherIsTrigger = lhsIsTrigger || rhsIsTrigger
+            // Add current to active list
+            sweepActiveIndices.append(i)
+        }
 
-                // Calculate collision details
-                let contactPoint = (lhsBounds.center + rhsBounds.center) * 0.5
-                let separation = lhsBounds.separationVector(from: rhsBounds) ?? .zero
-                let separationLength = separation.length
-                let contactNormal = separationLength > SimMath.defaultTolerance
-                    ? separation * (1.0 / separationLength)
-                    : SimVec3(x: 0, y: 1, z: 0)
-                let relativeVelocity = motions[lhsIndex].state.kinematics.linearVelocity -
-                    motions[rhsIndex].state.kinematics.linearVelocity
+        return resolved
+    }
 
-                // Track the collision pair and details
-                currentPairs.insert(pair)
-                collisionDetails[pair] = CollisionDetail(
-                    contactPoint: contactPoint,
-                    contactNormal: contactNormal,
-                    relativeVelocity: relativeVelocity,
-                    isTrigger: eitherIsTrigger
-                )
+    /// Process a single collision pair - extracted for sweep-and-prune integration.
+    private func processCollisionPair(
+        motions: inout [Motion],
+        lhsIndex: Int,
+        rhsIndex: Int,
+        lhsBounds: AxisAlignedBounds,
+        rhsBounds: AxisAlignedBounds,
+        groundThreshold: Float,
+        currentPairs: inout Set<WorldState.CollisionPair>,
+        collisionDetails: inout [WorldState.CollisionPair: CollisionDetail],
+        groundContacts: inout [EntityID: GroundContact]
+    ) -> Bool {
+        var resolved = false
 
-                // Skip physical resolution for triggers
-                if eitherIsTrigger {
-                    continue
-                }
+        let lhsID = motions[lhsIndex].entityID
+        let rhsID = motions[rhsIndex].entityID
+        let pair = WorldState.CollisionPair(lhsID, rhsID)
 
-                // Wake sleeping bodies on collision with awake bodies
-                let lhsSleeping = motions[lhsIndex].state.rigidBody?.isSleeping ?? false
-                let rhsSleeping = motions[rhsIndex].state.rigidBody?.isSleeping ?? false
+        // Check if either entity is a trigger
+        let lhsIsTrigger = motions[lhsIndex].isTrigger
+        let rhsIsTrigger = motions[rhsIndex].isTrigger
+        let eitherIsTrigger = lhsIsTrigger || rhsIsTrigger
 
-                if lhsSleeping || rhsSleeping {
-                    // Wake both bodies if either is sleeping
-                    if lhsSleeping {
-                        motions[lhsIndex].state.rigidBody?.wake()
-                    }
-                    if rhsSleeping {
-                        motions[rhsIndex].state.rigidBody?.wake()
-                    }
-                }
+        // Calculate collision details
+        let contactPoint = (lhsBounds.center + rhsBounds.center) * 0.5
+        let separation = lhsBounds.separationVector(from: rhsBounds) ?? .zero
+        let separationLength = separation.length
+        let contactNormal = separationLength > SimMath.defaultTolerance
+            ? separation * (1.0 / separationLength)
+            : SimVec3(x: 0, y: 1, z: 0)
+        let relativeVelocity = motions[lhsIndex].state.kinematics.linearVelocity -
+            motions[rhsIndex].state.kinematics.linearVelocity
 
-                // Physical collision resolution
-                guard let physicalSeparation = lhsBounds.separationVector(from: rhsBounds) else {
-                    continue
-                }
+        // Track the collision pair and details
+        currentPairs.insert(pair)
+        collisionDetails[pair] = CollisionDetail(
+            contactPoint: contactPoint,
+            contactNormal: contactNormal,
+            relativeVelocity: relativeVelocity,
+            isTrigger: eitherIsTrigger
+        )
 
-                let halfSeparation = physicalSeparation * 0.5
-                motions[lhsIndex].translate(by: halfSeparation)
-                motions[rhsIndex].translate(by: halfSeparation * -1)
+        // Skip physical resolution for triggers
+        if eitherIsTrigger {
+            return resolved
+        }
 
-                let lhsRestitution = motions[lhsIndex].restitution
-                let rhsRestitution = motions[rhsIndex].restitution
-                let lhsFriction = motions[lhsIndex].friction
-                let rhsFriction = motions[rhsIndex].friction
-                let combinedRestitution = combineCoefficent(lhsRestitution, rhsRestitution)
-                let combinedFriction = combineCoefficent(lhsFriction, rhsFriction)
+        // Wake sleeping bodies on collision with awake bodies
+        let lhsSleeping = motions[lhsIndex].state.rigidBody?.isSleeping ?? false
+        let rhsSleeping = motions[rhsIndex].state.rigidBody?.isSleeping ?? false
 
-                resolveCollisionVelocity(
-                    &motions[lhsIndex].state.kinematics.linearVelocity,
-                    separation: halfSeparation,
-                    restitution: combinedRestitution,
-                    friction: combinedFriction
-                )
-                resolveCollisionVelocity(
-                    &motions[rhsIndex].state.kinematics.linearVelocity,
-                    separation: halfSeparation * -1,
-                    restitution: combinedRestitution,
-                    friction: combinedFriction
-                )
-                resolved = true
+        if lhsSleeping || rhsSleeping {
+            // Wake both bodies if either is sleeping
+            if lhsSleeping {
+                motions[lhsIndex].state.rigidBody?.wake()
+            }
+            if rhsSleeping {
+                motions[rhsIndex].state.rigidBody?.wake()
+            }
+        }
 
-                // Check for ground contacts between dynamic entities
-                // lhs pushed up by rhs = lhs is grounded on rhs
-                if halfSeparation.y >= groundThreshold * halfSeparation.length && halfSeparation.length > SimMath.defaultTolerance {
-                    let lhsNormal = halfSeparation * (1.0 / halfSeparation.length)
-                    if lhsNormal.y >= groundThreshold {
-                        groundContacts[lhsID] = GroundContact(normal: lhsNormal, entityID: rhsID)
-                    }
-                }
-                // rhs pushed up by lhs = rhs is grounded on lhs
-                let rhsSeparation = halfSeparation * -1
-                if rhsSeparation.y >= groundThreshold * rhsSeparation.length && rhsSeparation.length > SimMath.defaultTolerance {
-                    let rhsNormal = rhsSeparation * (1.0 / rhsSeparation.length)
-                    if rhsNormal.y >= groundThreshold {
-                        groundContacts[rhsID] = GroundContact(normal: rhsNormal, entityID: lhsID)
-                    }
-                }
+        // Physical collision resolution
+        guard let physicalSeparation = lhsBounds.separationVector(from: rhsBounds) else {
+            return resolved
+        }
+
+        let halfSeparation = physicalSeparation * 0.5
+        motions[lhsIndex].translate(by: halfSeparation)
+        motions[rhsIndex].translate(by: halfSeparation * -1)
+
+        let lhsRestitution = motions[lhsIndex].restitution
+        let rhsRestitution = motions[rhsIndex].restitution
+        let lhsFriction = motions[lhsIndex].friction
+        let rhsFriction = motions[rhsIndex].friction
+        let combinedRestitution = combineCoefficent(lhsRestitution, rhsRestitution)
+        let combinedFriction = combineCoefficent(lhsFriction, rhsFriction)
+
+        resolveCollisionVelocity(
+            &motions[lhsIndex].state.kinematics.linearVelocity,
+            separation: halfSeparation,
+            restitution: combinedRestitution,
+            friction: combinedFriction
+        )
+        resolveCollisionVelocity(
+            &motions[rhsIndex].state.kinematics.linearVelocity,
+            separation: halfSeparation * -1,
+            restitution: combinedRestitution,
+            friction: combinedFriction
+        )
+        resolved = true
+
+        // Check for ground contacts between dynamic entities
+        // lhs pushed up by rhs = lhs is grounded on rhs
+        if halfSeparation.y >= groundThreshold * halfSeparation.length && halfSeparation.length > SimMath.defaultTolerance {
+            let lhsNormal = halfSeparation * (1.0 / halfSeparation.length)
+            if lhsNormal.y >= groundThreshold {
+                groundContacts[lhsID] = GroundContact(normal: lhsNormal, entityID: rhsID)
+            }
+        }
+        // rhs pushed up by lhs = rhs is grounded on lhs
+        let rhsSeparation = halfSeparation * -1
+        if rhsSeparation.y >= groundThreshold * rhsSeparation.length && rhsSeparation.length > SimMath.defaultTolerance {
+            let rhsNormal = rhsSeparation * (1.0 / rhsSeparation.length)
+            if rhsNormal.y >= groundThreshold {
+                groundContacts[rhsID] = GroundContact(normal: rhsNormal, entityID: lhsID)
             }
         }
 

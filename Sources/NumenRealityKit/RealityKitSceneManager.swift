@@ -59,6 +59,9 @@ final class RealityKitSceneManager: SceneManaging {
     private let entityProvider: RealityKitEntityProviding
     private let visualSystem: VisualEffectSystem
 
+    /// Cached decoder to avoid allocating new JSONDecoder every frame
+    private let jsonDecoder = JSONDecoder()
+
     init(
         sceneProvider: @escaping () -> Scene?,
         initialAnchor: AnchorEntity? = nil,
@@ -195,7 +198,7 @@ final class RealityKitSceneManager: SceneManaging {
     private func transform(for entity: WorldSnapshot.EntityState) -> SimTransform {
         for component in entity.components where component.identifier.rawValue == transformComponentID {
             let data = Data(component.payload.bytes)
-            if let decoded = try? JSONDecoder().decode(TransformPayload.self, from: data) {
+            if let decoded = try? jsonDecoder.decode(TransformPayload.self, from: data) {
                 return decoded.transform
             }
         }

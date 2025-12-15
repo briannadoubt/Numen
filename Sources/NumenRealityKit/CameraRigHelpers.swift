@@ -102,6 +102,9 @@ public final class CameraRigHelper: Sendable {
     private var configuration: CameraRigConfiguration
     private var lastTransform: SimTransform?
 
+    /// Cached decoder to avoid allocating new JSONDecoder every frame
+    private let jsonDecoder = JSONDecoder()
+
     public init(configuration: CameraRigConfiguration = CameraRigConfiguration()) {
         self.configuration = configuration
         self.anchor = AnchorEntity(world: .zero)
@@ -222,7 +225,7 @@ public final class CameraRigHelper: Sendable {
     private func decodeTransform(for entity: WorldSnapshot.EntityState) -> SimTransform? {
         for component in entity.components where component.identifier.rawValue == transformComponentID {
             let data = Data(component.payload.bytes)
-            if let decoded = try? JSONDecoder().decode(TransformPayload.self, from: data) {
+            if let decoded = try? jsonDecoder.decode(TransformPayload.self, from: data) {
                 return decoded.transform
             }
         }

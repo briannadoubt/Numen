@@ -14,11 +14,18 @@ struct TransformInterpolationBuffer {
     private let maxSnapshots: Int = 32
     private var lastTick: Tick?
     private var lastRewindTick: Tick?
+    /// Reusable lookup buffers to avoid per-frame allocations
+    private var lowerLookupBuffer: [EntityID: EntityState] = [:]
+    private var upperLookupBuffer: [EntityID: EntityState] = [:]
+    private var entityIDBuffer: Set<EntityID> = []
 
     mutating func reset() {
         snapshots.removeAll()
         lastTick = nil
         lastRewindTick = nil
+        lowerLookupBuffer.removeAll(keepingCapacity: true)
+        upperLookupBuffer.removeAll(keepingCapacity: true)
+        entityIDBuffer.removeAll(keepingCapacity: true)
     }
 
     mutating func ingest(
@@ -29,7 +36,11 @@ struct TransformInterpolationBuffer {
         var wasRewound = false
         if let lastTick, snapshot.tick.rawValue <= lastTick.rawValue {
             // Incoming snapshot rewinds or repeats a tick; drop newer samples so corrections propagate.
-            snapshots.removeAll(where: { $0.tick.rawValue >= snapshot.tick.rawValue })
+            // Use binary search + removeSubrange O(log n + k) instead of removeAll(where:) O(n)
+            let splitIndex = binarySearchFirstGreaterOrEqual(tick: snapshot.tick)
+            if splitIndex < snapshots.count {
+                snapshots.removeSubrange(splitIndex...)
+            }
             wasRewound = snapshot.tick.rawValue < lastTick.rawValue
             if wasRewound {
                 lastRewindTick = snapshot.tick
@@ -64,42 +75,50 @@ struct TransformInterpolationBuffer {
             return
         }
 
-        // Keep snapshots sorted by tick to make range queries deterministic.
-        var insertionIndex = snapshots.endIndex
-        for (index, existing) in snapshots.enumerated() where snapshot.tick.rawValue < existing.tick.rawValue {
-            insertionIndex = index
-            break
-        }
+        // Keep snapshots sorted by tick using binary search for insertion point O(log n)
+        let insertionIndex = binarySearchFirstGreaterOrEqual(tick: snapshot.tick)
         snapshots.insert(snapshot, at: insertionIndex)
     }
 
     private mutating func trimIfNeeded() {
         let overflow = snapshots.count - maxSnapshots
         if overflow > 0 {
-            snapshots.removeFirst(overflow)
+            // Use removeSubrange instead of removeFirst for O(k) instead of O(n)
+            snapshots.removeSubrange(0..<overflow)
         }
     }
 
     private func sourceRange(for tick: Tick) -> ClosedRange<Tick>? {
-        guard let lower = snapshots.last(where: { $0.tick.rawValue <= tick.rawValue }) else {
-            return nil
-        }
-        guard let upper = snapshots.first(where: { $0.tick.rawValue >= tick.rawValue }) else {
-            return nil
-        }
+        // Use binary search O(log n) instead of linear scan O(n)
+        let lowerIndex = binarySearchLastLessOrEqual(tick: tick)
+        guard lowerIndex >= 0 && lowerIndex < snapshots.count else { return nil }
+        let lower = snapshots[lowerIndex]
+
+        let upperIndex = binarySearchFirstGreaterOrEqual(tick: tick)
+        guard upperIndex < snapshots.count else { return nil }
+        let upper = snapshots[upperIndex]
+
         return lower.tick...upper.tick
     }
 
-    private func interpolatedSnapshot(at targetTick: Tick, fixedTimeStep: SimTime) -> WorldSnapshot? {
-        guard let lower = snapshots.last(where: { $0.tick.rawValue <= targetTick.rawValue }) ?? snapshots.first else {
-            return nil
-        }
+    private mutating func interpolatedSnapshot(at targetTick: Tick, fixedTimeStep: SimTime) -> WorldSnapshot? {
+        guard !snapshots.isEmpty else { return nil }
 
-        let upper = snapshots.first(where: { $0.tick.rawValue >= targetTick.rawValue }) ?? lower
+        // Use binary search O(log n) instead of linear scan O(n)
+        let lowerIndex = binarySearchLastLessOrEqual(tick: targetTick)
+        let lower = lowerIndex >= 0 ? snapshots[lowerIndex] : snapshots[0]
 
-        let lowerEntities = entityLookup(for: lower)
-        let upperEntities = entityLookup(for: upper)
-        let allEntityIDs = Set(lowerEntities.keys).union(upperEntities.keys)
+        let upperIndex = binarySearchFirstGreaterOrEqual(tick: targetTick)
+        let upper = upperIndex < snapshots.count ? snapshots[upperIndex] : lower
+
+        // Use reusable buffers to avoid per-frame allocations
+        fillEntityLookup(for: lower, into: &lowerLookupBuffer)
+        fillEntityLookup(for: upper, into: &upperLookupBuffer)
+
+        // Reuse entityIDBuffer set
+        entityIDBuffer.removeAll(keepingCapacity: true)
+        entityIDBuffer.formUnion(lowerLookupBuffer.keys)
+        entityIDBuffer.formUnion(upperLookupBuffer.keys)
 
         let t = interpolationFactor(
             targetTick: targetTick,
@@ -108,11 +127,11 @@ struct TransformInterpolationBuffer {
         )
 
         var interpolatedEntities: [WorldSnapshot.EntityState] = []
-        interpolatedEntities.reserveCapacity(allEntityIDs.count)
+        interpolatedEntities.reserveCapacity(entityIDBuffer.count)
 
-        for entityID in allEntityIDs.sorted(by: { $0.rawValue < $1.rawValue }) {
-            let lowerState = lowerEntities[entityID]
-            let upperState = upperEntities[entityID]
+        for entityID in entityIDBuffer.sorted(by: { $0.rawValue < $1.rawValue }) {
+            let lowerState = lowerLookupBuffer[entityID]
+            let upperState = upperLookupBuffer[entityID]
             if let blended = blendEntity(lower: lowerState, upper: upperState, t: t) {
                 interpolatedEntities.append(blended)
             }
@@ -161,14 +180,15 @@ struct TransformInterpolationBuffer {
         return SimTime(rawValue: lower.timestamp.rawValue &+ UInt64(fallback.rounded()))
     }
 
-    private func entityLookup(for snapshot: WorldSnapshot) -> [EntityID: EntityState] {
-        var lookup: [EntityID: EntityState] = [:]
-        lookup.reserveCapacity(snapshot.entities.count)
+    /// Fills a reusable lookup buffer with entity states from snapshot.
+    /// Clears the buffer first, keeping capacity for reuse.
+    private func fillEntityLookup(for snapshot: WorldSnapshot, into buffer: inout [EntityID: EntityState]) {
+        buffer.removeAll(keepingCapacity: true)
+        buffer.reserveCapacity(snapshot.entities.count)
         for entry in snapshot.entities {
             let state = EntityState(snapshotEntity: entry)
-            lookup[entry.entity] = state
+            buffer[entry.entity] = state
         }
-        return lookup
     }
 
     private func blendEntity(
@@ -187,5 +207,40 @@ struct TransformInterpolationBuffer {
         case (.none, .none):
             return nil
         }
+    }
+
+    // MARK: - Binary Search Helpers
+
+    /// Binary search for the first snapshot with tick >= targetTick.
+    /// Returns snapshots.count if all snapshots are older than target.
+    private func binarySearchFirstGreaterOrEqual(tick targetTick: Tick) -> Int {
+        var low = 0
+        var high = snapshots.count
+        while low < high {
+            let mid = (low + high) / 2
+            if snapshots[mid].tick.rawValue < targetTick.rawValue {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        return low
+    }
+
+    /// Binary search for the last snapshot with tick <= targetTick.
+    /// Returns -1 if all snapshots are newer than target.
+    private func binarySearchLastLessOrEqual(tick targetTick: Tick) -> Int {
+        var low = 0
+        var high = snapshots.count
+        while low < high {
+            let mid = (low + high) / 2
+            if snapshots[mid].tick.rawValue <= targetTick.rawValue {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        // low is the first index > targetTick, so low-1 is the last <= targetTick
+        return low - 1
     }
 }

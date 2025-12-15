@@ -25,10 +25,8 @@ public enum SimMath {
     /// Move an angle toward a target angle, taking the shortest path.
     /// Returns the new angle value.
     public static func moveTowardAngle(_ current: Float, _ target: Float, maxDelta: Float) -> Float {
-        // Normalize the difference to [-π, π]
-        var delta = target - current
-        while delta > .pi { delta -= 2 * .pi }
-        while delta < -.pi { delta += 2 * .pi }
+        // Normalize the difference to [-π, π] using remainder (safe for inf/NaN/large values)
+        let delta = normalizeAngle(target - current)
 
         if abs(delta) <= maxDelta {
             return target
@@ -39,10 +37,10 @@ public enum SimMath {
     }
 
     /// Normalize an angle to the range [-π, π].
+    /// Uses remainder() which is safe for infinity, NaN, and very large values.
     public static func normalizeAngle(_ angle: Float) -> Float {
-        var result = angle
-        while result > .pi { result -= 2 * .pi }
-        while result < -.pi { result += 2 * .pi }
-        return result
+        // Guard against non-finite values that could cause issues
+        guard angle.isFinite else { return 0 }
+        return Float(remainder(Double(angle), 2 * Double.pi))
     }
 }

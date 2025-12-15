@@ -36,6 +36,9 @@ public final class AnimationRenderingSystem {
     /// Current tick for interpolation.
     private var currentTick: UInt64 = 0
 
+    /// Cached decoder to avoid allocating new JSONDecoder every frame
+    private let jsonDecoder = JSONDecoder()
+
     public init(
         skeletonRegistry: SkeletonRegistry = .shared,
         clipRegistry: AnimationClipRegistry = .shared
@@ -155,7 +158,7 @@ public final class AnimationRenderingSystem {
         for component in entityState.components {
             if component.identifier == componentID {
                 let data = Data(component.payload.bytes)
-                return try? JSONDecoder().decode(AnimationPlayer.self, from: data)
+                return try? jsonDecoder.decode(AnimationPlayer.self, from: data)
             }
         }
 
@@ -233,6 +236,9 @@ public final class AnimatedEntityProvider: RealityKitEntityProviding {
 
     /// Loaded skeleton results keyed by asset name.
     private var loadedSkeletons: [String: USDZSkeletonLoader.LoadResult] = [:]
+
+    /// Cached decoder to avoid allocating new JSONDecoder every frame
+    private let jsonDecoder = JSONDecoder()
 
     public init(
         baseProvider: RealityKitEntityProviding = DefaultRealityKitEntityProvider(),
@@ -317,7 +323,7 @@ public final class AnimatedEntityProvider: RealityKitEntityProviding {
         for component in state.components {
             if component.identifier.rawValue == "numen.render.skeletalMesh" {
                 let data = Data(component.payload.bytes)
-                if let info = try? JSONDecoder().decode(SkeletalMeshPayload.self, from: data) {
+                if let info = try? jsonDecoder.decode(SkeletalMeshPayload.self, from: data) {
                     return SkeletalMeshInfo(
                         assetName: info.assetName,
                         skeletonID: SkeletonID(rawValue: info.skeletonID)

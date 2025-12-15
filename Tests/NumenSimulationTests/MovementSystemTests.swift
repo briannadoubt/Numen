@@ -1635,3 +1635,80 @@ private func spawnTriggerEntity(
     #expect(abs(health1 - 10) < 0.1)
     #expect(abs(health2 - 10) < 0.1)
 }
+
+// MARK: - Performance regression tests
+
+@Test func sweepAndPruneDetectsAllCollisions() async throws {
+    // Test that the sweep-and-prune optimization correctly detects collision pairs
+    // by verifying that entities start to separate (collision detection is working)
+    var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1), gravity: .zero))
+
+    // Create two overlapping entities to verify sweep-and-prune detects them
+    let entity1 = spawnDynamicEntity(
+        id: EntityID(rawValue: 1),
+        position: SimVec3(x: 0, y: 0, z: 0),
+        velocity: .zero,
+        halfExtents: SimVec3(x: 0.5, y: 0.5, z: 0.5)
+    )
+    let entity2 = spawnDynamicEntity(
+        id: EntityID(rawValue: 2),
+        position: SimVec3(x: 0.5, y: 0, z: 0),  // Overlapping
+        velocity: .zero,
+        halfExtents: SimVec3(x: 0.5, y: 0.5, z: 0.5)
+    )
+
+    world.upsert(entity: entity1)
+    world.upsert(entity: entity2)
+
+    let initialDelta = entity1.entityState.transform.position.x - entity2.entityState.transform.position.x
+    let initialSeparation = abs(initialDelta)
+    #expect(initialSeparation < 1.0, "Entities should start overlapping")
+
+    var system = MovementSystem()
+    system.step(world: &world)
+
+    // After collision resolution, entities should have moved apart
+    let e1 = try #require(world.entity(withID: 1)?.entityState)
+    let e2 = try #require(world.entity(withID: 2)?.entityState)
+    let finalDelta = e1.transform.position - e2.transform.position
+    let finalSeparation = finalDelta.length
+
+    // The entities should have separated (collision was detected by sweep-and-prune)
+    #expect(finalSeparation >= 0.99, "Entities should be separated after collision resolution")
+}
+
+@Test func sweepAndPruneDeterministicWithManyEntities() async throws {
+    // Test determinism of sweep-and-prune with many entities
+    func runSimulation() -> [SimVec3] {
+        var world = WorldState(parameters: .init(fixedTimeStep: SimTime.seconds(1), gravity: .zero))
+
+        // Create entities in a clustered pattern that forces collision detection
+        // Use a simple formula that creates overlapping entities
+        for i in 0..<20 {
+            let row = i / 4
+            let col = i % 4
+            let position = SimVec3(
+                x: Float(col) * 0.5,  // Spacing less than entity size causes overlaps
+                y: 0,
+                z: Float(row) * 0.5
+            )
+            world.upsert(entity: spawnDynamicEntity(
+                id: EntityID(rawValue: UInt64(i + 1)),
+                position: position,
+                velocity: .zero,
+                halfExtents: SimVec3(x: 0.3, y: 0.3, z: 0.3)
+            ))
+        }
+
+        var system = MovementSystem()
+        system.step(world: &world)
+
+        return world.orderedEntities.sorted { $0.id < $1.id }.map { $0.entityState.transform.position }
+    }
+
+    let positions1 = runSimulation()
+    let positions2 = runSimulation()
+
+    #expect(positions1.count == 20)
+    #expect(positions1 == positions2, "Sweep-and-prune should produce deterministic results")
+}

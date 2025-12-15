@@ -205,37 +205,86 @@ public extension EntityState {
             let clamped = SimMath.clamp01(t)
             if clamped == 0 { return self }
             if clamped == 1 { return other }
-            var merged = Attributes()
-            var mergedKeys: [AttributeKey] = []
-            mergedKeys.reserveCapacity(entries.count + other.entries.count)
-            for entry in entries {
-                if !mergedKeys.contains(entry.key) {
-                    mergedKeys.append(entry.key)
-                }
-            }
-            for entry in other.entries where !mergedKeys.contains(entry.key) {
-                mergedKeys.append(entry.key)
-            }
-            mergedKeys.sort { $0.rawValue < $1.rawValue }
 
-            for key in mergedKeys {
-                let lhs = value(for: key) ?? AttributeValue.zero
-                let rhs = other.value(for: key) ?? AttributeValue.zero
+            // Merge-scan both sorted arrays in O(n + m) instead of O(n * m) contains checks
+            var merged = Attributes()
+            merged.entries.reserveCapacity(entries.count + other.entries.count)
+
+            var i = 0
+            var j = 0
+            while i < entries.count || j < other.entries.count {
+                let key: AttributeKey
+                let lhs: AttributeValue
+                let rhs: AttributeValue
+
+                if i >= entries.count {
+                    // Only other has remaining entries
+                    key = other.entries[j].key
+                    lhs = .zero
+                    rhs = other.entries[j].value
+                    j += 1
+                } else if j >= other.entries.count {
+                    // Only self has remaining entries
+                    key = entries[i].key
+                    lhs = entries[i].value
+                    rhs = .zero
+                    i += 1
+                } else {
+                    let selfKey = entries[i].key
+                    let otherKey = other.entries[j].key
+                    if selfKey.rawValue < otherKey.rawValue {
+                        key = selfKey
+                        lhs = entries[i].value
+                        rhs = .zero
+                        i += 1
+                    } else if selfKey.rawValue > otherKey.rawValue {
+                        key = otherKey
+                        lhs = .zero
+                        rhs = other.entries[j].value
+                        j += 1
+                    } else {
+                        // Keys match
+                        key = selfKey
+                        lhs = entries[i].value
+                        rhs = other.entries[j].value
+                        i += 1
+                        j += 1
+                    }
+                }
+
                 let interpolated = AttributeValue(
                     current: lhs.current + (rhs.current - lhs.current) * clamped,
                     minimum: Swift.min(lhs.minimum, rhs.minimum),
                     maximum: Swift.max(lhs.maximum, rhs.maximum),
                     regenPerSecond: lhs.regenPerSecond + (rhs.regenPerSecond - lhs.regenPerSecond) * clamped
                 )
-                merged.upsertValue(interpolated, for: key)
+                // Direct append since we're already in sorted order
+                merged.entries.append(Entry(key: key, value: interpolated))
             }
             return merged
         }
 
+        /// Binary search for exact match. Returns nil if not found.
+        /// O(log n) instead of O(n) linear scan.
         private func index(for key: AttributeKey) -> Int? {
-            entries.firstIndex(where: { $0.key == key })
+            let target = key.rawValue
+            var low = 0
+            var high = entries.count
+            while low < high {
+                let mid = (low + high) / 2
+                let midRaw = entries[mid].key.rawValue
+                if midRaw < target {
+                    low = mid + 1
+                } else if midRaw > target {
+                    high = mid
+                } else {
+                    return mid
+                }
+            }
+            return nil
         }
 
+        /// Binary search for insertion point.
         private func insertionIndex(for key: AttributeKey) -> Int {
             var lowerBound = 0
             var upperBound = entries.count

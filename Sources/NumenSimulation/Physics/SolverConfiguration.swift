@@ -52,6 +52,11 @@ public struct SolverConfiguration: Sendable, Codable, Hashable {
     /// Sleep angular velocity threshold.
     public let sleepAngularVelocityThreshold: Float
 
+    /// Whether to collect timing statistics during solve.
+    /// When false (default), avoids non-deterministic CFAbsoluteTimeGetCurrent calls.
+    /// Enable only for profiling/debugging.
+    public let collectTimingStats: Bool
+
     public init(
         velocityIterations: Int = 8,
         positionIterations: Int = 3,
@@ -63,7 +68,8 @@ public struct SolverConfiguration: Sendable, Codable, Hashable {
         maxImpulse: Float = 1000.0,
         restitutionVelocityThreshold: Float = 1.0,
         sleepVelocityThreshold: Float = 0.1,
-        sleepAngularVelocityThreshold: Float = 0.1
+        sleepAngularVelocityThreshold: Float = 0.1,
+        collectTimingStats: Bool = false
     ) {
         self.velocityIterations = max(1, velocityIterations)
         self.positionIterations = max(0, positionIterations)
@@ -76,6 +82,7 @@ public struct SolverConfiguration: Sendable, Codable, Hashable {
         self.restitutionVelocityThreshold = max(0, restitutionVelocityThreshold)
         self.sleepVelocityThreshold = max(0, sleepVelocityThreshold)
         self.sleepAngularVelocityThreshold = max(0, sleepAngularVelocityThreshold)
+        self.collectTimingStats = collectTimingStats
     }
 
     /// Default configuration suitable for most games.
@@ -128,7 +135,8 @@ public extension SolverConfiguration {
             maxImpulse: maxImpulse,
             restitutionVelocityThreshold: restitutionVelocityThreshold,
             sleepVelocityThreshold: sleepVelocityThreshold,
-            sleepAngularVelocityThreshold: sleepAngularVelocityThreshold
+            sleepAngularVelocityThreshold: sleepAngularVelocityThreshold,
+            collectTimingStats: collectTimingStats
         )
     }
 
@@ -145,7 +153,8 @@ public extension SolverConfiguration {
             maxImpulse: maxImpulse,
             restitutionVelocityThreshold: restitutionVelocityThreshold,
             sleepVelocityThreshold: sleepVelocityThreshold,
-            sleepAngularVelocityThreshold: sleepAngularVelocityThreshold
+            sleepAngularVelocityThreshold: sleepAngularVelocityThreshold,
+            collectTimingStats: collectTimingStats
         )
     }
 
@@ -162,7 +171,8 @@ public extension SolverConfiguration {
             maxImpulse: maxImpulse,
             restitutionVelocityThreshold: restitutionVelocityThreshold,
             sleepVelocityThreshold: sleepVelocityThreshold,
-            sleepAngularVelocityThreshold: sleepAngularVelocityThreshold
+            sleepAngularVelocityThreshold: sleepAngularVelocityThreshold,
+            collectTimingStats: collectTimingStats
         )
     }
 
@@ -179,7 +189,26 @@ public extension SolverConfiguration {
             maxImpulse: maxImpulse,
             restitutionVelocityThreshold: restitutionVelocityThreshold,
             sleepVelocityThreshold: sleepVelocityThreshold,
-            sleepAngularVelocityThreshold: sleepAngularVelocityThreshold
+            sleepAngularVelocityThreshold: sleepAngularVelocityThreshold,
+            collectTimingStats: collectTimingStats
+        )
+    }
+
+    /// Returns a copy with timing stats collection enabled or disabled.
+    func withTimingStats(_ enabled: Bool) -> SolverConfiguration {
+        SolverConfiguration(
+            velocityIterations: velocityIterations,
+            positionIterations: positionIterations,
+            contactSlop: contactSlop,
+            baumgarte: baumgarte,
+            warmStarting: warmStarting,
+            warmStartScale: warmStartScale,
+            shockPropagation: shockPropagation,
+            maxImpulse: maxImpulse,
+            restitutionVelocityThreshold: restitutionVelocityThreshold,
+            sleepVelocityThreshold: sleepVelocityThreshold,
+            sleepAngularVelocityThreshold: sleepAngularVelocityThreshold,
+            collectTimingStats: enabled
         )
     }
 }

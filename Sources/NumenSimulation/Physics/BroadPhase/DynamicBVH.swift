@@ -212,18 +212,18 @@ public struct DynamicBVHBroadPhase: BroadPhase {
     public func computePairs() -> [BroadPhasePair] {
         guard root != nil else { return [] }
 
-        var pairs = Set<BroadPhasePair>()
+        var pairs: [BroadPhasePair] = []
 
         // For each leaf, query against rest of tree
+        // Only process pairs where proxyID < otherID to avoid double work
         for (proxyID, leafIndex) in proxyToNode {
             guard let proxy = nodes[leafIndex].proxy else { continue }
 
-            // Skip if static (will be paired by dynamic objects)
-            // Actually, we need to check static vs dynamic
             let overlapping = query(proxy.aabb)
 
             for otherID in overlapping {
-                guard otherID != proxyID else { continue }
+                // Only process when proxyID < otherID to avoid checking each pair twice
+                guard proxyID.rawValue < otherID.rawValue else { continue }
                 guard let otherIndex = proxyToNode[otherID],
                       let otherProxy = nodes[otherIndex].proxy else { continue }
 
@@ -235,12 +235,12 @@ public struct DynamicBVHBroadPhase: BroadPhase {
 
                 // Check actual AABB overlap (not fat AABB)
                 if proxy.aabb.intersects(otherProxy.aabb) {
-                    pairs.insert(BroadPhasePair(proxyID, otherID))
+                    pairs.append(BroadPhasePair(proxyID, otherID))
                 }
             }
         }
 
-        return Array(pairs)
+        return pairs
     }
 
     public mutating func clear() {

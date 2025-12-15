@@ -92,6 +92,9 @@ public final class HybridPhysicsManager {
     /// Entities marked as authoritative (driven by NumenSimulation).
     private var authoritativeEntities: Set<EntityID> = []
 
+    /// Cached decoder to avoid allocating new JSONDecoder every frame
+    private let jsonDecoder = JSONDecoder()
+
     /// Weak reference to the scene for adding debris.
     private weak var rootAnchor: Entity?
 
@@ -315,11 +318,11 @@ public final class HybridPhysicsManager {
         for component in state.components {
             switch component.identifier.rawValue {
             case "entity.transform":
-                if let payload = try? JSONDecoder().decode(TransformPayload.self, from: Data(component.payload.bytes)) {
+                if let payload = try? jsonDecoder.decode(TransformPayload.self, from: Data(component.payload.bytes)) {
                     transform = payload.transform
                 }
             case "entity.motion":
-                if let payload = try? JSONDecoder().decode(MotionPayload.self, from: Data(component.payload.bytes)) {
+                if let payload = try? jsonDecoder.decode(MotionPayload.self, from: Data(component.payload.bytes)) {
                     velocity = payload.kinematics.linearVelocity
                 }
             default:

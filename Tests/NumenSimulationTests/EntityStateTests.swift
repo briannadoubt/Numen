@@ -175,6 +175,145 @@ import Testing
     #expect(entity.entityState.flags.contains(.isInvulnerable))
 }
 
+// MARK: - Performance regression tests
+
+@Test func attributeBinarySearchFindsCorrectIndices() async throws {
+    // Test the binary search optimization for EntityState.Attributes
+    var attributes = EntityState.Attributes()
+
+    // Insert in non-alphabetical order to test binary search ordering
+    attributes.upsertValue(.init(current: 100, maximum: 100), for: "health")
+    attributes.upsertValue(.init(current: 50, maximum: 100), for: "stamina")
+    attributes.upsertValue(.init(current: 25, maximum: 50), for: "energy")
+    attributes.upsertValue(.init(current: 10, maximum: 10), for: "ammo")
+    attributes.upsertValue(.init(current: 75, maximum: 75), for: "shield")
+
+    // Keys should be sorted alphabetically
+    let keys = attributes.orderedEntries.map(\.key.rawValue)
+    #expect(keys == ["ammo", "energy", "health", "shield", "stamina"])
+
+    // Binary search should find all existing keys
+    #expect(attributes.value(for: "health")?.current == 100)
+    #expect(attributes.value(for: "stamina")?.current == 50)
+    #expect(attributes.value(for: "energy")?.current == 25)
+    #expect(attributes.value(for: "ammo")?.current == 10)
+    #expect(attributes.value(for: "shield")?.current == 75)
+
+    // Binary search should return nil for non-existent keys
+    #expect(attributes.value(for: "nonexistent") == nil)
+    #expect(attributes.value(for: "aaa") == nil)  // Before all keys
+    #expect(attributes.value(for: "zzz") == nil)  // After all keys
+
+    // Update existing value via binary search
+    attributes.upsertValue(.init(current: 80, maximum: 100), for: "health")
+    #expect(attributes.value(for: "health")?.current == 80)
+    #expect(attributes.orderedEntries.count == 5)  // No duplicate
+
+    // Remove via binary search
+    let removed = attributes.removeValue(for: "energy")
+    #expect(removed?.current == 25)
+    #expect(attributes.value(for: "energy") == nil)
+    #expect(attributes.orderedEntries.count == 4)
+}
+
+@Test func componentBinarySearchFindsCorrectComponents() async throws {
+    // Test the binary search optimization for WorldState.Entity.upsertComponent
+    var entity = WorldState.Entity(id: EntityID(rawValue: 1))
+
+    // Add components via the optimized upsert path
+    let transform = WorldSnapshot.ComponentState(
+        identifier: ComponentIdentifier(rawValue: "entity.transform"),
+        payload: WorldSnapshot.ComponentPayload(bytes: [1, 2, 3])
+    )
+    let collision = WorldSnapshot.ComponentState(
+        identifier: ComponentIdentifier(rawValue: "entity.collision"),
+        payload: WorldSnapshot.ComponentPayload(bytes: [4, 5, 6])
+    )
+    let kinematics = WorldSnapshot.ComponentState(
+        identifier: ComponentIdentifier(rawValue: "entity.kinematics"),
+        payload: WorldSnapshot.ComponentPayload(bytes: [7, 8, 9])
+    )
+
+    entity.upsertComponent(transform)
+    entity.upsertComponent(collision)
+    entity.upsertComponent(kinematics)
+
+    // Components should be sorted by identifier
+    let identifiers = entity.components.map(\.identifier.rawValue)
+    #expect(identifiers == identifiers.sorted())
+
+    // Binary search should find existing components
+    #expect(entity.component(with: ComponentIdentifier(rawValue: "entity.transform"))?.payload.bytes == [1, 2, 3])
+    #expect(entity.component(with: ComponentIdentifier(rawValue: "entity.collision"))?.payload.bytes == [4, 5, 6])
+    #expect(entity.component(with: ComponentIdentifier(rawValue: "entity.kinematics"))?.payload.bytes == [7, 8, 9])
+
+    // Binary search should return nil for non-existent components
+    #expect(entity.component(with: ComponentIdentifier(rawValue: "nonexistent")) == nil)
+    #expect(entity.component(with: ComponentIdentifier(rawValue: "aaa.first")) == nil)
+    #expect(entity.component(with: ComponentIdentifier(rawValue: "zzz.last")) == nil)
+
+    // Update existing component
+    let updatedTransform = WorldSnapshot.ComponentState(
+        identifier: ComponentIdentifier(rawValue: "entity.transform"),
+        payload: WorldSnapshot.ComponentPayload(bytes: [10, 20, 30])
+    )
+    entity.upsertComponent(updatedTransform)
+    #expect(entity.components.count == 3)  // No duplicate
+    #expect(entity.component(with: ComponentIdentifier(rawValue: "entity.transform"))?.payload.bytes == [10, 20, 30])
+
+    // Remove component via binary search
+    let removed = entity.removeComponent(with: ComponentIdentifier(rawValue: "entity.collision"))
+    #expect(removed == true)
+    #expect(entity.component(with: ComponentIdentifier(rawValue: "entity.collision")) == nil)
+    #expect(entity.components.count == 2)
+
+    // Remove non-existent should return false
+    #expect(entity.removeComponent(with: ComponentIdentifier(rawValue: "nonexistent")) == false)
+}
+
+@Test func entityStorageSwapRemoveMaintainsCorrectness() async throws {
+    // Test the O(1) swap-remove optimization for EntityStorage
+    var worldState = WorldState(parameters: .standard)
+
+    // Add entities
+    for i in 1...10 {
+        var entity = WorldState.Entity(id: EntityID(rawValue: UInt64(i)))
+        entity.upsertComponent(WorldSnapshot.ComponentState(
+            identifier: ComponentIdentifier(rawValue: "test"),
+            payload: WorldSnapshot.ComponentPayload(bytes: [UInt8(i)])
+        ))
+        worldState.upsert(entity: entity)
+    }
+
+    #expect(worldState.orderedEntities.count == 10)
+
+    // Remove from middle - should use swap-remove
+    let removed = worldState.removeEntity(withID: EntityID(rawValue: 5))
+    #expect(removed != nil)
+    #expect(removed?.id.rawValue == 5)
+    #expect(worldState.orderedEntities.count == 9)
+
+    // Verify all remaining entities are accessible
+    for i in [1, 2, 3, 4, 6, 7, 8, 9, 10] {
+        let entity = worldState.entity(withID: EntityID(rawValue: UInt64(i)))
+        #expect(entity != nil, "Entity \(i) should exist")
+        #expect(entity?.id.rawValue == UInt64(i))
+    }
+
+    // Entity 5 should be gone
+    #expect(worldState.entity(withID: EntityID(rawValue: 5)) == nil)
+
+    // Remove from end
+    let lastRemoved = worldState.removeEntity(withID: EntityID(rawValue: 10))
+    #expect(lastRemoved?.id.rawValue == 10)
+    #expect(worldState.orderedEntities.count == 8)
+
+    // Remove from beginning
+    let firstRemoved = worldState.removeEntity(withID: EntityID(rawValue: 1))
+    #expect(firstRemoved?.id.rawValue == 1)
+    #expect(worldState.orderedEntities.count == 7)
+}
+
 // MARK: - Stability regression tests
 
 @Test func entityStateDecodesGracefullyWithCorruptedComponents() async throws {

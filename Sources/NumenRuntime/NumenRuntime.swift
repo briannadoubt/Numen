@@ -258,6 +258,8 @@ public actor NumenEngine {
     private var replayRecorder: ReplayRecorder?
     /// Events accumulated since the last renderer frame emission.
     private var pendingFrameEvents: [WorldState.PendingEvent] = []
+    /// Tracks last tick each diagnostic alert type was logged to avoid per-frame spam
+    private var lastAlertLogTick: [NetworkDiagnosticsAlertKey: Tick] = [:]
 
     public init(config: Config = .defaultDesktop, hooks: Hooks = Hooks()) {
         self.config = config
@@ -673,7 +675,16 @@ public actor NumenEngine {
             lastTick: lastTick
         )
 
+        // Rate-limit diagnostic alert logs to once per 60 ticks (~1 second at 60Hz)
+        let alertCooldownTicks: UInt64 = 60
+        let currentTick = lastTick ?? .zero
         for alert in snapshot.status.networking.diagnosticAlerts {
+            let key = NetworkDiagnosticsAlertKey(alert: alert)
+            if let lastLogged = lastAlertLogTick[key],
+               currentTick.rawValue < lastLogged.rawValue &+ alertCooldownTicks {
+                continue  // Skip this alert, still in cooldown
+            }
+            lastAlertLogTick[key] = currentTick
             logger.log(
                 .diagnostics,
                 level: .warning,
@@ -819,10 +830,9 @@ public actor NumenEngine {
     }
 
     private func disconnectTransports(for peerID: NetworkPeerID, reason: NetworkTransportError?) async {
-        let transports = networking.transports().filter { $0.remotePeer?.id == peerID }
-        for transport in transports {
-            await transport.transport.disconnect(reason: reason)
-        }
+        // Use O(1) lookup instead of O(n) filter
+        guard let transport = networking.commandTransport(for: peerID) else { return }
+        await transport.transport.disconnect(reason: reason)
     }
 
     private func makeRendererFrame(from emission: SnapshotDeltaGenerator.SnapshotEmission) -> RendererFrame {
@@ -1464,7 +1474,9 @@ public actor NumenEngine {
 
         while !Task.isCancelled {
             guard state == .running else {
-                try? await Task.sleep(for: .milliseconds(2))
+                // Sleep longer when not running to reduce CPU wake-ups
+                // 16ms aligns with typical frame rates for efficient scheduling
+                try? await Task.sleep(for: .milliseconds(16))
                 continue
             }
 
@@ -1484,7 +1496,9 @@ public actor NumenEngine {
             let now = clock.now
             if nextDeadline > now {
                 let sleepDuration = nextDeadline - now
-                try? await clock.sleep(until: now + sleepDuration, tolerance: .zero)
+                // Use 1ms tolerance to allow timer coalescing for better power efficiency
+                // Zero tolerance forces exact wake-ups which increases CPU/energy usage
+                try? await clock.sleep(until: now + sleepDuration, tolerance: .milliseconds(1))
             }
 
             // Always yield once per iteration so actor-isolated callers (pause/stop/hooks) can run
@@ -1537,13 +1551,21 @@ public actor NumenEngine {
         await handleSessionEvents(sessionDrained.events)
         let remoteCommands = sessionDrained.commands
 
+        // Combine commands once to avoid repeated array allocations
+        var allCommands: [PlayerCommand] = []
+        allCommands.reserveCapacity(localCommands.count + remoteCommands.count)
+        allCommands.append(contentsOf: localCommands)
+        allCommands.append(contentsOf: remoteCommands)
+
         // Group commands by their intended tick so late-arriving inputs are replayed correctly
+        // Pre-allocate to avoid dictionary growth during iteration
         var commandsByTick: [Tick: [PlayerCommand]] = [:]
-        for command in localCommands + remoteCommands {
+        commandsByTick.reserveCapacity(min(allCommands.count, 16))  // Most frames span few ticks
+        for command in allCommands {
             commandsByTick[command.tick, default: []].append(command)
         }
 
-        await replayRecorder?.recordCommands(localCommands + remoteCommands)
+        await replayRecorder?.recordCommands(allCommands)
 
         for (tick, commands) in commandsByTick.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
             predictionReconciler.recordCommands(commands, for: tick)
@@ -1555,8 +1577,8 @@ public actor NumenEngine {
 
         // 2) Apply input to the current world tick before stepping.
         phases.append(.applyInput)
-        if !localCommands.isEmpty || !remoteCommands.isEmpty {
-            InputApplication.apply(localCommands + remoteCommands, to: &localWorld)
+        if !allCommands.isEmpty {
+            InputApplication.apply(allCommands, to: &localWorld)
         }
 
         // 3) Advance simulation using fixed-step controller.
@@ -1746,6 +1768,10 @@ private struct SimulationSubsystem {
         var configuration: NetworkConfiguration
         private var handles: [NetworkConfiguration.EndpointRole: NetworkEndpoint?]
         private var transports: [ObjectIdentifier: TrackedTransport]
+        /// O(1) lookup: peer ID → transport ID (for command transports)
+        private var peerToTransport: [NetworkPeerID: ObjectIdentifier] = [:]
+        /// O(1) lookup: player ID → transport IDs
+        private var playerToTransports: [PlayerID: Set<ObjectIdentifier>] = [:]
         private var peerDirectory: [PlayerID: NetworkPeer]
         private var baselineTracker: DeltaBaselineTracker
         private var inboundCommands: [PlayerCommand]
@@ -1766,6 +1792,8 @@ private struct SimulationSubsystem {
         self.configuration = configuration
         self.handles = Self.makeHandleSnapshot(configuration: configuration)
         self.transports = [:]
+        self.peerToTransport = [:]
+        self.playerToTransports = [:]
         self.peerDirectory = [:]
         self.baselineTracker = DeltaBaselineTracker()
         self.inboundCommands = []
@@ -1788,6 +1816,8 @@ private struct SimulationSubsystem {
     mutating func resetRuntimeState() {
         let preservedLocalAuthority = localAuthorityPlayerID
         peerDirectory.removeAll()
+        peerToTransport.removeAll()
+        playerToTransports.removeAll()
         baselineTracker = DeltaBaselineTracker()
         inboundCommands.removeAll()
         inboundCommandAcks.removeAll()
@@ -1842,6 +1872,7 @@ private struct SimulationSubsystem {
         resolvePlayerID: (NetworkPeer) -> PlayerID
     ) {
         guard var tracked = transports[transportID] else { return }
+        let previousPlayerID = tracked.remotePlayerID
         tracked.state = state
         switch state {
         case .connected(let peer):
@@ -1849,6 +1880,11 @@ private struct SimulationSubsystem {
             tracked.remotePeer = peer
             tracked.remotePlayerID = playerID
             peerDirectory[playerID] = peer
+            // Maintain O(1) lookup indices
+            if tracked.role == .commands {
+                peerToTransport[peer.id] = transportID
+            }
+            playerToTransports[playerID, default: []].insert(transportID)
         case .disconnecting, .disconnected:
             let previousPeer = tracked.remotePeer
             tracked.remotePeer = nil
@@ -1857,6 +1893,14 @@ private struct SimulationSubsystem {
                 inboundCommandAcks[peer.id] = nil
                 pendingCommandResends[peer.id] = nil
                 diagnosticsTracker.remove(peer.id)
+                // Clean up O(1) lookup indices
+                peerToTransport.removeValue(forKey: peer.id)
+            }
+            if let playerID = previousPlayerID {
+                playerToTransports[playerID]?.remove(transportID)
+                if playerToTransports[playerID]?.isEmpty == true {
+                    playerToTransports.removeValue(forKey: playerID)
+                }
             }
         default:
             break
@@ -1974,27 +2018,25 @@ private struct SimulationSubsystem {
     }
 
     mutating func applyAcknowledgement(_ header: PacketHeader, from peer: NetworkPeer) {
-        guard var peerQueue = pendingCommandResends[peer.id], !peerQueue.isEmpty else { return }
+        guard pendingCommandResends[peer.id] != nil, !pendingCommandResends[peer.id]!.isEmpty else { return }
         let acknowledgedSequence = header.acknowledgedSequence
         let mask = header.acknowledgementMask
 
-        peerQueue = peerQueue.filter { entry in
-            let sequence = entry.key
+        // Use in-place removal to avoid creating a new dictionary each call
+        for sequence in pendingCommandResends[peer.id]!.keys {
+            let shouldRemove: Bool
             if Self.sequenceIsAcknowledged(sequence, by: acknowledgedSequence, mask: mask) {
-                return false
+                shouldRemove = true
+            } else {
+                // Drop stale entries that are now outside the acknowledgement window; they can no longer be
+                // observed by the peer once the acknowledgement sequence has advanced beyond the tracked mask.
+                let backward = acknowledgedSequence &- sequence
+                shouldRemove = backward >= 32 && backward < 0x8000_0000
             }
-
-            // Drop stale entries that are now outside the acknowledgement window; they can no longer be
-            // observed by the peer once the acknowledgement sequence has advanced beyond the tracked mask.
-            let backward = acknowledgedSequence &- sequence
-            if backward >= 32 && backward < 0x8000_0000 {
-                return false
+            if shouldRemove {
+                pendingCommandResends[peer.id]!.removeValue(forKey: sequence)
             }
-
-            return true
         }
-
-        pendingCommandResends[peer.id] = peerQueue
     }
 
     mutating func dequeueCommandResends(at tick: Tick) -> [CommandResend] {
@@ -2029,13 +2071,17 @@ private struct SimulationSubsystem {
         return resends
     }
 
-    private func commandTransport(for peerID: NetworkPeerID) -> TrackedTransport? {
-        transports.values.first { tracked in
-            tracked.role == .commands && tracked.remotePeer?.id == peerID && tracked.state.isConnected
+    func commandTransport(for peerID: NetworkPeerID) -> TrackedTransport? {
+        // O(1) lookup using index instead of O(n) linear scan
+        guard let transportID = peerToTransport[peerID],
+              let tracked = transports[transportID],
+              tracked.state.isConnected else {
+            return nil
         }
+        return tracked
     }
 
-    private func commandTransport(for peer: NetworkPeer) -> TrackedTransport? {
+    func commandTransport(for peer: NetworkPeer) -> TrackedTransport? {
         commandTransport(for: peer.id)
     }
 
@@ -2162,7 +2208,12 @@ private struct SimulationSubsystem {
     }
 
     func peer(for peerID: NetworkPeerID) -> NetworkPeer? {
-        transports.values.first { $0.remotePeer?.id == peerID }?.remotePeer
+        // O(1) lookup using index instead of O(n) linear scan
+        guard let transportID = peerToTransport[peerID],
+              let tracked = transports[transportID] else {
+            return nil
+        }
+        return tracked.remotePeer
     }
 
     func connectedTransports(for role: NetworkConfiguration.EndpointRole) -> [TrackedTransport] {
@@ -2199,9 +2250,10 @@ private struct SimulationSubsystem {
     }
 
     mutating func updateTransport(for playerID: PlayerID, mutate: (inout TrackedTransport) -> Void) {
-        let matches = transports.values.filter { $0.remotePlayerID == playerID }
-        for match in matches {
-            updateTransport(match.id, mutate)
+        // O(1) lookup using index instead of O(n) linear scan
+        guard let transportIDs = playerToTransports[playerID] else { return }
+        for transportID in transportIDs {
+            updateTransport(transportID, mutate)
         }
     }
 
@@ -2462,6 +2514,31 @@ private struct PlayerRegistry {
         mapping[uuid] = assigned
         nextID = assigned.next()
         return assigned
+    }
+}
+
+/// Key for rate-limiting diagnostic alert logs to avoid per-frame spam
+private struct NetworkDiagnosticsAlertKey: Hashable {
+    var peerID: NetworkPeerID?
+    var role: NetworkConfiguration.EndpointRole?
+    var reasonType: ReasonType
+
+    enum ReasonType: Hashable {
+        case latency
+        case jitter
+        case packetLoss
+        case drift
+    }
+
+    init(alert: NetworkDiagnosticsAlert) {
+        self.peerID = alert.peer?.id
+        self.role = alert.role
+        switch alert.reason {
+        case .latency: self.reasonType = .latency
+        case .jitter: self.reasonType = .jitter
+        case .packetLoss: self.reasonType = .packetLoss
+        case .drift: self.reasonType = .drift
+        }
     }
 }
 

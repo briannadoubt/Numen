@@ -188,7 +188,16 @@ final class VisualEffectSystem {
     private func applySelection(_ selection: SelectionVisual, to entity: Entity) {
         let overlay = overlayEntity(named: Names.selection, under: entity)
         let thickness = max(0.02, selection.thickness ?? 0.04)
-        let color = (selection.color ?? VisualColor(red: 0.25, green: 0.74, blue: 0.98, alpha: 0.65)).platformColor()
+        let colorValue = selection.color ?? VisualColor(red: 0.25, green: 0.74, blue: 0.98, alpha: 0.65)
+
+        // Skip mesh recreation if parameters unchanged
+        if let cache: SelectionCacheComponent = overlay.components[SelectionCacheComponent.self],
+           cache.thickness == thickness, cache.color == colorValue {
+            overlay.isEnabled = true
+            return
+        }
+
+        let color = colorValue.platformColor()
         let material: RealityKit.Material
         if #available(iOS 15.0, macOS 12.0, visionOS 1.0, *) {
             material = UnlitMaterial(color: color)
@@ -199,12 +208,22 @@ final class VisualEffectSystem {
         overlay.transform = .init(scale: SIMD3<Float>(repeating: 1 + thickness))
         overlay.position = .zero
         overlay.isEnabled = true
+        overlay.components.set(SelectionCacheComponent(thickness: thickness, color: colorValue))
     }
 
     private func applyHitFlash(_ hit: HitFlashVisual, to entity: Entity) {
         let overlay = overlayEntity(named: Names.hitFlash, under: entity)
         let clamped = max(0.1, min(hit.intensity, 2.0))
-        let tint = (hit.color ?? VisualColor(red: 1, green: 0.35, blue: 0.2, alpha: 0.9)).platformColor()
+        let colorValue = hit.color ?? VisualColor(red: 1, green: 0.35, blue: 0.2, alpha: 0.9)
+
+        // Skip mesh recreation if parameters unchanged
+        if let cache: HitFlashCacheComponent = overlay.components[HitFlashCacheComponent.self],
+           cache.intensity == clamped, cache.color == colorValue {
+            overlay.isEnabled = true
+            return
+        }
+
+        let tint = colorValue.platformColor()
         let material: RealityKit.Material
         if #available(iOS 15.0, macOS 12.0, visionOS 1.0, *) {
             material = UnlitMaterial(color: tint.withAlphaComponent(CGFloat(min(1.0, clamped))))
@@ -215,23 +234,38 @@ final class VisualEffectSystem {
         overlay.transform = .identity
         overlay.position = .zero
         overlay.isEnabled = true
+        overlay.components.set(HitFlashCacheComponent(intensity: clamped, color: colorValue))
     }
 
     private func applyTrajectory(_ trajectory: TrajectoryVisual, to entity: Entity) {
         let overlay = overlayEntity(named: Names.trajectory, under: entity)
         let length = max(0.05, trajectory.length ?? trajectory.direction.length)
         let lineWidth = max(0.01, trajectory.lineWidth ?? 0.02)
-        let color = (trajectory.color ?? VisualColor(red: 0.98, green: 0.85, blue: 0.3, alpha: 0.9)).platformColor()
+        let colorValue = trajectory.color ?? VisualColor(red: 0.98, green: 0.85, blue: 0.3, alpha: 0.9)
 
-        let mesh = MeshResource.generateBox(size: SIMD3<Float>(lineWidth, lineWidth, length))
-        let material: RealityKit.Material
-        if #available(iOS 15.0, macOS 12.0, visionOS 1.0, *) {
-            material = UnlitMaterial(color: color)
+        // Cache check - only recreate mesh if size/color changed
+        // Direction changes are handled via transform rotation, not mesh recreation
+        let needsMeshUpdate: Bool
+        if let cache: TrajectoryCacheComponent = overlay.components[TrajectoryCacheComponent.self] {
+            needsMeshUpdate = cache.length != length || cache.lineWidth != lineWidth || cache.color != colorValue
         } else {
-            material = SimpleMaterial(color: color, isMetallic: false)
+            needsMeshUpdate = true
         }
-        overlay.model = ModelComponent(mesh: mesh, materials: [material])
 
+        if needsMeshUpdate {
+            let color = colorValue.platformColor()
+            let mesh = MeshResource.generateBox(size: SIMD3<Float>(lineWidth, lineWidth, length))
+            let material: RealityKit.Material
+            if #available(iOS 15.0, macOS 12.0, visionOS 1.0, *) {
+                material = UnlitMaterial(color: color)
+            } else {
+                material = SimpleMaterial(color: color, isMetallic: false)
+            }
+            overlay.model = ModelComponent(mesh: mesh, materials: [material])
+            overlay.components.set(TrajectoryCacheComponent(length: length, lineWidth: lineWidth, color: colorValue, direction: trajectory.direction))
+        }
+
+        // Always update rotation/position since direction changes frequently
         let direction = trajectory.direction.normalized
         overlay.transform.rotation = simd_quatf(from: SIMD3<Float>(0, 0, 1), to: direction)
         overlay.position = SIMD3<Float>(0, 0, length * 0.5)
@@ -328,6 +362,24 @@ struct DebugTextComponent: Component {
     var text: String
 }
 
+/// Caching component to avoid recreating meshes when parameters haven't changed.
+struct SelectionCacheComponent: Component {
+    var thickness: Float
+    var color: VisualColor
+}
+
+struct HitFlashCacheComponent: Component {
+    var intensity: Float
+    var color: VisualColor
+}
+
+struct TrajectoryCacheComponent: Component {
+    var length: Float
+    var lineWidth: Float
+    var color: VisualColor
+    var direction: SimVec3
+}
+
 private extension SimVec3 {
     var length: Float { sqrt(x * x + y * y + z * z) }
     var normalized: SIMD3<Float> {
@@ -343,8 +395,9 @@ private extension SnapshotDeltaGenerator.TriggerReason {
             return "bootstrapping"
         case .forced:
             return "forced"
-        case let .interval(ticks):
-            return "interval@\(ticks)"
+        case .interval:
+            // Don't include tick number to avoid mesh churn
+            return "interval"
         case let .manual(label?):
             return label
         case .manual:

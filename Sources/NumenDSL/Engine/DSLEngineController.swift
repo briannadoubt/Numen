@@ -29,6 +29,9 @@ public final class DSLEngineController: @unchecked Sendable {
     private let transportFactory: TransportFactory?
     private let sessionHooks: NumenEngine.SessionHooks
 
+    /// Cached decoder to avoid allocating new JSONDecoder every frame
+    private let jsonDecoder = JSONDecoder()
+
     /// Input bridge for handling player input.
     public let inputBridge = InputBridge()
 
@@ -413,7 +416,7 @@ public final class DSLEngineController: @unchecked Sendable {
         for component in entityState.components {
             if component.identifier.rawValue == "entity.motion" {
                 let data = Data(component.payload.bytes)
-                if let payload = try? JSONDecoder().decode(FullKinematicsPayload.self, from: data) {
+                if let payload = try? jsonDecoder.decode(FullKinematicsPayload.self, from: data) {
                     return ExtractedKinematics(
                         linearVelocity: payload.kinematics.linearVelocity,
                         isGrounded: payload.kinematics.isGrounded
@@ -428,7 +431,7 @@ public final class DSLEngineController: @unchecked Sendable {
         for component in entityState.components {
             if component.identifier.rawValue == "entity.characterController" {
                 let data = Data(component.payload.bytes)
-                if let payload = try? JSONDecoder().decode(CharacterControllerPayload.self, from: data) {
+                if let payload = try? jsonDecoder.decode(CharacterControllerPayload.self, from: data) {
                     return ExtractedCharacterController(
                         movementInput: payload.characterController.movementInput
                     )
@@ -442,7 +445,7 @@ public final class DSLEngineController: @unchecked Sendable {
         for component in entityState.components {
             if component.identifier.rawValue == "entity.attributes" {
                 let data = Data(component.payload.bytes)
-                if let payload = try? JSONDecoder().decode(AttributesPayload.self, from: data) {
+                if let payload = try? jsonDecoder.decode(AttributesPayload.self, from: data) {
                     var result: [String: Float] = [:]
                     for entry in payload.attributes.entries {
                         result[entry.key.rawValue] = entry.value.current
@@ -712,7 +715,7 @@ public final class DSLEngineController: @unchecked Sendable {
                 for component in entityState.components {
                     if component.identifier.rawValue == "entity.transform" {
                         let data = Data(component.payload.bytes)
-                        if let payload = try? JSONDecoder().decode(TransformPayload.self, from: data) {
+                        if let payload = try? jsonDecoder.decode(TransformPayload.self, from: data) {
                             return payload.transform.position
                         }
                     }
@@ -764,6 +767,7 @@ public final class DSLEngineController: @unchecked Sendable {
 /// Provides world query capabilities from a simulation snapshot.
 struct SnapshotWorldQueryProvider: WorldQueryProvider {
     let snapshot: WorldSnapshot
+    private let jsonDecoder = JSONDecoder()
 
     func entities(near position: SimVec3, radius: Float) -> [EntityQueryResult] {
         let radiusSquared = radius * radius
@@ -835,7 +839,7 @@ struct SnapshotWorldQueryProvider: WorldQueryProvider {
         for component in entityState.components {
             if component.identifier.rawValue == "entity.transform" {
                 let data = Data(component.payload.bytes)
-                if let payload = try? JSONDecoder().decode(TransformPayload.self, from: data) {
+                if let payload = try? jsonDecoder.decode(TransformPayload.self, from: data) {
                     return payload.transform.position
                 }
             }
@@ -847,7 +851,7 @@ struct SnapshotWorldQueryProvider: WorldQueryProvider {
         for component in entityState.components {
             if component.identifier.rawValue == "entity.motion" {
                 let data = Data(component.payload.bytes)
-                if let payload = try? JSONDecoder().decode(MotionPayload.self, from: data) {
+                if let payload = try? jsonDecoder.decode(MotionPayload.self, from: data) {
                     return payload.kinematics.linearVelocity
                 }
             }
@@ -920,6 +924,7 @@ final class SnapshotAttributeQueryProvider: AttributeQueryProvider, @unchecked S
     private let engine: NumenEngine?
     private let lock = NSLock()
     private var pendingChanges: [(EntityID, AttributeKey, Float)] = []
+    private let jsonDecoder = JSONDecoder()
 
     init(snapshot: WorldSnapshot, engine: NumenEngine?) {
         self.snapshot = snapshot
@@ -938,7 +943,7 @@ final class SnapshotAttributeQueryProvider: AttributeQueryProvider, @unchecked S
         for component in entityState.components {
             if component.identifier.rawValue == "entity.attributes" {
                 let data = Data(component.payload.bytes)
-                guard let payload = try? JSONDecoder().decode(AttributesPayload.self, from: data) else {
+                guard let payload = try? jsonDecoder.decode(AttributesPayload.self, from: data) else {
                     continue
                 }
 

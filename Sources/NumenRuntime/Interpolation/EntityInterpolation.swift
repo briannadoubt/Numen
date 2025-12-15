@@ -103,10 +103,21 @@ extension InterpolationPair {
     }
 
     private func findEntity(id: EntityID, in snapshot: WorldSnapshot) -> EntityState? {
-        guard let entry = snapshot.entities.first(where: { $0.entity == id }) else {
-            return nil
+        // Binary search since entities are sorted by ID
+        var low = 0
+        var high = snapshot.entities.count
+        while low < high {
+            let mid = (low + high) / 2
+            let midID = snapshot.entities[mid].entity
+            if midID < id {
+                low = mid + 1
+            } else if midID > id {
+                high = mid
+            } else {
+                return EntityState(snapshotEntity: snapshot.entities[mid])
+            }
         }
-        return EntityState(snapshotEntity: entry)
+        return nil
     }
 
     private func interpolate(from: EntityState?, to: EntityState?, alpha: Float) -> EntityState? {
@@ -146,24 +157,59 @@ extension InterpolationPair {
 // MARK: - Spawn/Despawn Detection
 
 extension InterpolationPair {
+    /// Cached entity ID sets to avoid redundant allocations.
+    /// Call this once when you need multiple spawn/despawn/persistent checks.
+    public func computeEntitySets() -> EntitySetDiff {
+        EntitySetDiff(from: from, to: to)
+    }
+
     /// Entity IDs that exist in `to` but not in `from` (just spawned).
+    /// Note: If calling multiple spawn/despawn properties, use `computeEntitySets()` instead.
     public var spawnedEntityIDs: Set<EntityID> {
-        let fromIDs = Set(from.entities.map(\.entity))
-        let toIDs = Set(to.entities.map(\.entity))
-        return toIDs.subtracting(fromIDs)
+        computeEntitySets().spawned
     }
 
     /// Entity IDs that exist in `from` but not in `to` (despawning).
+    /// Note: If calling multiple spawn/despawn properties, use `computeEntitySets()` instead.
     public var despawnedEntityIDs: Set<EntityID> {
-        let fromIDs = Set(from.entities.map(\.entity))
-        let toIDs = Set(to.entities.map(\.entity))
-        return fromIDs.subtracting(toIDs)
+        computeEntitySets().despawned
     }
 
     /// Entity IDs that exist in both snapshots.
+    /// Note: If calling multiple spawn/despawn properties, use `computeEntitySets()` instead.
     public var persistentEntityIDs: Set<EntityID> {
-        let fromIDs = Set(from.entities.map(\.entity))
-        let toIDs = Set(to.entities.map(\.entity))
-        return fromIDs.intersection(toIDs)
+        computeEntitySets().persistent
+    }
+}
+
+/// Pre-computed entity set differences between two snapshots.
+/// Use this when you need spawned, despawned, and persistent entity IDs together.
+public struct EntitySetDiff: Sendable {
+    /// Entity IDs that exist in `to` but not in `from` (just spawned).
+    public let spawned: Set<EntityID>
+    /// Entity IDs that exist in `from` but not in `to` (despawning).
+    public let despawned: Set<EntityID>
+    /// Entity IDs that exist in both snapshots.
+    public let persistent: Set<EntityID>
+
+    /// Creates entity set differences by computing Sets once.
+    public init(from: WorldSnapshot, to: WorldSnapshot) {
+        // Build Sets once - O(n) each
+        var fromIDs = Set<EntityID>()
+        fromIDs.reserveCapacity(from.entities.count)
+        for entity in from.entities {
+            fromIDs.insert(entity.entity)
+        }
+
+        var toIDs = Set<EntityID>()
+        toIDs.reserveCapacity(to.entities.count)
+        for entity in to.entities {
+            toIDs.insert(entity.entity)
+        }
+
+        // Compute differences - O(n) each
+        self.spawned = toIDs.subtracting(fromIDs)
+        self.despawned = fromIDs.subtracting(toIDs)
+        self.persistent = fromIDs.intersection(toIDs)
     }
 }
