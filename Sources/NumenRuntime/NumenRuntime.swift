@@ -256,6 +256,7 @@ public actor NumenEngine {
     private var interpolationBuffer = TransformInterpolationBuffer()
     private var predictionReconciler: PredictionReconciler
     private var replayRecorder: ReplayRecorder?
+    private var pendingRecordingTasks: [Task<Void, Never>] = []
     /// Events accumulated since the last renderer frame emission.
     private var pendingFrameEvents: [WorldState.PendingEvent] = []
     /// Tracks last tick each diagnostic alert type was logged to avoid per-frame spam
@@ -341,6 +342,7 @@ public actor NumenEngine {
     }
 
     /// Stops the runtime loop and resets subsystem state so a subsequent `start()` boots cleanly.
+    /// For replay recording, use `stopAndAwaitRecordings()` to ensure all recordings are flushed.
     public func stop() {
         switch state {
         case .running, .paused:
@@ -357,8 +359,14 @@ public actor NumenEngine {
             loopTask?.cancel()
             loopTask = nil
             let recorderToClose = replayRecorder
+            let tasksToAwait = pendingRecordingTasks
             replayRecorder = nil
+            pendingRecordingTasks = []
             Task {
+                // Await all pending recording tasks before finalizing the recorder
+                for task in tasksToAwait {
+                    _ = await task.value
+                }
                 _ = try? await recorderToClose?.finish()
             }
         case .stopped:
@@ -366,6 +374,39 @@ public actor NumenEngine {
         case .idle:
             emitError(.invalidTransition(from: state, to: .stopped))
         }
+    }
+
+    /// Stops the engine and waits for all pending replay recordings to complete.
+    /// Use this instead of `stop()` when you need to ensure replay files are fully written.
+    public func stopAndAwaitRecordings() async {
+        guard state == .running || state == .paused else {
+            stop()
+            return
+        }
+
+        simulation.resetState()
+        networking.refreshHandles()
+        resetSessionManager()
+        resetNetworkingState()
+        playerRegistry = PlayerRegistry()
+        renderer.markStopped()
+        interpolationBuffer.reset()
+        loopState.lastFrameInstant = nil
+        transition(to: .stopped)
+        emitRendererEndpointUpdate()
+        loopTask?.cancel()
+        loopTask = nil
+
+        // Await all pending recording tasks before finalizing the recorder
+        for task in pendingRecordingTasks {
+            _ = await task.value
+        }
+        pendingRecordingTasks = []
+
+        if let recorder = replayRecorder {
+            _ = try? await recorder.finish()
+        }
+        replayRecorder = nil
     }
 
     /// Installs new hook callbacks. Optionally replays the current lifecycle + renderer state so
@@ -1635,7 +1676,19 @@ public actor NumenEngine {
             emitRendererFrame(makeRendererFrame(from: emission))
             let baselineTick = simulation.snapshotGenerator.lastDeltaEmission?.baselineTick
             await broadcastSnapshotEmission(emission, baselineTick: baselineTick)
-            await replayRecorder?.recordSnapshot(emission)
+            // Fire-and-forget replay recording to avoid blocking the game loop.
+            // The actor serializes calls so ordering is preserved.
+            // We track tasks so stop() can await them before finalizing the recorder.
+            if let recorder = replayRecorder {
+                let task = Task.detached(priority: .utility) {
+                    await recorder.recordSnapshot(emission)
+                }
+                pendingRecordingTasks.append(task)
+                // Prune completed tasks periodically to avoid unbounded growth
+                if pendingRecordingTasks.count > 100 {
+                    pendingRecordingTasks.removeAll { $0.isCancelled }
+                }
+            }
         }
 
         await pumpTimeSyncPings(currentTick: localWorld.tick)

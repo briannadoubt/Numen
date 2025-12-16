@@ -19,7 +19,7 @@ import Testing
     let playerUUID = UUID()
     await engine.enqueueInput(.button(playerID: playerUUID, key: .space, pressed: true))
     _ = await engine.runTestFrames(3)
-    await engine.stop()
+    await engine.stopAndAwaitRecordings()
 
     let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         .filter { $0.pathExtension == ReplayCaptureCodec.fileExtension }
@@ -44,7 +44,7 @@ import Testing
     let playerUUID = UUID()
     await engine.enqueueInput(.button(playerID: playerUUID, key: .space, pressed: true))
     _ = await engine.runTestFrames(5)
-    await engine.stop()
+    await engine.stopAndAwaitRecordings()
 
     let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         .filter { $0.pathExtension == ReplayCaptureCodec.fileExtension }
@@ -101,13 +101,13 @@ import Testing
     await engine.start()
     await engine.enqueueInput(.button(playerID: UUID(), key: .space, pressed: true))
     _ = await engine.runTestFrames(2)
-    await engine.stop()
+    await engine.stopAndAwaitRecordings()
 
     // Second run should create a new capture
     await engine.start()
     await engine.enqueueInput(.button(playerID: UUID(), key: .space, pressed: true))
     _ = await engine.runTestFrames(2)
-    await engine.stop()
+    await engine.stopAndAwaitRecordings()
 
     let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         .filter { $0.pathExtension == ReplayCaptureCodec.fileExtension }
