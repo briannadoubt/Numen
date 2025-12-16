@@ -576,10 +576,10 @@ public struct VisualOverlayConfiguration: Sendable, Codable, Equatable {
     public var showsInterpolationDebug: Bool
 
     public init(
-        showsSelectionOutlines: Bool = true,
-        showsHitFlashes: Bool = true,
+        showsSelectionOutlines: Bool = false,
+        showsHitFlashes: Bool = false,
         showsTrajectoryLines: Bool = false,
-        showsDebugOverlay: Bool = true,
+        showsDebugOverlay: Bool = false,
         showsPhysicsDebug: Bool = false,
         showsInterpolationDebug: Bool = false
     ) {
@@ -602,10 +602,10 @@ public struct VisualOverlayConfiguration: Sendable, Codable, Equatable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        showsSelectionOutlines = try container.decodeIfPresent(Bool.self, forKey: .showsSelectionOutlines) ?? true
-        showsHitFlashes = try container.decodeIfPresent(Bool.self, forKey: .showsHitFlashes) ?? true
+        showsSelectionOutlines = try container.decodeIfPresent(Bool.self, forKey: .showsSelectionOutlines) ?? false
+        showsHitFlashes = try container.decodeIfPresent(Bool.self, forKey: .showsHitFlashes) ?? false
         showsTrajectoryLines = try container.decodeIfPresent(Bool.self, forKey: .showsTrajectoryLines) ?? false
-        showsDebugOverlay = try container.decodeIfPresent(Bool.self, forKey: .showsDebugOverlay) ?? true
+        showsDebugOverlay = try container.decodeIfPresent(Bool.self, forKey: .showsDebugOverlay) ?? false
         showsPhysicsDebug = try container.decodeIfPresent(Bool.self, forKey: .showsPhysicsDebug) ?? false
         showsInterpolationDebug = try container.decodeIfPresent(Bool.self, forKey: .showsInterpolationDebug) ?? false
     }

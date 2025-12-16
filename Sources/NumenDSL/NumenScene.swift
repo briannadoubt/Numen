@@ -1333,9 +1333,9 @@ public struct NumenScene: Sendable {
 
         return VisualOverlayConfiguration(
             showsSelectionOutlines: debug?.selectionOutlineColor != nil,
-            showsHitFlashes: debug?.hitFlashEnabled ?? true,
+            showsHitFlashes: debug?.hitFlashEnabled ?? false,
             showsTrajectoryLines: debug?.showTrajectories ?? false,
-            showsDebugOverlay: true,
+            showsDebugOverlay: debug != nil,
             showsPhysicsDebug: showsPhysics,
             showsInterpolationDebug: config.showsInterpolationDebug
         )
