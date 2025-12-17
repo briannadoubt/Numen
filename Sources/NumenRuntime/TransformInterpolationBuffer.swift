@@ -8,6 +8,8 @@ struct TransformInterpolationBuffer {
     struct Result {
         var interpolatedSnapshot: WorldSnapshot?
         var diagnostics: TransformInterpolationDiagnostics
+        /// Pre-decoded transforms to avoid redundant JSON decoding in renderers.
+        var interpolatedTransforms: [EntityID: SimTransform]?
     }
 
     private var snapshots: [WorldSnapshot] = []
@@ -60,13 +62,13 @@ struct TransformInterpolationBuffer {
             targetTick = snapshot.tick
         }
 
-        let interpolated = interpolatedSnapshot(at: targetTick, fixedTimeStep: fixedTimeStep)
+        let (interpolated, transforms) = interpolatedSnapshotAndTransforms(at: targetTick, fixedTimeStep: fixedTimeStep)
         let diagnostics = TransformInterpolationDiagnostics(
             appliedDelayTicks: delayTicks,
             sourceRange: sourceRange(for: targetTick),
             rewoundAfterTick: wasRewound ? lastRewindTick : nil
         )
-        return Result(interpolatedSnapshot: interpolated, diagnostics: diagnostics)
+        return Result(interpolatedSnapshot: interpolated, diagnostics: diagnostics, interpolatedTransforms: transforms)
     }
 
     private mutating func insert(_ snapshot: WorldSnapshot) {
@@ -101,8 +103,11 @@ struct TransformInterpolationBuffer {
         return lower.tick...upper.tick
     }
 
-    private mutating func interpolatedSnapshot(at targetTick: Tick, fixedTimeStep: SimTime) -> WorldSnapshot? {
-        guard !snapshots.isEmpty else { return nil }
+    private mutating func interpolatedSnapshotAndTransforms(
+        at targetTick: Tick,
+        fixedTimeStep: SimTime
+    ) -> (WorldSnapshot?, [EntityID: SimTransform]?) {
+        guard !snapshots.isEmpty else { return (nil, nil) }
 
         // Use binary search O(log n) instead of linear scan O(n)
         let lowerIndex = binarySearchLastLessOrEqual(tick: targetTick)
@@ -129,11 +134,15 @@ struct TransformInterpolationBuffer {
         var interpolatedEntities: [WorldSnapshot.EntityState] = []
         interpolatedEntities.reserveCapacity(entityIDBuffer.count)
 
+        var transforms: [EntityID: SimTransform] = [:]
+        transforms.reserveCapacity(entityIDBuffer.count)
+
         for entityID in entityIDBuffer.sorted(by: { $0.rawValue < $1.rawValue }) {
             let lowerState = lowerLookupBuffer[entityID]
             let upperState = upperLookupBuffer[entityID]
-            if let blended = blendEntity(lower: lowerState, upper: upperState, t: t) {
+            if let (blended, transform) = blendEntityWithTransform(lower: lowerState, upper: upperState, t: t) {
                 interpolatedEntities.append(blended)
+                transforms[entityID] = transform
             }
         }
 
@@ -145,12 +154,13 @@ struct TransformInterpolationBuffer {
             fixedTimeStep: fixedTimeStep
         )
 
-        return WorldSnapshot(
+        let snapshot = WorldSnapshot(
             tick: targetTick,
             timestamp: timestamp,
             version: max(lower.version, upper.version),
             entities: interpolatedEntities
         )
+        return (snapshot, transforms)
     }
 
     private func interpolationFactor(targetTick: Tick, lowerTick: Tick, upperTick: Tick) -> Float {
@@ -191,19 +201,22 @@ struct TransformInterpolationBuffer {
         }
     }
 
-    private func blendEntity(
+    private func blendEntityWithTransform(
         lower: EntityState?,
         upper: EntityState?,
         t: Float
-    ) -> WorldSnapshot.EntityState? {
+    ) -> (WorldSnapshot.EntityState, SimTransform)? {
         switch (lower, upper) {
         case let (.some(lhs), .some(rhs)):
             let interpolated = lhs.interpolated(to: rhs, t: t)
-            return WorldSnapshot.EntityState(entity: interpolated.id, components: interpolated.makeSnapshotComponents())
+            let entity = WorldSnapshot.EntityState(entity: interpolated.id, components: interpolated.makeSnapshotComponents())
+            return (entity, interpolated.transform)
         case let (.some(state), .none):
-            return WorldSnapshot.EntityState(entity: state.id, components: state.makeSnapshotComponents())
+            let entity = WorldSnapshot.EntityState(entity: state.id, components: state.makeSnapshotComponents())
+            return (entity, state.transform)
         case let (.none, .some(state)):
-            return WorldSnapshot.EntityState(entity: state.id, components: state.makeSnapshotComponents())
+            let entity = WorldSnapshot.EntityState(entity: state.id, components: state.makeSnapshotComponents())
+            return (entity, state.transform)
         case (.none, .none):
             return nil
         }

@@ -102,7 +102,9 @@ final class RealityKitSceneManager: SceneManaging {
 
         for entityState in lifecycleChanges.upserts {
             let entity = upsertEntity(for: entityState, under: anchor)
-            entity.transform = transform(for: entityState).realityKitTransform()
+            // Use pre-decoded transforms from interpolation buffer when available to avoid JSON decoding
+            let simTransform = frame.interpolatedTransforms?[entityState.entity] ?? transform(for: entityState)
+            entity.transform = simTransform.realityKitTransform()
             visualSystem.applyVisuals(
                 for: entityState,
                 on: entity,

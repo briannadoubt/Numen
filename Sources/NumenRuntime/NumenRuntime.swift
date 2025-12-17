@@ -904,6 +904,7 @@ public actor NumenEngine {
             provenance: provenance,
             interpolatedSnapshot: interpolationResult.interpolatedSnapshot,
             interpolation: interpolationResult.diagnostics,
+            interpolatedTransforms: interpolationResult.interpolatedTransforms,
             events: events
         )
     }

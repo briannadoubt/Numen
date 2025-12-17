@@ -24,6 +24,8 @@ public struct RendererFrame: Sendable, Equatable {
     public var interpolatedSnapshot: WorldSnapshot?
     /// Diagnostics describing how the interpolation buffer produced the snapshot.
     public var interpolation: TransformInterpolationDiagnostics?
+    /// Pre-decoded transforms from interpolation to avoid redundant JSON decoding in renderers.
+    public var interpolatedTransforms: [EntityID: SimTransform]?
     /// Simulation events generated this frame (collisions, triggers, grounded, airborne).
     public var events: [WorldState.PendingEvent]
 
@@ -37,6 +39,7 @@ public struct RendererFrame: Sendable, Equatable {
         provenance: Provenance,
         interpolatedSnapshot: WorldSnapshot? = nil,
         interpolation: TransformInterpolationDiagnostics? = nil,
+        interpolatedTransforms: [EntityID: SimTransform]? = nil,
         events: [WorldState.PendingEvent] = []
     ) {
         self.snapshot = snapshot
@@ -48,6 +51,7 @@ public struct RendererFrame: Sendable, Equatable {
         self.provenance = provenance
         self.interpolatedSnapshot = interpolatedSnapshot
         self.interpolation = interpolation
+        self.interpolatedTransforms = interpolatedTransforms
         self.events = events
     }
 
