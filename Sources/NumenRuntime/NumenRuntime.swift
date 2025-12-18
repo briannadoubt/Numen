@@ -902,9 +902,11 @@ public actor NumenEngine {
             deltaMetrics: emission.deltaMetrics,
             predictionWindow: predictionWindow,
             provenance: provenance,
-            interpolatedSnapshot: interpolationResult.interpolatedSnapshot,
+            interpolatedSnapshot: nil,  // No longer pre-encoded; use interpolatedEntities instead
             interpolation: interpolationResult.diagnostics,
             interpolatedTransforms: interpolationResult.interpolatedTransforms,
+            interpolatedEntities: interpolationResult.interpolatedEntities,
+            interpolationMeta: interpolationResult.interpolationMeta,
             events: events
         )
     }

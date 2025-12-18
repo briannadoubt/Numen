@@ -6,27 +6,32 @@ import NumenSimulation
 /// Keeps renderer layers thin by producing interpolated snapshots and lightweight diagnostics.
 struct TransformInterpolationBuffer {
     struct Result {
-        var interpolatedSnapshot: WorldSnapshot?
         var diagnostics: TransformInterpolationDiagnostics
         /// Pre-decoded transforms to avoid redundant JSON decoding in renderers.
         var interpolatedTransforms: [EntityID: SimTransform]?
+        /// Pre-decoded interpolated entities - avoids JSON re-encoding overhead.
+        var interpolatedEntities: [EntityID: EntityState]?
+        /// Interpolation metadata for building WorldSnapshot if needed.
+        var interpolationMeta: InterpolationMetadata?
     }
 
-    private var snapshots: [WorldSnapshot] = []
+    /// Cached snapshot with pre-decoded entity states.
+    private struct CachedSnapshot {
+        let raw: WorldSnapshot
+        let entities: [EntityID: EntityState]
+    }
+
+    private var snapshots: [CachedSnapshot] = []
     private let maxSnapshots: Int = 32
     private var lastTick: Tick?
     private var lastRewindTick: Tick?
-    /// Reusable lookup buffers to avoid per-frame allocations
-    private var lowerLookupBuffer: [EntityID: EntityState] = [:]
-    private var upperLookupBuffer: [EntityID: EntityState] = [:]
+    /// Reusable buffer for entity ID collection
     private var entityIDBuffer: Set<EntityID> = []
 
     mutating func reset() {
         snapshots.removeAll()
         lastTick = nil
         lastRewindTick = nil
-        lowerLookupBuffer.removeAll(keepingCapacity: true)
-        upperLookupBuffer.removeAll(keepingCapacity: true)
         entityIDBuffer.removeAll(keepingCapacity: true)
     }
 
@@ -49,7 +54,9 @@ struct TransformInterpolationBuffer {
             }
         }
 
-        insert(snapshot)
+        // Decode entities ONCE at ingest time instead of every frame
+        let cached = CachedSnapshot(raw: snapshot, entities: decodeEntities(from: snapshot))
+        insert(cached)
         lastTick = snapshot.tick
         trimIfNeeded()
 
@@ -62,24 +69,39 @@ struct TransformInterpolationBuffer {
             targetTick = snapshot.tick
         }
 
-        let (interpolated, transforms) = interpolatedSnapshotAndTransforms(at: targetTick, fixedTimeStep: fixedTimeStep)
+        let interpolationResult = interpolateEntities(at: targetTick, fixedTimeStep: fixedTimeStep)
         let diagnostics = TransformInterpolationDiagnostics(
             appliedDelayTicks: delayTicks,
             sourceRange: sourceRange(for: targetTick),
             rewoundAfterTick: wasRewound ? lastRewindTick : nil
         )
-        return Result(interpolatedSnapshot: interpolated, diagnostics: diagnostics, interpolatedTransforms: transforms)
+        return Result(
+            diagnostics: diagnostics,
+            interpolatedTransforms: interpolationResult.transforms,
+            interpolatedEntities: interpolationResult.entities,
+            interpolationMeta: interpolationResult.meta
+        )
     }
 
-    private mutating func insert(_ snapshot: WorldSnapshot) {
+    /// Decodes all entity states from a snapshot. Called once per snapshot at ingest time.
+    private func decodeEntities(from snapshot: WorldSnapshot) -> [EntityID: EntityState] {
+        var result: [EntityID: EntityState] = [:]
+        result.reserveCapacity(snapshot.entities.count)
+        for entry in snapshot.entities {
+            result[entry.entity] = EntityState(snapshotEntity: entry)
+        }
+        return result
+    }
+
+    private mutating func insert(_ cached: CachedSnapshot) {
         if snapshots.isEmpty {
-            snapshots.append(snapshot)
+            snapshots.append(cached)
             return
         }
 
         // Keep snapshots sorted by tick using binary search for insertion point O(log n)
-        let insertionIndex = binarySearchFirstGreaterOrEqual(tick: snapshot.tick)
-        snapshots.insert(snapshot, at: insertionIndex)
+        let insertionIndex = binarySearchFirstGreaterOrEqual(tick: cached.raw.tick)
+        snapshots.insert(cached, at: insertionIndex)
     }
 
     private mutating func trimIfNeeded() {
@@ -94,73 +116,84 @@ struct TransformInterpolationBuffer {
         // Use binary search O(log n) instead of linear scan O(n)
         let lowerIndex = binarySearchLastLessOrEqual(tick: tick)
         guard lowerIndex >= 0 && lowerIndex < snapshots.count else { return nil }
-        let lower = snapshots[lowerIndex]
+        let lower = snapshots[lowerIndex].raw
 
         let upperIndex = binarySearchFirstGreaterOrEqual(tick: tick)
         guard upperIndex < snapshots.count else { return nil }
-        let upper = snapshots[upperIndex]
+        let upper = snapshots[upperIndex].raw
 
         return lower.tick...upper.tick
     }
 
-    private mutating func interpolatedSnapshotAndTransforms(
+    /// Result of entity interpolation - returns decoded entities directly without JSON re-encoding.
+    private struct InterpolationResult {
+        var entities: [EntityID: EntityState]?
+        var transforms: [EntityID: SimTransform]?
+        var meta: InterpolationMetadata?
+    }
+
+    /// Interpolates entities between cached snapshots.
+    /// Returns decoded EntityStates directly - NO JSON re-encoding.
+    private mutating func interpolateEntities(
         at targetTick: Tick,
         fixedTimeStep: SimTime
-    ) -> (WorldSnapshot?, [EntityID: SimTransform]?) {
-        guard !snapshots.isEmpty else { return (nil, nil) }
+    ) -> InterpolationResult {
+        guard !snapshots.isEmpty else {
+            return InterpolationResult(entities: nil, transforms: nil, meta: nil)
+        }
 
         // Use binary search O(log n) instead of linear scan O(n)
         let lowerIndex = binarySearchLastLessOrEqual(tick: targetTick)
-        let lower = lowerIndex >= 0 ? snapshots[lowerIndex] : snapshots[0]
+        let lowerCached = lowerIndex >= 0 ? snapshots[lowerIndex] : snapshots[0]
 
         let upperIndex = binarySearchFirstGreaterOrEqual(tick: targetTick)
-        let upper = upperIndex < snapshots.count ? snapshots[upperIndex] : lower
+        let upperCached = upperIndex < snapshots.count ? snapshots[upperIndex] : lowerCached
 
-        // Use reusable buffers to avoid per-frame allocations
-        fillEntityLookup(for: lower, into: &lowerLookupBuffer)
-        fillEntityLookup(for: upper, into: &upperLookupBuffer)
+        // Use pre-decoded entities from cache - NO JSON decoding here!
+        let lowerEntities = lowerCached.entities
+        let upperEntities = upperCached.entities
 
-        // Reuse entityIDBuffer set
+        // Collect all entity IDs
         entityIDBuffer.removeAll(keepingCapacity: true)
-        entityIDBuffer.formUnion(lowerLookupBuffer.keys)
-        entityIDBuffer.formUnion(upperLookupBuffer.keys)
+        entityIDBuffer.formUnion(lowerEntities.keys)
+        entityIDBuffer.formUnion(upperEntities.keys)
 
         let t = interpolationFactor(
             targetTick: targetTick,
-            lowerTick: lower.tick,
-            upperTick: upper.tick
+            lowerTick: lowerCached.raw.tick,
+            upperTick: upperCached.raw.tick
         )
 
-        var interpolatedEntities: [WorldSnapshot.EntityState] = []
+        var interpolatedEntities: [EntityID: EntityState] = [:]
         interpolatedEntities.reserveCapacity(entityIDBuffer.count)
 
         var transforms: [EntityID: SimTransform] = [:]
         transforms.reserveCapacity(entityIDBuffer.count)
 
-        for entityID in entityIDBuffer.sorted(by: { $0.rawValue < $1.rawValue }) {
-            let lowerState = lowerLookupBuffer[entityID]
-            let upperState = upperLookupBuffer[entityID]
-            if let (blended, transform) = blendEntityWithTransform(lower: lowerState, upper: upperState, t: t) {
-                interpolatedEntities.append(blended)
-                transforms[entityID] = transform
+        for entityID in entityIDBuffer {
+            let lowerState = lowerEntities[entityID]
+            let upperState = upperEntities[entityID]
+            if let blended = blendEntity(lower: lowerState, upper: upperState, t: t) {
+                interpolatedEntities[entityID] = blended
+                transforms[entityID] = blended.transform
             }
         }
 
         let timestamp = interpolatedTimestamp(
             targetTick: targetTick,
-            lower: lower,
-            upper: upper,
+            lower: lowerCached.raw,
+            upper: upperCached.raw,
             t: t,
             fixedTimeStep: fixedTimeStep
         )
 
-        let snapshot = WorldSnapshot(
+        let meta = InterpolationMetadata(
             tick: targetTick,
             timestamp: timestamp,
-            version: max(lower.version, upper.version),
-            entities: interpolatedEntities
+            version: max(lowerCached.raw.version, upperCached.raw.version)
         )
-        return (snapshot, transforms)
+
+        return InterpolationResult(entities: interpolatedEntities, transforms: transforms, meta: meta)
     }
 
     private func interpolationFactor(targetTick: Tick, lowerTick: Tick, upperTick: Tick) -> Float {
@@ -190,33 +223,19 @@ struct TransformInterpolationBuffer {
         return SimTime(rawValue: lower.timestamp.rawValue &+ UInt64(fallback.rounded()))
     }
 
-    /// Fills a reusable lookup buffer with entity states from snapshot.
-    /// Clears the buffer first, keeping capacity for reuse.
-    private func fillEntityLookup(for snapshot: WorldSnapshot, into buffer: inout [EntityID: EntityState]) {
-        buffer.removeAll(keepingCapacity: true)
-        buffer.reserveCapacity(snapshot.entities.count)
-        for entry in snapshot.entities {
-            let state = EntityState(snapshotEntity: entry)
-            buffer[entry.entity] = state
-        }
-    }
-
-    private func blendEntityWithTransform(
+    /// Blends two entity states. Returns decoded EntityState directly - NO JSON re-encoding.
+    private func blendEntity(
         lower: EntityState?,
         upper: EntityState?,
         t: Float
-    ) -> (WorldSnapshot.EntityState, SimTransform)? {
+    ) -> EntityState? {
         switch (lower, upper) {
         case let (.some(lhs), .some(rhs)):
-            let interpolated = lhs.interpolated(to: rhs, t: t)
-            let entity = WorldSnapshot.EntityState(entity: interpolated.id, components: interpolated.makeSnapshotComponents())
-            return (entity, interpolated.transform)
+            return lhs.interpolated(to: rhs, t: t)
         case let (.some(state), .none):
-            let entity = WorldSnapshot.EntityState(entity: state.id, components: state.makeSnapshotComponents())
-            return (entity, state.transform)
+            return state
         case let (.none, .some(state)):
-            let entity = WorldSnapshot.EntityState(entity: state.id, components: state.makeSnapshotComponents())
-            return (entity, state.transform)
+            return state
         case (.none, .none):
             return nil
         }
@@ -231,7 +250,7 @@ struct TransformInterpolationBuffer {
         var high = snapshots.count
         while low < high {
             let mid = (low + high) / 2
-            if snapshots[mid].tick.rawValue < targetTick.rawValue {
+            if snapshots[mid].raw.tick.rawValue < targetTick.rawValue {
                 low = mid + 1
             } else {
                 high = mid
@@ -247,7 +266,7 @@ struct TransformInterpolationBuffer {
         var high = snapshots.count
         while low < high {
             let mid = (low + high) / 2
-            if snapshots[mid].tick.rawValue <= targetTick.rawValue {
+            if snapshots[mid].raw.tick.rawValue <= targetTick.rawValue {
                 low = mid + 1
             } else {
                 high = mid

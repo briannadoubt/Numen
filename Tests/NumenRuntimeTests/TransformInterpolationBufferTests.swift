@@ -19,20 +19,22 @@ import NumenCore
         positionX: 2
     )
 
-    // First ingest should produce an interpolation snapshot equal to the authoritative baseline.
+    // First ingest should produce interpolation metadata equal to the authoritative baseline.
     let first = buffer.ingest(baseline, fixedTimeStep: fixedStep, delayTicks: 1)
-    let firstInterpolated = try #require(first.interpolatedSnapshot)
-    #expect(firstInterpolated.tick == baseline.tick)
-    #expect(positionX(from: firstInterpolated) == 0)
+    let firstMeta = try #require(first.interpolationMeta)
+    let firstEntities = try #require(first.interpolatedEntities)
+    #expect(firstMeta.tick == baseline.tick)
+    #expect(firstEntities[EntityID(rawValue: 1)]?.transform.position.x == 0)
     #expect(first.diagnostics.appliedDelayTicks == 1)
     #expect(first.diagnostics.sourceRange == baseline.tick...baseline.tick)
     #expect(first.diagnostics.rewoundAfterTick == nil)
 
     // Second ingest should interpolate halfway between tick 1 and 3 at tick 2 when delay is 1.
     let result = buffer.ingest(advanced, fixedTimeStep: fixedStep, delayTicks: 1)
-    let interpolated = try #require(result.interpolatedSnapshot)
-    #expect(interpolated.tick == Tick(rawValue: 2))
-    #expect(positionX(from: interpolated) == 1)
+    let meta = try #require(result.interpolationMeta)
+    let entities = try #require(result.interpolatedEntities)
+    #expect(meta.tick == Tick(rawValue: 2))
+    #expect(entities[EntityID(rawValue: 1)]?.transform.position.x == 1)
     #expect(result.diagnostics.sourceRange == baseline.tick...advanced.tick)
     #expect(result.diagnostics.rewoundAfterTick == nil)
 

@@ -84,7 +84,8 @@ final class RealityKitSceneManager: SceneManaging {
     }
 
     func apply(frame: RendererFrame) {
-        let snapshot = frame.interpolatedSnapshot ?? frame.snapshot
+        // Use buildInterpolatedSnapshot() which lazily encodes from entities if needed
+        let snapshot = frame.buildInterpolatedSnapshot() ?? frame.snapshot
         let shouldCreate = allowsAutomaticRootCreation && (autoCreatedRoot || snapshot.entities.isEmpty == false)
         guard let anchor = resolveRootAnchor(allowCreate: shouldCreate || rootAnchor != nil) else { return }
 

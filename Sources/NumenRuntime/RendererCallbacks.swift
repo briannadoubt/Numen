@@ -21,11 +21,16 @@ public struct RendererFrame: Sendable, Equatable {
     public var predictionWindow: PredictionWindow?
     public var provenance: Provenance
     /// Interpolated snapshot ready for rendering; falls back to `snapshot` when smoothing is disabled.
+    /// Note: This field is now only populated on-demand. Prefer using `interpolatedEntities` directly.
     public var interpolatedSnapshot: WorldSnapshot?
     /// Diagnostics describing how the interpolation buffer produced the snapshot.
     public var interpolation: TransformInterpolationDiagnostics?
     /// Pre-decoded transforms from interpolation to avoid redundant JSON decoding in renderers.
     public var interpolatedTransforms: [EntityID: SimTransform]?
+    /// Pre-decoded interpolated entities - use this instead of interpolatedSnapshot to avoid JSON overhead.
+    public var interpolatedEntities: [EntityID: EntityState]?
+    /// Metadata for lazy WorldSnapshot construction if needed.
+    public var interpolationMeta: InterpolationMetadata?
     /// Simulation events generated this frame (collisions, triggers, grounded, airborne).
     public var events: [WorldState.PendingEvent]
 
@@ -40,6 +45,8 @@ public struct RendererFrame: Sendable, Equatable {
         interpolatedSnapshot: WorldSnapshot? = nil,
         interpolation: TransformInterpolationDiagnostics? = nil,
         interpolatedTransforms: [EntityID: SimTransform]? = nil,
+        interpolatedEntities: [EntityID: EntityState]? = nil,
+        interpolationMeta: InterpolationMetadata? = nil,
         events: [WorldState.PendingEvent] = []
     ) {
         self.snapshot = snapshot
@@ -52,6 +59,8 @@ public struct RendererFrame: Sendable, Equatable {
         self.interpolatedSnapshot = interpolatedSnapshot
         self.interpolation = interpolation
         self.interpolatedTransforms = interpolatedTransforms
+        self.interpolatedEntities = interpolatedEntities
+        self.interpolationMeta = interpolationMeta
         self.events = events
     }
 
@@ -65,6 +74,34 @@ public struct RendererFrame: Sendable, Equatable {
 
     public var isAuthoritative: Bool {
         provenance.isAuthoritative
+    }
+
+    /// Returns an interpolated snapshot, building it from entities if needed.
+    /// Note: This performs JSON encoding - prefer using `interpolatedEntities` and `interpolatedTransforms` directly.
+    public func buildInterpolatedSnapshot() -> WorldSnapshot? {
+        // Return cached snapshot if available
+        if let cached = interpolatedSnapshot {
+            return cached
+        }
+
+        // Build from entities if we have them
+        guard let entities = interpolatedEntities, let meta = interpolationMeta else {
+            return nil
+        }
+
+        // Sort entities by ID for deterministic ordering
+        let sortedEntities = entities.keys.sorted(by: { $0.rawValue < $1.rawValue })
+        let snapshotEntities = sortedEntities.compactMap { entityID -> WorldSnapshot.EntityState? in
+            guard let state = entities[entityID] else { return nil }
+            return WorldSnapshot.EntityState(entity: entityID, components: state.makeSnapshotComponents())
+        }
+
+        return WorldSnapshot(
+            tick: meta.tick,
+            timestamp: meta.timestamp,
+            version: meta.version,
+            entities: snapshotEntities
+        )
     }
 }
 
@@ -90,6 +127,19 @@ public extension RendererFrame {
             interpolatedSnapshot: nil,
             interpolation: nil
         )
+    }
+}
+
+/// Metadata for lazy WorldSnapshot construction from interpolated entities.
+public struct InterpolationMetadata: Sendable, Equatable {
+    public var tick: Tick
+    public var timestamp: SimTime
+    public var version: UInt32
+
+    public init(tick: Tick, timestamp: SimTime, version: UInt32) {
+        self.tick = tick
+        self.timestamp = timestamp
+        self.version = version
     }
 }
 
