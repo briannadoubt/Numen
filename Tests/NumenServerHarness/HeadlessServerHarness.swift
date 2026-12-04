@@ -191,10 +191,15 @@ struct HeadlessServerHarness {
             loopSamples.append(contentsOf: samples)
         }
 
-        // Allow detached callbacks to drain before collecting results.
-        await Task.yield()
+        // Renderer and diagnostics callbacks are delivered on detached tasks, so wait
+        // until both recorders stop growing before collecting results. A single
+        // Task.yield() was not enough on loaded CI runners.
+        await recorders.frames.waitUntilStable()
+        await recorders.diagnostics.waitUntilStable()
 
+        // Detached delivery does not preserve order; sort frames by tick.
         let frames = await recorders.frames.values()
+            .sorted { $0.snapshot.tick.rawValue < $1.snapshot.tick.rawValue }
         let diagnostics = await recorders.diagnostics.values()
         let metrics = Metrics(
             averageTickMicros: averageTickDuration(loopSamples),
@@ -325,6 +330,25 @@ private actor Recorder<Element: Sendable> {
 
     func values() -> [Element] {
         storage
+    }
+
+    /// Polls until no new elements arrive for `quietPeriod`, or `timeout` elapses.
+    func waitUntilStable(
+        quietPeriod: Duration = .milliseconds(50),
+        timeout: Duration = .seconds(2)
+    ) async {
+        let deadline = ContinuousClock.now + timeout
+        var lastCount = storage.count
+        var lastChange = ContinuousClock.now
+        while ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+            if storage.count != lastCount {
+                lastCount = storage.count
+                lastChange = ContinuousClock.now
+            } else if ContinuousClock.now - lastChange >= quietPeriod {
+                return
+            }
+        }
     }
 }
 
