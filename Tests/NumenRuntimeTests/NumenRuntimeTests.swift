@@ -161,6 +161,40 @@ private struct RejectingAuthenticator: PlayerSessionAuthenticator {
     #expect(frame.provenance == .authoritative)
 }
 
+private final class RendererDelegateWitness {
+    weak var delegate: LoggingRenderer?
+
+    init(_ delegate: LoggingRenderer?) {
+        self.delegate = delegate
+    }
+}
+
+@Test func rendererCallbacksDoNotOwnDelegate() {
+    var delegate: LoggingRenderer? = LoggingRenderer(log: { _ in })
+    let witness = RendererDelegateWitness(delegate)
+    let callbacks = delegate.map { RendererCallbacks(delegate: $0) }
+
+    #expect(witness.delegate != nil)
+    delegate = nil
+    #expect(witness.delegate == nil)
+
+    // Keep the callbacks alive through the ownership assertion. Delivery after release is a no-op.
+    callbacks?.onEndpointChanged?(.init(configuration: NumenEngine.Config.singlePlayer.renderer, state: .ready))
+}
+
+@Test func loggingCallbacksDoNotRequireASeparateDelegate() async {
+    let recorder = LogRecorder()
+    let callbacks = RendererCallbacks.logging(label: "standalone") { message in
+        Task { await recorder.append(message) }
+    }
+    let engine = NumenEngine(config: .singlePlayer, hooks: .init(renderer: callbacks))
+    await engine.requestRendererSnapshot(label: "logging-coverage")
+    _ = await engine.runTestFrames(1)
+
+    let logs = await recorder.waitForLogs()
+    #expect(logs.contains(where: { $0.contains("[standalone] tick=") }))
+}
+
 @Test func loggingRendererLogsCallbacks() async throws {
     let logRecorder = LogRecorder()
     let renderer = LoggingRenderer(label: "logger") { message in
@@ -179,6 +213,7 @@ private struct RejectingAuthenticator: PlayerSessionAuthenticator {
     let logs = await logRecorder.waitForLogs(minimum: 2, timeout: .milliseconds(2000))
     #expect(logs.contains(where: { $0.contains("endpoint state") }))
     #expect(logs.contains(where: { $0.contains("tick=") }))
+    withExtendedLifetime(renderer) {}
 }
 
 @Test func diagnosticsEmitSnapshotsInSinglePlayer() async throws {

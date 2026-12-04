@@ -31,15 +31,13 @@ public final class NumenRKRenderer: @unchecked Sendable {
     public private(set) lazy var callbacks: RendererCallbacks = {
         RendererCallbacks(
             onEndpointChanged: { [weak self] descriptor in
-                guard let self else { return }
-                Task { @MainActor in
-                    self.receive(endpoint: descriptor)
+                Task { @MainActor [weak self] in
+                    self?.receive(endpoint: descriptor)
                 }
             },
             onFrame: { [weak self] frame in
-                guard let self else { return }
-                Task { @MainActor in
-                    self.receive(frame: frame)
+                Task { @MainActor [weak self] in
+                    self?.receive(frame: frame)
                 }
             }
         )
