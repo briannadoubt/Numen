@@ -52,22 +52,7 @@ jobs:
       - name: Test (macOS via xcodebuild)
         env:
           PLATFORM: mac
-        shell: bash
-        run: |
-          # TEMP hang diagnostics: sample test processes if still running after 10 min.
-          make ACTION=test-xcode PLAN=Numen > test.log 2>&1 &
-          pid=$!
-          for i in $(seq 1 120); do
-            if ! kill -0 $pid 2>/dev/null; then wait $pid; rc=$?; tail -200 test.log; exit $rc; fi
-            sleep 5
-          done
-          echo "::group::test.log tail"; tail -100 test.log; echo "::endgroup::"
-          ps -axo pid,ppid,etime,%cpu,command | grep -iE 'xctest|NumenPackageTests|Vapor|testing' | grep -v grep
-          for p in $(pgrep -f 'xctest|PackageTests'); do
-            echo "::group::sample $p"; sample $p 3 -mayDie 2>&1 | head -400; echo "::endgroup::"
-          done
-          kill $pid || true
-          exit 1
+        run: make ACTION=test-xcode PLAN=Numen
 
   linux-build-and-test:
     runs-on: ubuntu-24.04

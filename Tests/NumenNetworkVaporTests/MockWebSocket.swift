@@ -69,7 +69,7 @@ struct LoopbackIO {
             startServer: { app, _, _, _, _, onConnect in
                 let req = Request(application: app, on: app.eventLoopGroup.any())
                 onConnect(req, hostSocket)
-                app.shutdown()
+                try await app.asyncShutdown()
                 return ServerHandle { }
             }
         )
