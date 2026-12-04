@@ -21,10 +21,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Configure access for private dependencies
-        run: |
-          git config --global url."https://${{ secrets.AXIS_PAT }}:@github.com/".insteadOf "https://github.com/"
-
       - name: Ensure dependency resolution file
         shell: bash
         run: |
@@ -66,12 +62,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Configure access for private dependencies
-        env:
-          AXIS_PAT: ${{ secrets.AXIS_PAT }}
-        run: |
-          git config --global url."https://${AXIS_PAT}:@github.com/".insteadOf "https://github.com/"
 
       - name: Ensure dependency resolution file
         shell: bash

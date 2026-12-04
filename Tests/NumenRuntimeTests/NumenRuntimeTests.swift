@@ -1196,10 +1196,16 @@ actor DiagnosticsRecorder {
         }
     }
 
-    try await Task.sleep(for: .milliseconds(80))
+    // Poll rather than sleeping a fixed interval: under parallel test load the
+    // simulated round trip can take well over the nominal 20ms.
+    var timeSyncStatus = await clientEngine.subsystemStatus().networking.timeSync
+    let deadline = ContinuousClock.now + .seconds(2)
+    while timeSyncStatus?.offsetMicros == nil, ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+        timeSyncStatus = await clientEngine.subsystemStatus().networking.timeSync
+    }
 
-    let clientStatus = await clientEngine.subsystemStatus()
-    guard let sync = clientStatus.networking.timeSync else {
+    guard let sync = timeSyncStatus else {
         Issue.record("Expected time sync status on client")
         return
     }

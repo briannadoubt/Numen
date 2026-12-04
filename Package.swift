@@ -40,11 +40,11 @@ let package = Package(
         ),
         .package(
             url: "https://github.com/apple/swift-log.git",
-            exact: "1.5.4"
+            exact: "1.17.2"
         ),
         .package(
             url: "https://github.com/vapor/vapor.git",
-            exact: "4.92.2"
+            exact: "4.122.4"
         )
     ],
     targets: [

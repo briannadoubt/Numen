@@ -338,14 +338,11 @@ actor DiagnosticsRecorder {
         return
     }
 
-    let gap = arrivalInstants[0].duration(to: arrivalInstants[1])
+    #expect(arrivalInstants.count == 2)
     let diagnostics = await host.diagnosticsSnapshot()
 
-    // Arrival gap can be slightly under the theoretical serialization time on some Linux runners,
-    // but the transport should still report the full bandwidth delay it scheduled. Assert both: a
-    // reasonable observed delay and the deterministic diagnostics value derived from the limiter.
-    #if os(Linux)
-    #expect(gap >= Duration.milliseconds(60))
-    #endif
+    // Don't assert on the observed wall-clock gap between arrivals: on a loaded
+    // runner the first delivery can wake late, shrinking the gap arbitrarily.
+    // The limiter's scheduled delay is deterministic, so assert that instead.
     #expect(diagnostics.lastBandwidthDelay >= Duration.milliseconds(120))
 }

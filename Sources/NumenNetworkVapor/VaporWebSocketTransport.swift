@@ -83,7 +83,7 @@ public actor VaporWebSocketTransport: NetworkTransport {
         if let app = application, hasShutDownApplication == false {
             hasShutDownApplication = true
             if app.didShutdown == false {
-                app.shutdown()
+                try? await app.asyncShutdown()
             }
         }
         application = nil
@@ -151,7 +151,13 @@ public actor VaporWebSocketTransport: NetworkTransport {
         // from parsing our CLI flags (e.g., --commands, --snapshots)
         var env = Environment.production
         env.arguments = ["vapor"]
-        let app = Application(env)
+        let app: Application
+        do {
+            app = try await Application.make(env)
+        } catch {
+            await transition(to: .disconnected(reason: .fatal(description: "server start failed: \(error)")))
+            return
+        }
         application = app
         hasShutDownApplication = false
         do {
@@ -173,7 +179,7 @@ public actor VaporWebSocketTransport: NetworkTransport {
             self.application = app
             self.running = running
         } catch {
-            app.shutdown()
+            try? await app.asyncShutdown()
             hasShutDownApplication = true
             application = nil
             if let tlsError = error as? VaporWebSocketTLSConfiguration.TLSConfigurationError {
@@ -319,7 +325,7 @@ public struct IO: Sendable {
             }
             try await app.startup()
             return ServerHandle {
-                app.shutdown()
+                try await app.asyncShutdown()
             }
         }
     )
