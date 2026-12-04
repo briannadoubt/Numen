@@ -5,7 +5,7 @@ import NIOCore
 @testable import NumenNetwork
 import NumenCore
 
-@Suite("VaporWebSocketTransport")
+@Suite("VaporWebSocketTransport", .timeLimit(.minutes(1)))
 struct VaporWebSocketTransportTests {
     @Test func loopbackConnectsAndDeliversPackets() async throws {
         let loopback = LoopbackIO()

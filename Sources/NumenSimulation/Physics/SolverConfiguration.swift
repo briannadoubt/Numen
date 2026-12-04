@@ -53,7 +53,7 @@ public struct SolverConfiguration: Sendable, Codable, Hashable {
     public let sleepAngularVelocityThreshold: Float
 
     /// Whether to collect timing statistics during solve.
-    /// When false (default), avoids non-deterministic CFAbsoluteTimeGetCurrent calls.
+    /// When false (default), avoids non-deterministic clock reads.
     /// Enable only for profiling/debugging.
     public let collectTimingStats: Bool
 

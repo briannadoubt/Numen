@@ -4,7 +4,7 @@ import Testing
 @testable import NumenNetwork
 import NumenCore
 
-@Suite("VaporWebSocketTransport Integration", .serialized)
+@Suite("VaporWebSocketTransport Integration", .serialized, .timeLimit(.minutes(1)))
 struct VaporWebSocketIntegrationTests {
     @Test func roundTripsPacketsAcrossChannels() async throws {
         let port = try makeEphemeralPort()

@@ -72,8 +72,8 @@ public struct ConstraintSolver: Sendable {
         deltaTime: Float
     ) {
         // Only collect timing stats when explicitly enabled to avoid non-deterministic calls
-        // in the simulation hot path (CFAbsoluteTimeGetCurrent can vary between runs)
-        let startTime: CFAbsoluteTime? = configuration.collectTimingStats ? CFAbsoluteTimeGetCurrent() : nil
+        // in the simulation hot path (wall-clock reads vary between runs)
+        let startTime: ContinuousClock.Instant? = configuration.collectTimingStats ? ContinuousClock.now : nil
 
         // Order constraints for shock propagation
         if configuration.shockPropagation {
@@ -112,7 +112,8 @@ public struct ConstraintSolver: Sendable {
         // Update stats (timing is zero if collection disabled)
         let solveTimeMs: Float
         if let startTime {
-            solveTimeMs = Float((CFAbsoluteTimeGetCurrent() - startTime) * 1000)
+            let elapsed = (ContinuousClock.now - startTime).components
+            solveTimeMs = Float(Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15)
         } else {
             solveTimeMs = 0
         }
