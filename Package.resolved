@@ -24,7 +24,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/briannadoubt/Axis.git",
       "state" : {
-        "revision" : "3068c8d139d2f33cfba569e480ced23c49c1e82f",
+        "revision" : "822bf509fc242a2a1f68ebba827fc93a1d4be9ac",
         "version" : "0.1.0"
       }
     },
