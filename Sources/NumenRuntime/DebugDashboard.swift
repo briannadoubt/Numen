@@ -252,15 +252,13 @@ public actor DebugDashboardRecorder {
 
     public func rendererCallbacks() -> RendererCallbacks {
         RendererCallbacks(onFrame: { [weak self] frame in
-            guard let self else { return }
-            Task { await self.ingest(frame: frame) }
+            Task { [weak self] in await self?.ingest(frame: frame) }
         })
     }
 
     public func diagnosticsCallbacks() -> DiagnosticsCallbacks {
         DiagnosticsCallbacks(onSnapshot: { [weak self] snapshot in
-            guard let self else { return }
-            Task { await self.ingest(snapshot: snapshot) }
+            Task { [weak self] in await self?.ingest(snapshot: snapshot) }
         })
     }
 

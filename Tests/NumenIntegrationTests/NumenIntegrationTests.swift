@@ -255,7 +255,8 @@ import Testing
     await engine.requestRendererSnapshot(label: "dashboard")
     _ = await engine.runTestFrames(1)
 
-    let state = await recorder.waitForState { !$0.snapshots.isEmpty }
+    // Snapshots and timeline entries arrive via separate detached callbacks; wait for both.
+    let state = await recorder.waitForState { !$0.snapshots.isEmpty && !$0.timeline.isEmpty }
 
     guard let state else {
         Issue.record("Dashboard never received snapshot")

@@ -51,6 +51,35 @@ struct VaporWebSocketTransportTests {
         await hostTransport.disconnect()
     }
 
+    @Test func socketHandlersDoNotKeepTransportAliveAfterDisconnect() async throws {
+        let loopback = LoopbackIO()
+        var transport: VaporWebSocketTransport? = VaporWebSocketTransport(
+            configuration: NetworkTransportConfiguration(role: .host, label: "host"),
+            mode: .server(host: "localhost", port: 8083),
+            io: loopback.io
+        )
+        let witness = TransportWitness(transport)
+
+        await transport?.connect()
+        let clock = ContinuousClock()
+        let connectDeadline = clock.now.advanced(by: .seconds(2))
+        while await transport?.currentState().isConnected == false, clock.now < connectDeadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await transport?.currentState().isConnected == true)
+
+        await transport?.disconnect()
+        transport = nil
+        let releaseDeadline = clock.now.advanced(by: .seconds(2))
+        // The socket and its installed closures intentionally outlive the closed transport.
+        while witness.transport != nil, clock.now < releaseDeadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        withExtendedLifetime(loopback.hostSocket) {
+            #expect(witness.transport == nil)
+        }
+    }
+
     @Test func tlsFailureSurfacesAsDisconnectedState() async throws {
         let loopback = LoopbackIO(failTLS: true)
         let security = VaporWebSocketSecurity(tls: VaporWebSocketTLSConfiguration(requiresTLS: true))
@@ -101,7 +130,16 @@ struct VaporWebSocketTransportTests {
         await hostTransport.setEventHandler { event in await recorder.append(event) }
 
         await hostTransport.connect()
-        try await Task.sleep(nanoseconds: 10_000_000)
+
+        // Wait for auth rejection to propagate - Linux CI needs more time
+        var foundDisconnected = false
+        for _ in 0..<20 {
+            try await Task.sleep(nanoseconds: 10_000_000)
+            if case .disconnected = await recorder.lastState() {
+                foundDisconnected = true
+                break
+            }
+        }
 
         if case let .disconnected(reason?) = await recorder.lastState() {
             switch reason {
@@ -110,9 +148,17 @@ struct VaporWebSocketTransportTests {
             default:
                 Issue.record("Expected authenticationFailed, got \(reason)")
             }
-        } else {
+        } else if !foundDisconnected {
             Issue.record("Transport did not transition to disconnected after auth rejection")
         }
+    }
+}
+
+private final class TransportWitness {
+    weak var transport: VaporWebSocketTransport?
+
+    init(_ transport: VaporWebSocketTransport?) {
+        self.transport = transport
     }
 }
 

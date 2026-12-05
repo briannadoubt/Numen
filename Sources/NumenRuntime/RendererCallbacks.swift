@@ -178,13 +178,15 @@ public struct RendererCallbacks: Sendable {
         self.onFrame = onFrame
     }
 
+    /// Observes a delegate without extending its lifetime. Keep a strong reference for as long
+    /// as the callbacks are needed; invocations after the delegate is released do nothing.
     public init(delegate: any RendererDelegate) {
         let box = RendererDelegateBox(delegate: delegate)
         self.onEndpointChanged = { [box] descriptor in
-            box.delegate.rendererEndpointDidChange(descriptor)
+            box.delegate?.rendererEndpointDidChange(descriptor)
         }
         self.onFrame = { [box] frame in
-            box.delegate.rendererDidEmitFrame(frame)
+            box.delegate?.rendererDidEmitFrame(frame)
         }
     }
 
@@ -194,7 +196,7 @@ public struct RendererCallbacks: Sendable {
 }
 
 private final class RendererDelegateBox: @unchecked Sendable {
-    let delegate: any RendererDelegate
+    weak var delegate: (any RendererDelegate)?
 
     init(delegate: any RendererDelegate) {
         self.delegate = delegate
@@ -227,9 +229,21 @@ public final class LoggingRenderer: RendererDelegate, @unchecked Sendable {
 }
 
 public extension RendererCallbacks {
+    /// Creates logging callbacks that print renderer events. Unlike the delegate-based initializer,
+    /// this uses closure captures to avoid requiring a retained delegate instance.
     static func logging(label: String = "RendererStub", log: @escaping @Sendable (String) -> Void = { message in
         print(message)
     }) -> RendererCallbacks {
-        RendererCallbacks(delegate: LoggingRenderer(label: label, log: log))
+        RendererCallbacks(
+            onEndpointChanged: { descriptor in
+                let identifier = descriptor.identifier ?? "none"
+                log("[\(label)] endpoint state=\(descriptor.state) dispatch=\(descriptor.configuration.callbackDispatch) hook=\(identifier)")
+            },
+            onFrame: { frame in
+                let deltaLabel = frame.delta == nil ? "snapshot" : "snapshot+delta"
+                let authority = frame.isAuthoritative ? "authoritative" : "predicted"
+                log("[\(label)] tick=\(frame.tick.rawValue) \(deltaLabel) \(authority) reason=\(frame.reason)")
+            }
+        )
     }
 }
