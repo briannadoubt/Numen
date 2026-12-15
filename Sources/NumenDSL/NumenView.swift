@@ -63,16 +63,8 @@ public struct NumenView: View {
     }
 
     /// Create a NumenView with declarative scene content.
-    public init<Content: NumenContent>(@NumenSceneBuilder content: () -> [Content]) {
-        var collector = SceneCollector()
-        for c in content() {
-            c.collect(into: &collector)
-        }
-        let scene = NumenScene(descriptors: collector.entities)
-        self.compiledScene = scene.compile()
-        self.engineConfiguration = scene.buildConfiguration()
-        self.transportFactory = nil
-        self.sessionHooks = NumenEngine.SessionHooks()
+    public init(@NumenSceneBuilder content: () -> AnyContentGroup) {
+        self.init(scene: NumenScene(content: content))
     }
 
     public var body: some View {

@@ -6,21 +6,15 @@
 //
 // Quick Start:
 // ```swift
+// import SwiftUI
 // import NumenDSL
 //
 // struct ContentView: View {
 //     var body: some View {
-//         NumenView {
-//             Sphere(radius: 0.2, color: .blue)
-//                 .position(y: 1)
-//                 .simulatable()
-//                 .controllable(by: .local)
-//                 .input(.wasd) { move($0) }
-//
+//         NumenView(scene: NumenScene {
+//             Sphere(radius: 0.2, color: .blue).position(y: 1)
 //             Ground(size: 10)
-//                 .material(.grid)
-//         }
-//         .tickRate(60)
+//         }.tickRate(60))
 //     }
 // }
 // ```
